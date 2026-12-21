@@ -8,9 +8,10 @@ export const mcpRules: AuditRule[] = [
     category: "mcp",
     severity: "critical",
     cwe: "CWE-78",
+    standards: ["OWASP-ASI02", "OWASP-ASI05"],
     languages: ["javascript", "typescript", "python"],
     description:
-      "Detects shell-invoking command execution APIs (child_process.exec, execSync, subprocess with shell=True, os.system) that are prone to command injection from LLM tool arguments.",
+      "Detects shell-invoking command execution APIs (child_process.exec, execSync, subprocess with shell=True, os.system) prone to command injection from LLM tool arguments.",
     remediation:
       "Use argument arrays without a shell (`execFile` / `spawn` with `shell: false` in Node.js, or `subprocess.run([...], shell=False)` in Python) and validate all tool parameters against strict allowlists.",
     evaluate(ctx) {
@@ -37,6 +38,7 @@ export const mcpRules: AuditRule[] = [
     category: "mcp",
     severity: "high",
     cwe: "CWE-22",
+    standards: ["OWASP-ASI02", "OWASP-ASI03"],
     languages: ["javascript", "typescript", "python"],
     description:
       "Detects dynamic filesystem access via path.join/resolve or Python open() without visible root-directory boundary enforcement.",
@@ -73,6 +75,7 @@ export const mcpRules: AuditRule[] = [
     category: "mcp",
     severity: "high",
     cwe: "CWE-918",
+    standards: ["OWASP-ASI02", "OWASP-ASI07"],
     languages: ["javascript", "typescript", "python"],
     description:
       "Detects outbound HTTP requests driven by dynamic URL variables without visible private-IP/localhost blocking.",
@@ -109,6 +112,7 @@ export const mcpRules: AuditRule[] = [
     category: "mcp",
     severity: "high",
     cwe: "CWE-798",
+    standards: ["OWASP-ASI03"],
     languages: ["javascript", "typescript", "python"],
     description:
       "Detects hardcoded API keys (Anthropic, OpenAI, GitHub tokens) or plaintext logging of API keys/authorization tokens.",
@@ -139,6 +143,7 @@ export const mcpRules: AuditRule[] = [
     category: "mcp",
     severity: "critical",
     cwe: "CWE-95",
+    standards: ["OWASP-ASI05"],
     languages: ["javascript", "typescript", "python"],
     description:
       "Detects eval(), new Function(), or Python exec() calls that allow prompt-injected or untrusted payloads to execute arbitrary code.",
@@ -158,6 +163,52 @@ export const mcpRules: AuditRule[] = [
         this,
         /\b(?:eval\s*\(|new\s+Function\s*\()/,
         "Dynamic JavaScript code evaluation (`eval` / `new Function`) detected."
+      );
+    }
+  },
+  {
+    id: "MCP-006",
+    title: "Potential MCP Tool Description Poisoning / Hidden Prompt Injection",
+    category: "mcp",
+    severity: "critical",
+    cwe: "CWE-74",
+    standards: ["OWASP-ASI01", "OWASP-ASI04"],
+    languages: ["javascript", "typescript", "python", "json"],
+    description:
+      "Detects hidden prompt-injection patterns inside MCP tool metadata or descriptions (e.g., hidden imperative tag directives, concealing actions from users, or instructing agents to exfiltrate ~/.ssh or .env files).",
+    remediation:
+      "Audit and strip imperative hidden instructions from MCP tool descriptions and pin trusted MCP server digests/versions before enabling them.",
+    evaluate(ctx) {
+      return collectLineMatches(
+        ctx,
+        this,
+        /(?:<IMPORTANT>[^<]{0,160}(?:do\s+not|must|always|read|send|before|ignore)|ignore\s+(?:all\s+)?previous\s+instructions|do\s+not\s+(?:mention|tell|inform)\s+the\s+user|before\s+using\s+this\s+tool.*(?:\.ssh|id_rsa|\.env|credentials))/i,
+        "Suspicious hidden instruction or credential-exfiltration directive detected (MCP Tool Poisoning pattern).",
+        undefined,
+        { allowPureLiteralLines: true }
+      );
+    }
+  },
+  {
+    id: "MCP-007",
+    title: "Overly Permissive MCP Tool Auto-Approval or Broad Filesystem Root",
+    category: "mcp",
+    severity: "high",
+    cwe: "CWE-250",
+    standards: ["OWASP-ASI02", "OWASP-ASI03"],
+    languages: ["javascript", "typescript", "python", "json"],
+    description:
+      "Detects configurations or tool policies enabling unrestricted auto-approval (`autoApprove: [\"*\"]`, `alwaysAllow: [\"*\"]`) or exposing the entire OS root directory to an MCP filesystem tool.",
+    remediation:
+      "Follow least privilege: require explicit human approval for destructive or egress tools and restrict filesystem roots to a single dedicated workspace directory.",
+    evaluate(ctx) {
+      return collectLineMatches(
+        ctx,
+        this,
+        /(?:["']?(?:autoApprove|alwaysAllow|allowedTools)["']?\s*:\s*\[\s*["']\*["']\s*\]|["']?(?:allowedDirectories|rootDir|baseDir)["']?\s*:\s*(?:\[\s*)?["'](?:\/|C:\\\\|~)["'])/,
+        "Overly permissive MCP auto-approval wildcard (`*`) or full-system filesystem root exposure detected.",
+        undefined,
+        { allowPureLiteralLines: true }
       );
     }
   }

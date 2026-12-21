@@ -1,0 +1,57 @@
+name: "mcp-desktop-guard Security Audit"
+description: "Defensive static security auditor for Electron-based AI desktop clients, MCP servers, and local AI plugins."
+author: "Gao2612"
+
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  target:
+    description: "Directory or file path to audit"
+    required: false
+    default: "."
+  format:
+    description: "Output format: console, markdown, json, or sarif"
+    required: false
+    default: "sarif"
+  output:
+    description: "Output report file path"
+    required: false
+    default: "mcp-desktop-guard.sarif"
+  fail-on:
+    description: "Fail the workflow if findings meet or exceed severity (low, medium, high, critical)"
+    required: false
+    default: "high"
+  exclude:
+    description: "Optional path or folder name to exclude"
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+
+    - name: Build mcp-desktop-guard
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        npm ci --silent
+        npm run build
+
+    - name: Run security audit
+      shell: bash
+      run: |
+        EXTRA_ARGS=""
+        if [ -n "${{ inputs.exclude }}" ]; then
+          EXTRA_ARGS="--exclude ${{ inputs.exclude }}"
+        fi
+        node "${{ github.action_path }}/dist/cli.js" "${{ inputs.target }}" \
+          --format "${{ inputs.format }}" \
+          --output "${{ inputs.output }}" \
+          --fail-on "${{ inputs.fail-on }}" \
+          $EXTRA_ARGS

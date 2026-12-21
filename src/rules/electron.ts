@@ -1,3 +1,5 @@
+import ts from "typescript";
+import { createAstFinding, getPropertyName, visitAst } from "../ast.js";
 import { AuditRule, FileContext, Finding } from "../types.js";
 
 function isCommentLine(line: string, language: FileContext["language"]): boolean {
@@ -13,17 +15,13 @@ function isCommentLine(line: string, language: FileContext["language"]): boolean
   );
 }
 
-function isPureLiteralLine(line: string): boolean {
+function isRegexLiteralLine(line: string): boolean {
+  return /^\/.*\/[gimsuy]*,?$/.test(line.trim());
+}
+
+function isPureStringLiteralLine(line: string): boolean {
   const trimmed = line.trim();
-  // Pure quoted string line (e.g., descriptions, help text, i18n copy)
-  if (/^["'`].*["'`],?;?$/.test(trimmed) && !/^\s*(?:const|let|var|return)\b/.test(trimmed)) {
-    return true;
-  }
-  // Pure RegExp literal line (e.g., rule pattern tables)
-  if (/^\/.*\/[gimsuy]*,?$/.test(trimmed)) {
-    return true;
-  }
-  return false;
+  return /^["'`].*["'`],?;?$/.test(trimmed) && !/^\s*(?:const|let|var|return)\b/.test(trimmed);
 }
 
 export function collectLineMatches(
@@ -38,7 +36,8 @@ export function collectLineMatches(
   for (let i = 0; i < ctx.lines.length; i++) {
     const rawLine = ctx.lines[i];
     if (isCommentLine(rawLine, ctx.language)) continue;
-    if (!options?.allowPureLiteralLines && isPureLiteralLine(rawLine)) continue;
+    if (isRegexLiteralLine(rawLine)) continue;
+    if (!options?.allowPureLiteralLines && isPureStringLiteralLine(rawLine)) continue;
     const match = pattern.exec(rawLine);
     if (!match) continue;
     if (extraGuard && !extraGuard(rawLine, i, ctx)) continue;
@@ -48,6 +47,7 @@ export function collectLineMatches(
       category: rule.category,
       severity: rule.severity,
       cwe: rule.cwe,
+      standards: rule.standards,
       file: ctx.relativePath,
       line: i + 1,
       column: (match.index ?? 0) + 1,
@@ -66,18 +66,33 @@ export const electronRules: AuditRule[] = [
     category: "electron",
     severity: "critical",
     cwe: "CWE-94",
+    standards: ["Electron-Checklist-2", "Electron-Checklist-3", "OWASP-ASI05"],
     languages: ["javascript", "typescript"],
     description:
-      "Detects Electron BrowserWindow/WebPreferences enabling nodeIntegration or disabling contextIsolation.",
+      "Uses TypeScript AST inspection to detect Electron BrowserWindow/WebPreferences enabling nodeIntegration or disabling contextIsolation.",
     remediation:
       "Set `nodeIntegration: false`, `contextIsolation: true`, and `sandbox: true`, exposing only narrow, validated APIs via `contextBridge.exposeInMainWorld`.",
     evaluate(ctx) {
-      return collectLineMatches(
-        ctx,
-        this,
-        /\b(?:nodeIntegration\s*:\s*true|contextIsolation\s*:\s*false)\b/,
-        "Electron renderer has Node.js integration enabled or contextIsolation disabled, allowing XSS or prompt-injected HTML to escalate to OS command execution."
-      );
+      if (!ctx.ast) return [];
+      const findings: Finding[] = [];
+      visitAst(ctx.ast, (node) => {
+        if (!ts.isPropertyAssignment(node)) return;
+        const propName = getPropertyName(node.name);
+        if (
+          (propName === "nodeIntegration" && node.initializer.kind === ts.SyntaxKind.TrueKeyword) ||
+          (propName === "contextIsolation" && node.initializer.kind === ts.SyntaxKind.FalseKeyword)
+        ) {
+          findings.push(
+            createAstFinding(
+              ctx,
+              this,
+              node,
+              "Electron renderer has Node.js integration enabled or contextIsolation disabled, allowing XSS or prompt-injected HTML to escalate to OS command execution."
+            )
+          );
+        }
+      });
+      return findings;
     }
   },
   {
@@ -86,18 +101,33 @@ export const electronRules: AuditRule[] = [
     category: "electron",
     severity: "high",
     cwe: "CWE-346",
+    standards: ["Electron-Checklist-4", "Electron-Checklist-5"],
     languages: ["javascript", "typescript"],
     description:
-      "Detects Electron BrowserWindow configurations with webSecurity: false or sandbox: false.",
+      "Uses TypeScript AST inspection to detect Electron BrowserWindow configurations with webSecurity: false or sandbox: false.",
     remediation:
       "Remove `webSecurity: false` and keep `sandbox: true` enabled so the renderer process runs within Chromium's OS sandbox and enforces Same-Origin Policy.",
     evaluate(ctx) {
-      return collectLineMatches(
-        ctx,
-        this,
-        /\b(?:webSecurity\s*:\s*false|sandbox\s*:\s*false)\b/,
-        "Electron webSecurity or OS-level renderer sandbox is explicitly disabled."
-      );
+      if (!ctx.ast) return [];
+      const findings: Finding[] = [];
+      visitAst(ctx.ast, (node) => {
+        if (!ts.isPropertyAssignment(node)) return;
+        const propName = getPropertyName(node.name);
+        if (
+          (propName === "webSecurity" || propName === "sandbox") &&
+          node.initializer.kind === ts.SyntaxKind.FalseKeyword
+        ) {
+          findings.push(
+            createAstFinding(
+              ctx,
+              this,
+              node,
+              "Electron webSecurity or OS-level renderer sandbox is explicitly disabled."
+            )
+          );
+        }
+      });
+      return findings;
     }
   },
   {
@@ -106,26 +136,46 @@ export const electronRules: AuditRule[] = [
     category: "electron",
     severity: "high",
     cwe: "CWE-295",
+    standards: ["Electron-Checklist-1", "Electron-Checklist-8"],
     languages: ["javascript", "typescript"],
     description:
       "Detects disabling TLS certificate verification or permitting insecure HTTP content inside HTTPS Electron views.",
     remediation:
       "Never globally bypass TLS certificate errors or set NODE_TLS_REJECT_UNAUTHORIZED='0'. Pin or trust specific enterprise CA certificates instead.",
     evaluate(ctx) {
+      const findings: Finding[] = [];
+      if (ctx.ast) {
+        visitAst(ctx.ast, (node) => {
+          if (ts.isPropertyAssignment(node)) {
+            const propName = getPropertyName(node.name);
+            if (
+              propName === "allowRunningInsecureContent" &&
+              node.initializer.kind === ts.SyntaxKind.TrueKeyword
+            ) {
+              findings.push(
+                createAstFinding(
+                  ctx,
+                  this,
+                  node,
+                  "Electron allows running insecure HTTP content inside HTTPS views (`allowRunningInsecureContent: true`)."
+                )
+              );
+            }
+          }
+        });
+      }
       const patterns = [
-        /\ballowRunningInsecureContent\s*:\s*true\b/,
         /NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*["']0["']/,
-        /ignore-certificate-errors/,
+        /appendSwitch\s*\(\s*["']ignore-certificate-errors["']/,
         /setCertificateVerifyProc\s*\([^)]*=>\s*callback\s*\(\s*0\s*\)/
       ];
-      const findings: Finding[] = [];
       for (const pattern of patterns) {
         findings.push(
           ...collectLineMatches(
             ctx,
             this,
             pattern,
-            "TLS certificate validation or mixed-content protection is weakened, exposing API keys and model traffic to MITM interception."
+            "TLS certificate validation is bypassed, exposing API keys and model traffic to MITM interception."
           )
         );
       }
@@ -138,6 +188,7 @@ export const electronRules: AuditRule[] = [
     category: "electron",
     severity: "high",
     cwe: "CWE-78",
+    standards: ["Electron-Checklist-14", "OWASP-ASI02"],
     languages: ["javascript", "typescript"],
     description:
       "Detects calls to shell.openExternal() with dynamic arguments where no explicit http/https protocol allowlist is visible nearby.",
@@ -163,6 +214,7 @@ export const electronRules: AuditRule[] = [
     category: "electron",
     severity: "medium",
     cwe: "CWE-79",
+    standards: ["Electron-Checklist-7", "OWASP-ASI01"],
     languages: ["javascript", "typescript", "html"],
     description:
       "Detects direct HTML sink usage (innerHTML, dangerouslySetInnerHTML, v-html) without visible DOMPurify/sanitization.",
@@ -177,7 +229,10 @@ export const electronRules: AuditRule[] = [
         (line, idx, context) => {
           const windowStart = Math.max(0, idx - 3);
           const nearby = context.lines.slice(windowStart, idx + 1).join("\n");
-          return !/DOMPurify\.sanitize|sanitizeHtml|xss\(/i.test(nearby) && !/innerHTML\s*=\s*["']\s*["']/.test(line);
+          return (
+            !/DOMPurify\.sanitize|sanitizeHtml|xss\(/i.test(nearby) &&
+            !/innerHTML\s*=\s*["']\s*["']/.test(line)
+          );
         }
       );
     }

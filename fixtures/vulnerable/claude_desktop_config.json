@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "demo-unpinned-server": {
+      "command": "npx",
+      "args": ["-y", "@example/unpinned-mcp-server"],
+      "env": {
+        "EXAMPLE_API_KEY": "demo_plaintext_secret_value_123456"
+      }
+    }
+  }
+}

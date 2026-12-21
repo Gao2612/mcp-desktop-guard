@@ -1,8 +1,10 @@
+import type ts from "typescript";
+
 export type Severity = "critical" | "high" | "medium" | "low";
 
-export type RuleCategory = "electron" | "mcp" | "cross-layer";
+export type RuleCategory = "electron" | "mcp" | "cross-layer" | "config";
 
-export type SupportedLanguage = "javascript" | "typescript" | "python" | "html";
+export type SupportedLanguage = "javascript" | "typescript" | "python" | "html" | "json";
 
 export interface Finding {
   ruleId: string;
@@ -10,6 +12,7 @@ export interface Finding {
   category: RuleCategory;
   severity: Severity;
   cwe: string;
+  standards: string[];
   file: string;
   line: number;
   column: number;
@@ -24,6 +27,7 @@ export interface FileContext {
   language: SupportedLanguage;
   content: string;
   lines: string[];
+  ast?: ts.SourceFile;
 }
 
 export interface AuditRule {
@@ -32,6 +36,7 @@ export interface AuditRule {
   category: RuleCategory;
   severity: Severity;
   cwe: string;
+  standards: string[];
   languages: SupportedLanguage[];
   description: string;
   remediation: string;

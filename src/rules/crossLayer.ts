@@ -1,5 +1,27 @@
-import { AuditRule } from "../types.js";
-import { collectLineMatches } from "./electron.js";
+import ts from "typescript";
+import { createAstFinding, visitAst } from "../ast.js";
+import { AuditRule, Finding } from "../types.js";
+
+function nodeContainsShellCall(node: ts.Node, sourceFile: ts.SourceFile): boolean {
+  let found = false;
+  visitAst(node, (child) => {
+    if (found) return;
+    if (ts.isCallExpression(child)) {
+      const exprText = child.expression.getText(sourceFile);
+      if (/\b(?:exec|execSync)$/.test(exprText) && !exprText.endsWith(".exec")) {
+        found = true;
+        return;
+      }
+      if (/\bspawn(?:Sync)?$/.test(exprText)) {
+        const callText = child.getText(sourceFile);
+        if (/shell\s*:\s*true/.test(callText)) {
+          found = true;
+        }
+      }
+    }
+  });
+  return found;
+}
 
 export const crossLayerRules: AuditRule[] = [
   {
@@ -8,18 +30,66 @@ export const crossLayerRules: AuditRule[] = [
     category: "cross-layer",
     severity: "critical",
     cwe: "CWE-269",
+    standards: ["Electron-Checklist-3", "Electron-Checklist-20", "OWASP-ASI02"],
     languages: ["javascript", "typescript"],
     description:
-      "Detects preload scripts exposing raw ipcRenderer, child_process, or fs modules to the renderer world via contextBridge.",
+      "Uses TypeScript AST inspection to detect preload scripts exposing raw ipcRenderer, child_process, or fs modules via contextBridge.exposeInMainWorld.",
     remediation:
       "Expose only task-specific, parameter-validated wrapper functions through `contextBridge.exposeInMainWorld` rather than forwarding raw `ipcRenderer` or Node modules.",
     evaluate(ctx) {
-      return collectLineMatches(
-        ctx,
-        this,
-        /exposeInMainWorld\s*\([^,]+,\s*(?:ipcRenderer\b|\{[^}]*\b(?:ipcRenderer|child_process|require\s*\(\s*["'](?:fs|child_process)["']\))[^}]*\})/,
-        "Preload bridge exposes raw `ipcRenderer` or privileged Node.js modules directly to the renderer, breaking Electron isolation boundaries."
-      );
+      if (!ctx.ast) return [];
+      const findings: Finding[] = [];
+      const sf = ctx.ast;
+      visitAst(sf, (node) => {
+        if (!ts.isCallExpression(node)) return;
+        const callee = node.expression.getText(sf);
+        if (!callee.endsWith("exposeInMainWorld") || node.arguments.length < 2) return;
+
+        const exposedArg = node.arguments[1];
+        const argText = exposedArg.getText(sf);
+        if (ts.isIdentifier(exposedArg) && /^(?:ipcRenderer|child_process|fs)$/.test(argText)) {
+          findings.push(
+            createAstFinding(
+              ctx,
+              this,
+              node,
+              "Preload bridge exposes raw `ipcRenderer` or privileged Node.js module directly to the renderer, breaking Electron isolation boundaries."
+            )
+          );
+          return;
+        }
+
+        if (ts.isObjectLiteralExpression(exposedArg)) {
+          for (const prop of exposedArg.properties) {
+            if (ts.isShorthandPropertyAssignment(prop) && /^(?:ipcRenderer|child_process|fs)$/.test(prop.name.text)) {
+              findings.push(
+                createAstFinding(
+                  ctx,
+                  this,
+                  prop,
+                  "Preload bridge object directly exposes raw `ipcRenderer` or privileged Node.js module."
+                )
+              );
+            } else if (ts.isPropertyAssignment(prop)) {
+              const initText = prop.initializer.getText(sf);
+              if (
+                /^(?:ipcRenderer|child_process|fs)$/.test(initText) ||
+                /require\s*\(\s*["'](?:node:)?(?:fs|child_process)["']\s*\)/.test(initText)
+              ) {
+                findings.push(
+                  createAstFinding(
+                    ctx,
+                    this,
+                    prop,
+                    "Preload bridge property forwards raw `ipcRenderer` or privileged Node.js module to renderer."
+                  )
+                );
+              }
+            }
+          }
+        }
+      });
+      return findings;
     }
   },
   {
@@ -28,34 +98,32 @@ export const crossLayerRules: AuditRule[] = [
     category: "cross-layer",
     severity: "critical",
     cwe: "CWE-78",
+    standards: ["Electron-Checklist-17", "OWASP-ASI02", "OWASP-ASI05"],
     languages: ["javascript", "typescript"],
     description:
-      "Detects ipcMain.handle/on listeners that invoke shell execution (exec/execSync/spawn with shell: true) using renderer-supplied arguments.",
+      "Uses TypeScript AST inspection to detect ipcMain.handle/on listeners whose callback body invokes shell execution (exec/execSync/spawn with shell: true).",
     remediation:
       "Validate `event.senderFrame.url`, restrict IPC handlers to an explicit allowlist of safe actions, and never pass renderer-controlled strings to a system shell.",
     evaluate(ctx) {
-      const findings = [];
-      for (let i = 0; i < ctx.lines.length; i++) {
-        const line = ctx.lines[i];
-        if (!/\bipcMain\.(?:handle|on)\s*\(/.test(line)) continue;
-        const block = ctx.lines.slice(i, Math.min(ctx.lines.length, i + 12)).join("\n");
-        if (/\b(?:exec|execSync)\s*\(|\bspawn(?:Sync)?\s*\([^)]*shell\s*:\s*true/.test(block)) {
-          findings.push({
-            ruleId: this.id,
-            title: this.title,
-            category: this.category,
-            severity: this.severity,
-            cwe: this.cwe,
-            file: ctx.relativePath,
-            line: i + 1,
-            column: (line.indexOf("ipcMain") >= 0 ? line.indexOf("ipcMain") : 0) + 1,
-            snippet: line.trim().slice(0, 180),
-            message:
-              "IPC handler appears to forward renderer-controlled input into a shell execution call, creating a direct renderer-to-OS RCE bridge.",
-            remediation: this.remediation
-          });
+      if (!ctx.ast) return [];
+      const findings: Finding[] = [];
+      const sf = ctx.ast;
+      visitAst(sf, (node) => {
+        if (!ts.isCallExpression(node)) return;
+        const callee = node.expression.getText(sf);
+        if (!/\bipcMain\.(?:handle|on)$/.test(callee) || node.arguments.length < 2) return;
+        const handler = node.arguments[1];
+        if (nodeContainsShellCall(handler, sf)) {
+          findings.push(
+            createAstFinding(
+              ctx,
+              this,
+              node,
+              "IPC handler forwards renderer-controlled input into a shell execution call, creating a direct renderer-to-OS RCE bridge."
+            )
+          );
         }
-      }
+      });
       return findings;
     }
   }

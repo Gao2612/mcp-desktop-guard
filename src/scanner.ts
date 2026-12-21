@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { parseJsTsAst } from "./ast.js";
 import { ALL_RULES } from "./rules/index.js";
 import {
   FileContext,
@@ -12,7 +13,7 @@ import {
   SupportedLanguage
 } from "./types.js";
 
-export const TOOL_VERSION = "0.1.0";
+export const TOOL_VERSION = "0.2.0";
 
 const DEFAULT_EXCLUDES = new Set([
   "node_modules",
@@ -25,7 +26,10 @@ const DEFAULT_EXCLUDES = new Set([
   ".venv",
   "venv",
   "__pycache__",
-  "coverage"
+  "coverage",
+  "package-lock.json",
+  "yarn.lock",
+  "pnpm-lock.yaml"
 ]);
 
 const EXTENSION_MAP: Record<string, SupportedLanguage> = {
@@ -40,7 +44,8 @@ const EXTENSION_MAP: Record<string, SupportedLanguage> = {
   ".vue": "html",
   ".html": "html",
   ".htm": "html",
-  ".py": "python"
+  ".py": "python",
+  ".json": "json"
 };
 
 function detectLanguage(filePath: string): SupportedLanguage | null {
@@ -112,7 +117,6 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     let content: string;
     try {
       const fileStat = fs.statSync(filePath);
-      // Skip very large generated/minified bundles (> 2MB)
       if (fileStat.size > 2 * 1024 * 1024) continue;
       content = fs.readFileSync(filePath, "utf8");
     } catch {
@@ -123,12 +127,18 @@ export function scanDirectory(options: ScanOptions): ScanResult {
       ? path.basename(filePath)
       : path.relative(targetDir, filePath).replace(/\\/g, "/");
 
+    const ast =
+      language === "javascript" || language === "typescript"
+        ? parseJsTsAst(filePath, content)
+        : undefined;
+
     const ctx: FileContext = {
       filePath,
       relativePath,
       language,
       content,
-      lines: content.split(/\r?\n/)
+      lines: content.split(/\r?\n/),
+      ast
     };
 
     for (const rule of activeRules) {
@@ -154,7 +164,8 @@ export function scanDirectory(options: ScanOptions): ScanResult {
   const byCategory: Record<RuleCategory, number> = {
     electron: 0,
     mcp: 0,
-    "cross-layer": 0
+    "cross-layer": 0,
+    config: 0
   };
 
   for (const finding of findings) {

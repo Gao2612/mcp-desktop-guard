@@ -30,7 +30,8 @@ export function formatConsole(result: ScanResult): string {
   }
 
   for (const f of result.findings) {
-    lines.push(`[${f.severity.toUpperCase()}] ${f.ruleId} (${f.cwe}) - ${f.title}`);
+    const stds = f.standards.length > 0 ? ` | ${f.standards.join(", ")}` : "";
+    lines.push(`[${f.severity.toUpperCase()}] ${f.ruleId} (${f.cwe}${stds}) - ${f.title}`);
     lines.push(`  Location: ${f.file}:${f.line}:${f.column}`);
     lines.push(`  Code:     ${f.snippet}`);
     lines.push(`  Detail:   ${f.message}`);
@@ -67,11 +68,12 @@ export function formatMarkdown(result: ScanResult): string {
 
   lines.push("## Findings");
   lines.push("");
-  lines.push("| Severity | Rule | CWE | Location | Summary |");
+  lines.push("| Severity | Rule | Standards | Location | Summary |");
   lines.push("| :--- | :--- | :--- | :--- | :--- |");
   for (const f of result.findings) {
     const safeTitle = f.title.replace(/\|/g, "\\|");
-    lines.push(`| **${f.severity.toUpperCase()}** | \`${f.ruleId}\` | ${f.cwe} | \`${f.file}:${f.line}\` | ${safeTitle} |`);
+    const stds = [f.cwe, ...f.standards].join(", ");
+    lines.push(`| **${f.severity.toUpperCase()}** | \`${f.ruleId}\` | ${stds} | \`${f.file}:${f.line}\` | ${safeTitle} |`);
   }
   lines.push("");
 
@@ -79,7 +81,9 @@ export function formatMarkdown(result: ScanResult): string {
   lines.push("");
   for (const f of result.findings) {
     lines.push(`### ${f.ruleId} — ${f.title} (\`${f.file}:${f.line}\`)`);
-    lines.push(`- **Severity**: ${f.severity.toUpperCase()} | **Category**: ${f.category} | **CWE**: ${f.cwe}`);
+    lines.push(
+      `- **Severity**: ${f.severity.toUpperCase()} | **Category**: ${f.category} | **Standards**: ${[f.cwe, ...f.standards].join(", ")}`
+    );
     lines.push(`- **Finding**: ${f.message}`);
     lines.push(`- **Snippet**: \`${f.snippet.replace(/`/g, "\\`")}\``);
     lines.push(`- **Remediation**: ${f.remediation}`);
@@ -113,7 +117,8 @@ export function formatSarif(result: ScanResult): string {
               properties: {
                 category: r.category,
                 cwe: r.cwe,
-                severity: r.severity
+                severity: r.severity,
+                tags: ["security", r.category, r.cwe, ...r.standards]
               }
             }))
           }

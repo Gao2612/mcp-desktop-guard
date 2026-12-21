@@ -1,6 +1,6 @@
 {
   "name": "mcp-desktop-guard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Defensive static security auditor for Electron-based AI desktop clients, MCP servers, and local AI plugins.",
   "type": "module",
   "bin": {
@@ -10,6 +10,7 @@
   "types": "./dist/index.d.ts",
   "files": [
     "dist",
+    "action.yml",
     "README.md",
     "README.zh-CN.md",
     "LICENSE",
@@ -42,8 +43,10 @@
   "engines": {
     "node": ">=20.0.0"
   },
-  "devDependencies": {
-    "@types/node": "^22.0.0",
+  "dependencies": {
     "typescript": "^5.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0"
   }
 }

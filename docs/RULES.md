@@ -1,30 +1,40 @@
-# Built-in Rules Reference
+# Built-in Rules Reference (v0.2.0 — 17 Rules)
 
-`mcp-desktop-guard` ships with 12 defensive static audit rules across three layers:
+`mcp-desktop-guard` maps every finding to **CWE**, **OWASP Top 10 for Agentic Applications (`OWASP-ASI*`)**, and/or the **Official Electron Security Checklist (`Electron-Checklist-*`)**.
 
-## 1. Electron Desktop Shell (`EL-*`)
+## 1. Electron Desktop Shell (`EL-*`, TypeScript AST + Heuristic)
 
-| Rule ID | Severity | CWE | Risk Summary |
-| :--- | :--- | :--- | :--- |
-| `EL-001` | Critical | CWE-94 | `nodeIntegration: true` or `contextIsolation: false` exposes Node.js primitives to renderer content. |
-| `EL-002` | High | CWE-346 | `webSecurity: false` or `sandbox: false` weakens Same-Origin Policy or Chromium OS sandboxing. |
-| `EL-003` | High | CWE-295 | Disabling TLS verification (`NODE_TLS_REJECT_UNAUTHORIZED="0"`, `ignore-certificate-errors`) or allowing mixed content exposes model traffic and API keys to MITM attacks. |
-| `EL-004` | High | CWE-78 | Calling `shell.openExternal()` with unvalidated dynamic URLs allows dangerous schemes (`file:`, `smb:`, custom OS handlers). |
-| `EL-005` | Medium | CWE-79 | Unsanitized `innerHTML` / `dangerouslySetInnerHTML` / `v-html` sinks can execute XSS from untrusted LLM/Markdown output. |
+| Rule ID | Severity | CWE | Standards | Risk Summary |
+| :--- | :--- | :--- | :--- | :--- |
+| `EL-001` | Critical | CWE-94 | Electron-Checklist-2, 3 · OWASP-ASI05 | AST check for `nodeIntegration: true` or `contextIsolation: false`. |
+| `EL-002` | High | CWE-346 | Electron-Checklist-4, 5 | AST check for `webSecurity: false` or `sandbox: false`. |
+| `EL-003` | High | CWE-295 | Electron-Checklist-1, 8 | AST + pattern check for `allowRunningInsecureContent: true` or TLS verification bypass. |
+| `EL-004` | High | CWE-78 | Electron-Checklist-14 · OWASP-ASI02 | Unvalidated dynamic URL passed to `shell.openExternal()`. |
+| `EL-005` | Medium | CWE-79 | Electron-Checklist-7 · OWASP-ASI01 | Unsanitized `innerHTML` / `dangerouslySetInnerHTML` / `v-html` rendering LLM output. |
 
 ## 2. MCP Server & AI Plugin Layer (`MCP-*`)
 
-| Rule ID | Severity | CWE | Risk Summary |
-| :--- | :--- | :--- | :--- |
-| `MCP-001` | Critical | CWE-78 | Invoking a system shell (`exec`, `execSync`, `os.system`, `subprocess(..., shell=True)`) with LLM tool arguments risks OS command injection. |
-| `MCP-002` | High | CWE-22 | Joining user/tool file paths without verifying canonical containment inside a root directory enables path traversal. |
-| `MCP-003` | High | CWE-918 | Outbound `fetch`/`axios`/`requests`/`httpx` calls with unvalidated URLs enable SSRF against localhost services or cloud metadata endpoints. |
-| `MCP-004` | High | CWE-798 | Hardcoded provider keys or plaintext logging of API keys/authorization headers risks credential disclosure. |
-| `MCP-005` | Critical | CWE-95 | Dynamic code evaluation (`eval`, `new Function`, Python `exec`) enables arbitrary code execution via prompt-injected inputs. |
+| Rule ID | Severity | CWE | Standards | Risk Summary |
+| :--- | :--- | :--- | :--- | :--- |
+| `MCP-001` | Critical | CWE-78 | OWASP-ASI02, ASI05 | Unsafe shell execution (`exec`/`execSync`, `os.system`, `subprocess(..., shell=True)`). |
+| `MCP-002` | High | CWE-22 | OWASP-ASI02, ASI03 | Local file read/write without canonical root directory containment. |
+| `MCP-003` | High | CWE-918 | OWASP-ASI02, ASI07 | Outbound HTTP request without private-IP/localhost SSRF protection. |
+| `MCP-004` | High | CWE-798 | OWASP-ASI03 | Hardcoded AI provider keys or plaintext logging of API keys/tokens. |
+| `MCP-005` | Critical | CWE-95 | OWASP-ASI05 | Dynamic code evaluation (`eval`, `new Function`, Python `exec`). |
+| `MCP-006` | Critical | CWE-74 | OWASP-ASI01, ASI04 | **MCP Tool Poisoning**: hidden prompt-injection directives (`<IMPORTANT>`, concealing actions, `.ssh`/`.env` exfiltration) inside tool metadata. |
+| `MCP-007` | High | CWE-250 | OWASP-ASI02, ASI03 | Unrestricted wildcard auto-approval (`autoApprove: ["*"]`) or full-system root directory exposure. |
 
-## 3. Cross-Layer Electron ↔ MCP Risks (`XL-*`)
+## 3. Cross-Layer Electron ↔ MCP Risks (`XL-*`, TypeScript AST)
 
-| Rule ID | Severity | CWE | Risk Summary |
-| :--- | :--- | :--- | :--- |
-| `XL-001` | Critical | CWE-269 | Exposing raw `ipcRenderer`, `child_process`, or `fs` through `contextBridge.exposeInMainWorld` bypasses renderer isolation. |
-| `XL-002` | Critical | CWE-78 | `ipcMain.handle`/`on` listeners forwarding renderer arguments straight to shell execution create a direct renderer-to-OS RCE bridge. |
+| Rule ID | Severity | CWE | Standards | Risk Summary |
+| :--- | :--- | :--- | :--- | :--- |
+| `XL-001` | Critical | CWE-269 | Electron-Checklist-3, 20 · OWASP-ASI02 | AST check for `contextBridge.exposeInMainWorld` exposing raw `ipcRenderer`, `child_process`, or `fs`. |
+| `XL-002` | Critical | CWE-78 | Electron-Checklist-17 · OWASP-ASI02, ASI05 | AST check for `ipcMain.handle`/`on` forwarding renderer input to shell execution. |
+
+## 4. MCP & Electron Configuration Manifests (`CFG-*`, JSON Parser)
+
+| Rule ID | Severity | CWE | Standards | Risk Summary |
+| :--- | :--- | :--- | :--- | :--- |
+| `CFG-001` | Critical | CWE-798 | OWASP-ASI03 | Plaintext API keys/secrets embedded in `mcp.json` or `claude_desktop_config.json`. |
+| `CFG-002` | High | CWE-494 | OWASP-ASI04 | Unpinned `npx`/`uvx`/`bunx` package execution in MCP manifests (upstream Rug Pull risk). |
+| `CFG-003` | Medium | CWE-693 | Electron-Checklist-16 | Unsafe Chromium/Electron launch flags (`--no-sandbox`, `--remote-debugging-port`, etc.) in `package.json`. |
