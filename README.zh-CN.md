@@ -19,6 +19,10 @@
 
 完整规则表见 [docs/RULES.md](docs/RULES.md)。
 
+## 安全研究与实战案例
+
+- [Auditing Real-World Electron MCP Servers: Cross-Layer Findings & Defensive Patterns (2026-12)](docs/research/auditing-electron-mcp-servers-2026.md) — 对 4 个活跃开源 Electron MCP 仓库的只读静态审计、人工复核、上游加固 PR 与静态扫描误报优化复盘。
+
 ---
 
 ## GitHub Action 快速接入

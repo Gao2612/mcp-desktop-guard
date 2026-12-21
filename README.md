@@ -20,6 +20,10 @@ Defensive static security auditor for **Electron-based AI desktop clients**, **M
 
 See [docs/RULES.md](docs/RULES.md) for the complete 17-rule reference.
 
+## Research & Field Studies
+
+- [Auditing Real-World Electron MCP Servers: Cross-Layer Findings & Defensive Patterns (Dec 2026)](docs/research/auditing-electron-mcp-servers-2026.md) — Read-only static audit and manual verification across 4 active open-source Electron MCP servers, upstream hardening PRs, and false-positive engineering lessons.
+
 ---
 
 ## GitHub Action Usage
