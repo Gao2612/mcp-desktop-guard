@@ -20,6 +20,25 @@ function isAgentRuleOrSkillFile(relativePath: string): boolean {
 // Zero-width chars, Bidi Trojan Source overrides, and Unicode Tag smuggling block (U+E0000..U+E007F)
 const HIDDEN_UNICODE_REGEX = /[\u200B-\u200D\u202A-\u202E\u2066-\u2069]|\uDB40[\uDC00-\uDC7F]/;
 
+function isBenignLocalizedOrEmojiJoiner(line: string, matchIndex: number, relativePath: string): boolean {
+  const codeUnit = line.charCodeAt(matchIndex);
+  // Allow ZWJ (U+200D) inside standard multi-codepoint emoji sequences (e.g. 👨‍💻)
+  if (codeUnit === 0x200d) {
+    const around = line.slice(Math.max(0, matchIndex - 2), Math.min(line.length, matchIndex + 3));
+    if (/\p{Extended_Pictographic}/u.test(around)) {
+      return true;
+    }
+  }
+  // Allow ZWNJ (U+200C) inside Persian/Arabic i18n locale dictionaries
+  if (codeUnit === 0x200c) {
+    const lowerPath = relativePath.toLowerCase();
+    if (/(?:^|\/)(?:i18n|locales?)\//.test(lowerPath) || /[\u0600-\u06FF]/.test(line)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export const agentSupplyChainRules: AuditRule[] = [
   {
     id: "AG-001",
@@ -39,6 +58,7 @@ export const agentSupplyChainRules: AuditRule[] = [
         const line = ctx.lines[i];
         const match = HIDDEN_UNICODE_REGEX.exec(line);
         if (!match) continue;
+        if (isBenignLocalizedOrEmojiJoiner(line, match.index, ctx.relativePath)) continue;
         const cp = line.codePointAt(match.index);
         const hex = cp ? `U+${cp.toString(16).toUpperCase().padStart(4, "0")}` : "unknown";
         findings.push({

@@ -70,3 +70,6 @@ export const BLOCKED_PATTERNS = [
   'eval(', // Direct eval calls
   'new Function(', // Dynamic function constructor
 ];
+
+// Standard multi-codepoint emoji ZWJ sequences must not trigger AG-001 false positives
+export const MAINTAINER_BADGE = "👨‍💻 Security Maintainer";

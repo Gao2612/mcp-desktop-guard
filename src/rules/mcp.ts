@@ -57,16 +57,30 @@ export const mcpRules: AuditRule[] = [
           }
         );
       }
-      return collectLineMatches(
+      const directFs = collectLineMatches(
         ctx,
         this,
-        /\b(?:fs|fsPromises)\.(?:readFile|readFileSync|writeFile|writeFileSync|unlink|unlinkSync|rm|rmSync)\s*\(\s*path\.(?:join|resolve)\s*\(/,
+        /\b(?:fs|fsPromises)\.(?:readFile|readFileSync|writeFile|writeFileSync|unlink|unlinkSync|rm|rmSync|createWriteStream|createReadStream)\s*\(\s*path\.(?:join|resolve)\s*\(/,
         "Filesystem operation using `path.join`/`path.resolve` without visible root directory containment check.",
         (_line, idx, context) => {
           const nearby = context.lines.slice(Math.max(0, idx - 6), idx + 1).join("\n");
           return !/startsWith\s*\(|path\.relative\s*\(|assertWithinRoot|isPathAllowed/i.test(nearby);
         }
       );
+      const streamVarFs = collectLineMatches(
+        ctx,
+        this,
+        /\bfs\.create(?:Write|Read)Stream\s*\(\s*[A-Za-z_$][\w$]*\s*\)/,
+        "Stream filesystem operation on a path variable constructed via `path.join`/`path.resolve` without visible root containment check.",
+        (_line, idx, context) => {
+          const nearby = context.lines.slice(Math.max(0, idx - 12), idx + 1).join("\n");
+          return (
+            /\bpath\.(?:join|resolve)\s*\(/.test(nearby) &&
+            !/startsWith\s*\(|path\.relative\s*\(|assertWithinRoot|isPathAllowed/i.test(nearby)
+          );
+        }
+      );
+      return [...directFs, ...streamVarFs];
     }
   },
   {
