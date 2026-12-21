@@ -13,7 +13,7 @@ import {
   SupportedLanguage
 } from "./types.js";
 
-export const TOOL_VERSION = "0.3.0";
+export const TOOL_VERSION = "0.4.0";
 
 const DEFAULT_EXCLUDES = new Set([
   "node_modules",

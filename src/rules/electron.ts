@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { createAstFinding, getPropertyName, visitAst } from "../ast.js";
+import { collectBooleanConstants, createAstFinding, getPropertyName, resolveBooleanExpr, visitAst } from "../ast.js";
 import { AuditRule, FileContext, Finding } from "../types.js";
 
 function isCommentLine(line: string, language: FileContext["language"]): boolean {
@@ -81,12 +81,14 @@ export const electronRules: AuditRule[] = [
     evaluate(ctx) {
       if (!ctx.ast) return [];
       const findings: Finding[] = [];
+      const boolConsts = collectBooleanConstants(ctx.ast);
       visitAst(ctx.ast, (node) => {
         if (!ts.isPropertyAssignment(node)) return;
         const propName = getPropertyName(node.name);
+        const resolved = resolveBooleanExpr(node.initializer, boolConsts);
         if (
-          (propName === "nodeIntegration" && node.initializer.kind === ts.SyntaxKind.TrueKeyword) ||
-          (propName === "contextIsolation" && node.initializer.kind === ts.SyntaxKind.FalseKeyword)
+          (propName === "nodeIntegration" && resolved === true) ||
+          (propName === "contextIsolation" && resolved === false)
         ) {
           findings.push(
             createAstFinding(
@@ -116,13 +118,12 @@ export const electronRules: AuditRule[] = [
     evaluate(ctx) {
       if (!ctx.ast) return [];
       const findings: Finding[] = [];
+      const boolConsts = collectBooleanConstants(ctx.ast);
       visitAst(ctx.ast, (node) => {
         if (!ts.isPropertyAssignment(node)) return;
         const propName = getPropertyName(node.name);
-        if (
-          (propName === "webSecurity" || propName === "sandbox") &&
-          node.initializer.kind === ts.SyntaxKind.FalseKeyword
-        ) {
+        const resolved = resolveBooleanExpr(node.initializer, boolConsts);
+        if ((propName === "webSecurity" || propName === "sandbox") && resolved === false) {
           findings.push(
             createAstFinding(
               ctx,

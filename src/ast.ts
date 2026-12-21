@@ -28,6 +28,34 @@ export function getPropertyName(nameNode: ts.PropertyName): string | undefined {
   return undefined;
 }
 
+/**
+ * Collects intra-file boolean constant bindings (e.g., `const ENABLE_NODE = true;`)
+ * so AST rules can resolve indirect variable references in Electron webPreferences.
+ */
+export function collectBooleanConstants(sourceFile: ts.SourceFile): Map<string, boolean> {
+  const map = new Map<string, boolean>();
+  visitAst(sourceFile, (node) => {
+    if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name) || !node.initializer) return;
+    if (node.initializer.kind === ts.SyntaxKind.TrueKeyword) {
+      map.set(node.name.text, true);
+    } else if (node.initializer.kind === ts.SyntaxKind.FalseKeyword) {
+      map.set(node.name.text, false);
+    }
+  });
+  return map;
+}
+
+export function resolveBooleanExpr(expr: ts.Expression, consts: Map<string, boolean>): boolean | undefined {
+  if (expr.kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (expr.kind === ts.SyntaxKind.FalseKeyword) return false;
+  if (ts.isIdentifier(expr) && consts.has(expr.text)) return consts.get(expr.text);
+  if (ts.isPrefixUnaryExpression(expr) && expr.operator === ts.SyntaxKind.ExclamationToken) {
+    const inner = resolveBooleanExpr(expr.operand, consts);
+    if (typeof inner === "boolean") return !inner;
+  }
+  return undefined;
+}
+
 export function createAstFinding(
   ctx: FileContext,
   rule: Omit<AuditRule, "evaluate">,

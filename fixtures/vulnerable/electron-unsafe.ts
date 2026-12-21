@@ -2,10 +2,12 @@
 import { BrowserWindow, contextBridge, ipcMain, ipcRenderer, shell } from "electron";
 import { exec } from "node:child_process";
 
+const ALLOW_NODE_INDIRECT = true;
+
 export function createUnsafeWindow() {
   return new BrowserWindow({
     webPreferences: {
-      nodeIntegration: true,
+      nodeIntegration: ALLOW_NODE_INDIRECT,
       contextIsolation: false,
       webSecurity: false,
       sandbox: false,

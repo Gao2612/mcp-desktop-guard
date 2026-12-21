@@ -179,5 +179,58 @@ export const configRules: AuditRule[] = [
       }
       return findings;
     }
+  },
+  {
+    id: "CFG-004",
+    title: "Outdated (EOL) Electron Runtime or Missing @electron/fuses Hardening",
+    category: "config",
+    severity: "medium",
+    cwe: "CWE-1104",
+    standards: ["Electron-Checklist-15", "Electron-Checklist-16"],
+    languages: ["json"],
+    description:
+      "Detects Electron applications pinned to known end-of-life Electron major versions (< 30) or shipping without @electron/fuses packaging hardening.",
+    remediation:
+      "Upgrade Electron to an actively supported release line and configure `@electron/fuses` to disable `RunAsNode` and `EnableNodeCliInspectArguments` in packaged builds.",
+    evaluate(ctx: FileContext): Finding[] {
+      if (path.basename(ctx.relativePath).toLowerCase() !== "package.json") return [];
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(ctx.content) as Record<string, unknown>;
+      } catch {
+        return [];
+      }
+
+      const deps = {
+        ...((parsed.dependencies as Record<string, unknown> | undefined) ?? {}),
+        ...((parsed.devDependencies as Record<string, unknown> | undefined) ?? {})
+      };
+      const electronSpec = typeof deps.electron === "string" ? deps.electron : undefined;
+      if (!electronSpec) return [];
+
+      const findings: Finding[] = [];
+      const majorMatch = /(\d+)\./.exec(electronSpec);
+      const major = majorMatch ? Number.parseInt(majorMatch[1], 10) : NaN;
+      const hasFuses = typeof deps["@electron/fuses"] === "string";
+
+      if (!Number.isNaN(major) && major < 30) {
+        const line = findLineForNeedle(ctx.lines, '"electron"');
+        findings.push({
+          ruleId: this.id,
+          title: this.title,
+          category: this.category,
+          severity: this.severity,
+          cwe: this.cwe,
+          standards: this.standards,
+          file: ctx.relativePath,
+          line,
+          column: 1,
+          snippet: (ctx.lines[line - 1] ?? "").trim().slice(0, 180),
+          message: `Electron dependency "${electronSpec}" targets an end-of-life major version (< 30)${hasFuses ? "" : " and @electron/fuses is not configured"}.`,
+          remediation: this.remediation
+        });
+      }
+      return findings;
+    }
   }
 ];

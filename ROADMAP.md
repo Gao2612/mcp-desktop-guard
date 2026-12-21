@@ -27,11 +27,11 @@ This roadmap tracks planned defensive capabilities for `mcp-desktop-guard` acros
 
 ## Planned
 
-### v0.4.0 — Intra-File Dataflow & Python AST
-- [ ] Intra-file variable/constant tracking in TypeScript AST (e.g., `const prefs = { nodeIntegration: true }; new BrowserWindow({ webPreferences: prefs })`).
+### v0.4.0 — Intra-File Constant Tracking, Electron EOL/Fuses & npm Readiness
+- [x] Intra-file boolean constant tracking in TypeScript AST (`const ALLOW_NODE = true; nodeIntegration: ALLOW_NODE`).
+- [x] Electron EOL major-version & `@electron/fuses` packaging hardening check (`CFG-004`).
+- [x] npm public package metadata (`publishConfig`, `homepage`, `bugs`) ready for `npm publish`.
 - [ ] Python AST support (`python3 -m ast` bridge) for higher-precision Python MCP server auditing.
-- [ ] Electron `@electron/fuses` hardening checks and EOL Electron major-version warnings in `package.json`.
-- [ ] Publish official `mcp-desktop-guard` package to npm for zero-install `npx mcp-desktop-guard .` usage.
 
 ### v0.5.0 — Large-Scale Empirical Audits & Ecosystem Integrations
 - [ ] Large-scale empirical study across 200+ public AI Skills / Agent Rules / MCP repositories.

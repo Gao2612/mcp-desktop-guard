@@ -3,5 +3,8 @@
   "version": "1.0.0",
   "scripts": {
     "start": "electron . --no-sandbox --remote-debugging-port=9222"
+  },
+  "devDependencies": {
+    "electron": "^28.3.0"
   }
 }
