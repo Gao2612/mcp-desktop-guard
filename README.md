@@ -8,17 +8,18 @@ Defensive static security auditor for **Electron-based AI desktop clients**, **M
 
 ---
 
-## Key Capabilities (v0.2.0)
+## Key Capabilities (v0.4.1)
 
-- **17 high-signal defensive rules** mapped to **CWE**, **OWASP Top 10 for Agentic Applications**, and the **Official Electron Security Checklist**:
+- **21 high-signal defensive rules** mapped to **CWE**, **OWASP Top 10 for Agentic Applications**, and the **Official Electron Security Checklist**:
   - **Electron Desktop Shell (`EL-001` – `EL-005`)**: TypeScript AST checks for `nodeIntegration`/`contextIsolation`, `webSecurity`/`sandbox`, TLS bypasses, unvalidated `shell.openExternal`, and unsanitized HTML rendering.
   - **MCP & AI Plugin Execution (`MCP-001` – `MCP-007`)**: shell command injection (Node.js & Python), path traversal, SSRF, hardcoded/logged API keys, dynamic `eval`/`exec`, **MCP Tool Description Poisoning (`MCP-006`)**, and wildcard auto-approval / root exposure (`MCP-007`).
   - **Cross-Layer Electron ↔ MCP (`XL-001` – `XL-002`)**: AST inspection of overly permissive `contextBridge` exports and `ipcMain` handlers forwarding renderer input to shell execution.
-  - **Configuration Manifests (`CFG-001` – `CFG-003`)**: plaintext credentials in `mcp.json`/`claude_desktop_config.json`, unpinned `npx`/`uvx` Rug Pull risk, and unsafe Electron CLI flags in `package.json`.
+  - **Configuration Manifests (`CFG-001` – `CFG-004`)**: plaintext credentials in `mcp.json`/`claude_desktop_config.json`, unpinned `npx`/`uvx` Rug Pull risk, unsafe Electron CLI flags in `package.json`, and outdated (EOL) Electron versions / missing `@electron/fuses` packaging hardening (`CFG-004`).
+  - **AI Agent Rules, Skills & Hooks Supply Chain (`AG-001` – `AG-003`)**: hidden zero-width/Bidi/Unicode Tag-block smuggling in rules and skills, prompt-injection directives hidden in Markdown HTML comments (`CLAUDE.md`/`AGENTS.md`/`SKILL.md`/`.cursorrules`), and remote pipe-to-shell (`curl | sh`) in agent hooks and settings.
 - **Multiple Output Formats**: Console, Markdown report, JSON, and GitHub Code Scanning **SARIF 2.1.0**.
 - **Ready-to-use GitHub Action (`action.yml`)**: Drop into any CI workflow in 5 lines.
 
-See [docs/RULES.md](docs/RULES.md) for the complete rule reference and [ROADMAP.md](ROADMAP.md) for upcoming milestones (`v0.3.0` ships 20 rules including AI Agent Rules/Skills/Hooks supply-chain checks `AG-001`–`AG-003`).
+See [docs/RULES.md](docs/RULES.md) for the complete rule reference and [ROADMAP.md](ROADMAP.md) for the roadmap (`v0.5.0` plans large-scale empirical audits, an optional read-only MCP server mode, and a baseline/suppression file).
 
 ## Research & Field Studies
 
@@ -31,7 +32,7 @@ See [docs/RULES.md](docs/RULES.md) for the complete rule reference and [ROADMAP.
 
 ```yaml
 - name: Audit Electron & MCP security
-  uses: Gao2612/mcp-desktop-guard@v0.2.0
+  uses: Gao2612/mcp-desktop-guard@v0.4.1
   with:
     target: "."
     format: "sarif"
@@ -51,7 +52,7 @@ cd mcp-desktop-guard
 # 2. Install dependencies
 npm install
 
-# 3. Build and run unit tests (verifies all 17 rules + zero false positives on safe fixtures)
+# 3. Build and run unit tests (verifies all 21 rules + zero false positives on safe fixtures)
 npm run build
 npm test
 ```
@@ -77,7 +78,7 @@ node dist/cli.js /path/to/target-repo --format markdown --output audit-report.md
 # Export SARIF 2.1.0 and fail CI on High/Critical findings
 node dist/cli.js /path/to/target-repo --format sarif --output audit.sarif --fail-on high
 
-# Run built-in vulnerable fixtures demo (triggers all 17 rules)
+# Run built-in vulnerable fixtures demo (triggers all 21 rules)
 npm run scan:fixtures
 
 # Self-audit this repository (0 findings)

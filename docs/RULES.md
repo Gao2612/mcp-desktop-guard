@@ -1,4 +1,4 @@
-# Built-in Rules Reference (v0.2.0 — 17 Rules)
+# Built-in Rules Reference (v0.4.1 — 21 Rules)
 
 `mcp-desktop-guard` maps every finding to **CWE**, **OWASP Top 10 for Agentic Applications (`OWASP-ASI*`)**, and/or the **Official Electron Security Checklist (`Electron-Checklist-*`)**.
 
