@@ -21,6 +21,7 @@
 
 ## 安全研究与实战案例
 
+- [Top 50 Public MCP Repositories: A Supply-Chain & Agent-Rule Security Snapshot (2026-12)](docs/research/top-50-mcp-supply-chain-study-2026.md) — 对 GitHub Top 50 高星 MCP 仓库的只读实证安全快照（96.3% 未锁版本 `npx`/`uvx`、58% 含 AI Agent 规则文件、36% 缺失 `SECURITY.md`）。
 - [Auditing Real-World Electron MCP Servers: Cross-Layer Findings & Defensive Patterns (2026-12)](docs/research/auditing-electron-mcp-servers-2026.md) — 对 4 个活跃开源 Electron MCP 仓库的只读静态审计、人工复核、上游加固 PR 与静态扫描误报优化复盘。
 
 ---

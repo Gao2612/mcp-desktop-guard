@@ -22,6 +22,7 @@ See [docs/RULES.md](docs/RULES.md) for the complete rule reference and [ROADMAP.
 
 ## Research & Field Studies
 
+- [Top 50 Public MCP Repositories: A Supply-Chain & Agent-Rule Security Snapshot (Dec 2026)](docs/research/top-50-mcp-supply-chain-study-2026.md) — Read-only empirical study across the top 50 MCP server repositories (96.3% unpinned `npx`/`uvx`, 58% shipping root AI agent rules, 36% missing `SECURITY.md`).
 - [Auditing Real-World Electron MCP Servers: Cross-Layer Findings & Defensive Patterns (Dec 2026)](docs/research/auditing-electron-mcp-servers-2026.md) — Read-only static audit and manual verification across 4 active open-source Electron MCP servers, upstream hardening PRs, and false-positive engineering lessons.
 
 ---
