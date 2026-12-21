@@ -42,7 +42,7 @@ test("SARIF 2.1.0 reporter includes OWASP & Electron standards tags", () => {
 
   assert.equal(sarif.version, "2.1.0");
   assert.equal(sarif.runs[0].tool.driver.name, "mcp-desktop-guard");
-  assert.equal(sarif.runs[0].tool.driver.version, "0.2.0");
+  assert.equal(sarif.runs[0].tool.driver.version, "0.2.1");
   assert.equal(sarif.runs[0].tool.driver.rules.length, ALL_RULES.length);
   assert.equal(sarif.runs[0].results.length, result.findings.length);
   assert.ok(sarif.runs[0].tool.driver.rules[0].properties.tags.includes("Electron-Checklist-2"));
@@ -51,7 +51,7 @@ test("SARIF 2.1.0 reporter includes OWASP & Electron standards tags", () => {
 test("Markdown reporter includes standards column and all categories", () => {
   const result = scanDirectory({ targetDir: VULNERABLE_DIR });
   const md = formatMarkdown(result);
-  assert.match(md, /# Security Audit Report — mcp-desktop-guard v0\.2\.0/);
+  assert.match(md, /# Security Audit Report — mcp-desktop-guard v0\.2\.1/);
   assert.match(md, /OWASP-ASI01/);
   assert.match(md, /MCP-006/);
   assert.match(md, /CFG-001/);

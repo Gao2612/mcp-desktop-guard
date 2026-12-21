@@ -19,8 +19,14 @@ function isRegexLiteralLine(line: string): boolean {
   return /^\/.*\/[gimsuy]*,?$/.test(line.trim());
 }
 
-function isPureStringLiteralLine(line: string): boolean {
-  const trimmed = line.trim();
+function isPureStringLiteralLine(line: string, language: FileContext["language"]): boolean {
+  let trimmed = line.trim();
+  // Strip trailing inline comments (e.g. `'eval(', // Direct eval calls`)
+  if (language === "python") {
+    trimmed = trimmed.replace(/\s+#.*$/, "").trim();
+  } else {
+    trimmed = trimmed.replace(/\s+\/\/.*$/, "").replace(/\s+\/\*.*\*\/$/, "").trim();
+  }
   return /^["'`].*["'`],?;?$/.test(trimmed) && !/^\s*(?:const|let|var|return)\b/.test(trimmed);
 }
 
@@ -37,7 +43,7 @@ export function collectLineMatches(
     const rawLine = ctx.lines[i];
     if (isCommentLine(rawLine, ctx.language)) continue;
     if (isRegexLiteralLine(rawLine)) continue;
-    if (!options?.allowPureLiteralLines && isPureStringLiteralLine(rawLine)) continue;
+    if (!options?.allowPureLiteralLines && isPureStringLiteralLine(rawLine, ctx.language)) continue;
     const match = pattern.exec(rawLine);
     if (!match) continue;
     if (extraGuard && !extraGuard(rawLine, i, ctx)) continue;

@@ -19,6 +19,7 @@ Options:
   --format <console|markdown|json|sarif>  Output format (default: console)
   --output <file>                         Write report to file instead of stdout
   --exclude <path>                        Exclude relative path or directory name (repeatable)
+  --exclude-tests                         Exclude common test/fixture/script directories
   --min-severity <low|medium|high|critical>
                                           Only report findings at or above severity
   --fail-on <low|medium|high|critical>    Exit with code 1 if any finding meets/exceeds severity
@@ -71,6 +72,8 @@ function main(): void {
     } else if (arg === "--exclude") {
       const val = args[++i];
       if (val) exclude.push(val);
+    } else if (arg === "--exclude-tests") {
+      exclude.push("test", "tests", "__tests__", "spec", "fixtures", "playground", "scripts");
     } else if (arg === "--min-severity") {
       const val = args[++i];
       if (!val || !isSeverity(val)) {

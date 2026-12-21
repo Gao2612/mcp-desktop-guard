@@ -64,3 +64,9 @@ export function logMaskedKey(apiKey: string) {
   const redacted = apiKey.slice(0, 4) + "***";
   console.log("Using masked apiKey:", redacted);
 }
+
+// Denylist patterns with trailing inline comments must not trigger false positives
+export const BLOCKED_PATTERNS = [
+  'eval(', // Direct eval calls
+  'new Function(', // Dynamic function constructor
+];
