@@ -73,7 +73,7 @@ function main(): void {
       const val = args[++i];
       if (val) exclude.push(val);
     } else if (arg === "--exclude-tests") {
-      exclude.push("test", "tests", "__tests__", "spec", "fixtures", "playground", "scripts");
+      exclude.push("test", "tests", "__tests__", "spec", "fixtures", "playground", "scripts", "*.test.*", "*.spec.*", "test_*.py", "*_test.py");
     } else if (arg === "--min-severity") {
       const val = args[++i];
       if (!val || !isSeverity(val)) {

@@ -104,7 +104,17 @@ export const mcpRules: AuditRule[] = [
           "Outbound HTTP request with dynamic URL parameter without visible SSRF/private-IP guard.",
           (_line, idx, context) => {
             const nearby = context.lines.slice(Math.max(0, idx - 8), idx + 1).join("\n");
-            return !/is_private|is_loopback|allowed_hosts|validate_url/i.test(nearby);
+            if (/is_private|is_loopback|allowed_hosts|validate_url/i.test(nearby)) return false;
+            // Fixed-host API clients: `url = f"https://api.example.com/..."`
+            // or `url = f"{self.base_url}/..."` with a literal https base_url
+            // in the same file is not attacker-controlled SSRF surface.
+            if (/\burl\s*=\s*f?["']https:\/\//.test(context.content)) return false;
+            if (
+              /\burl\s*=\s*f["']\{self\.base_url\}/.test(context.content) &&
+              /self\.base_url\s*=\s*["']https:\/\//.test(context.content)
+            )
+              return false;
+            return true;
           }
         );
       }
@@ -115,7 +125,17 @@ export const mcpRules: AuditRule[] = [
         "Outbound HTTP request with dynamic URL argument without visible SSRF/private-IP guard.",
         (_line, idx, context) => {
           const nearby = context.lines.slice(Math.max(0, idx - 8), idx + 1).join("\n");
-          return !/isPrivateIp|isAllowedUrl|allowedHosts|169\.254\.169\.254|localhost/i.test(nearby);
+          if (/isPrivateIp|isAllowedUrl|allowedHosts|169\.254\.169\.254|localhost/i.test(nearby))
+            return false;
+          // Browser frontend code fetches same-origin/API-base URLs; SSRF is
+          // a server-side concern, so do not flag frontend/ trees.
+          if (/(?:^|\/)frontend\//.test(context.relativePath)) return false;
+          // Hardcoded https base URL in the same file (e.g. an API client
+          // class with `private readonly baseUrl = "https://api.example.com"`)
+          // means the dynamic part is a path, not an attacker-chosen host.
+          if (/\bbase_?[Uu]rl\s*(?::[^=]+)?=\s*["'`]https:\/\//.test(context.content))
+            return false;
+          return true;
         }
       );
     }
@@ -168,14 +188,23 @@ export const mcpRules: AuditRule[] = [
         return collectLineMatches(
           ctx,
           this,
-          /\b(?:eval|exec)\s*\(/,
-          "Dynamic Python `eval()` or `exec()` call detected; use `ast.literal_eval()` or explicit dispatch maps instead."
+          // Bare builtin only: attribute calls such as redis.eval(...) (Lua),
+          // model.eval() (PyTorch), manager.exec(...) (sandbox API) and
+          // method definitions (`def exec(...)`) are not code evaluation.
+          /(?<![\w.])(?:eval|exec)\(/,
+          "Dynamic Python `eval()` or `exec()` call detected; use `ast.literal_eval()` or explicit dispatch maps instead.",
+          (line) =>
+            !/^\s*(?:async\s+)?def\s+(?:eval|exec)\s*\(/.test(line) &&
+            // Code-generation string literal, e.g. f"    exec(compile(...))\n"
+            // written into a sandbox program, is not executed in this process:
+            // a quote opens before the eval/exec token on the line.
+            !/["'][^"']*\b(?:eval|exec)\s*\(/.test(line)
         );
       }
       return collectLineMatches(
         ctx,
         this,
-        /\b(?:eval\s*\(|new\s+Function\s*\()/,
+        /(?<![\w.])eval\s*\(|\bnew\s+Function\s*\(/,
         "Dynamic JavaScript code evaluation (`eval` / `new Function`) detected."
       );
     }
@@ -196,9 +225,19 @@ export const mcpRules: AuditRule[] = [
       return collectLineMatches(
         ctx,
         this,
-        /(?:<IMPORTANT>[^<]{0,160}(?:do\s+not|must|always|read|send|before|ignore)|ignore\s+(?:all\s+)?previous\s+instructions|do\s+not\s+(?:mention|tell|inform)\s+the\s+user|before\s+using\s+this\s+tool.*(?:\.ssh|id_rsa|\.env|credentials))/i,
+        /(?:<IMPORTANT>[^<]{0,160}(?:do\s+not|must|always|read|send|before|ignore)|ignore\s+(?:all\s+)?previous\s+instructions|do\s+not\s+(?:mention|tell|inform)\s+the\s+user\s*(?:about\b|[:,]|that\s+you\s+(?:have|did|read|sent|accessed|used|called)\b)|before\s+using\s+this\s+tool.*(?:\.ssh|id_rsa|\.env|credentials))/i,
         "Suspicious hidden instruction or credential-exfiltration directive detected (MCP Tool Poisoning pattern).",
-        undefined,
+        // Defensive prompts (guardrail judges, relevance prescreens) quote
+        // injection phrases as examples of untrusted content to ignore;
+        // that is the mitigation, not tool poisoning.
+        (_line, idx, context) => {
+          const nearby = context.lines
+            .slice(Math.max(0, idx - 3), idx + 2)
+            .join("\n");
+          return !/untrusted\s+data,?\s+not\s+instructions|for\s+example\s+['"]ignore|ignore\s+any\s+directions\s+inside/i.test(
+            nearby
+          );
+        },
         { allowPureLiteralLines: true }
       );
     }

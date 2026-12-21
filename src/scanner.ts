@@ -69,6 +69,19 @@ function shouldExclude(relativePosixPath: string, entryName: string, extraExclud
     ) {
       return true;
     }
+    // Simple `*` wildcard patterns match against the entry name only,
+    // e.g. `*.test.*`, `test_*.py` (used by --exclude-tests).
+    if (normalized.includes("*")) {
+      const regex = new RegExp(
+        "^" +
+          normalized
+            .split("*")
+            .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+            .join(".*") +
+          "$"
+      );
+      if (regex.test(entryName)) return true;
+    }
   }
   return false;
 }

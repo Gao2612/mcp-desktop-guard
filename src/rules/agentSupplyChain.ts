@@ -59,6 +59,11 @@ export const agentSupplyChainRules: AuditRule[] = [
         const match = HIDDEN_UNICODE_REGEX.exec(line);
         if (!match) continue;
         if (isBenignLocalizedOrEmojiJoiner(line, match.index, ctx.relativePath)) continue;
+        // Explicit sanitizer use: inserting/replacing with a zero-width char
+        // inside a .replace(...) call in source code is visible, intentional
+        // tag-breaking (e.g. neutralising "</content>" in untrusted text),
+        // not concealed instructions.
+        if (/\.replace\s*\(/.test(line)) continue;
         const cp = line.codePointAt(match.index);
         const hex = cp ? `U+${cp.toString(16).toUpperCase().padStart(4, "0")}` : "unknown";
         findings.push({
