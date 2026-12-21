@@ -146,25 +146,26 @@ export const electronRules: AuditRule[] = [
     standards: ["Electron-Checklist-1", "Electron-Checklist-8"],
     languages: ["javascript", "typescript"],
     description:
-      "Detects disabling TLS certificate verification or permitting insecure HTTP content inside HTTPS Electron views.",
+      "Detects disabling TLS certificate verification or permitting insecure HTTP content inside HTTPS Electron views, resolving intra-file boolean constants for `allowRunningInsecureContent` like EL-001/EL-002.",
     remediation:
       "Never globally bypass TLS certificate errors or set NODE_TLS_REJECT_UNAUTHORIZED='0'. Pin or trust specific enterprise CA certificates instead.",
     evaluate(ctx) {
       const findings: Finding[] = [];
       if (ctx.ast) {
+        const boolConsts = collectBooleanConstants(ctx.ast);
         visitAst(ctx.ast, (node) => {
           if (ts.isPropertyAssignment(node)) {
             const propName = getPropertyName(node.name);
             if (
               propName === "allowRunningInsecureContent" &&
-              node.initializer.kind === ts.SyntaxKind.TrueKeyword
+              resolveBooleanExpr(node.initializer, boolConsts) === true
             ) {
               findings.push(
                 createAstFinding(
                   ctx,
                   this,
                   node,
-                  "Electron allows running insecure HTTP content inside HTTPS views (`allowRunningInsecureContent: true`)."
+                  "Electron allows running insecure HTTP content inside HTTPS views (`allowRunningInsecureContent` resolves to `true`)."
                 )
               );
             }
