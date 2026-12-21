@@ -38,3 +38,11 @@
 | `CFG-001` | Critical | CWE-798 | OWASP-ASI03 | Plaintext API keys/secrets embedded in `mcp.json` or `claude_desktop_config.json`. |
 | `CFG-002` | High | CWE-494 | OWASP-ASI04 | Unpinned `npx`/`uvx`/`bunx` package execution in MCP manifests (upstream Rug Pull risk). |
 | `CFG-003` | Medium | CWE-693 | Electron-Checklist-16 | Unsafe Chromium/Electron launch flags (`--no-sandbox`, `--remote-debugging-port`, etc.) in `package.json`. |
+
+## 5. AI Agent Rules, Skills & Hooks Supply Chain (`AG-*`)
+
+| Rule ID | Severity | CWE | Standards | Risk Summary |
+| :--- | :--- | :--- | :--- | :--- |
+| `AG-001` | Critical | CWE-116 | OWASP-ASI01, ASI04 | Hidden zero-width Unicode, Bidi Trojan Source overrides, or Unicode Tag-block smuggling in rules/skills/code. |
+| `AG-002` | High | CWE-74 | OWASP-ASI01, ASI04 | Hidden prompt-injection or exfiltration directives inside Markdown HTML comments of `CLAUDE.md`/`AGENTS.md`/`SKILL.md`/`.cursorrules`. |
+| `AG-003` | Critical | CWE-78 | OWASP-ASI04, ASI05 | Unsafe remote pipe-to-shell (`curl \| sh`, `wget \| bash`, encoded PowerShell) inside agent hooks or settings. |

@@ -9,22 +9,23 @@ const REPO_ROOT = path.resolve(process.cwd());
 const VULNERABLE_DIR = path.join(REPO_ROOT, "fixtures", "vulnerable");
 const SAFE_DIR = path.join(REPO_ROOT, "fixtures", "safe");
 
-test("all 17 built-in rules fire on vulnerable fixtures", () => {
+test("all 20 built-in rules fire on vulnerable fixtures", () => {
   const result = scanDirectory({ targetDir: VULNERABLE_DIR });
   const firedRuleIds = new Set(result.findings.map((f) => f.ruleId));
 
-  assert.equal(ALL_RULES.length, 17);
+  assert.equal(ALL_RULES.length, 20);
   for (const rule of ALL_RULES) {
     assert.ok(
       firedRuleIds.has(rule.id),
       `Expected rule ${rule.id} to trigger on vulnerable fixtures, fired: ${[...firedRuleIds].join(", ")}`
     );
   }
-  assert.ok(result.summary.totalFilesScanned >= 6);
+  assert.ok(result.summary.totalFilesScanned >= 8);
   assert.ok(result.summary.byCategory.electron > 0);
   assert.ok(result.summary.byCategory.mcp > 0);
   assert.ok(result.summary.byCategory["cross-layer"] > 0);
   assert.ok(result.summary.byCategory.config > 0);
+  assert.ok(result.summary.byCategory["agent-supply-chain"] > 0);
 });
 
 test("hardened safe fixtures produce zero false positives", () => {
@@ -42,7 +43,7 @@ test("SARIF 2.1.0 reporter includes OWASP & Electron standards tags", () => {
 
   assert.equal(sarif.version, "2.1.0");
   assert.equal(sarif.runs[0].tool.driver.name, "mcp-desktop-guard");
-  assert.equal(sarif.runs[0].tool.driver.version, "0.2.1");
+  assert.equal(sarif.runs[0].tool.driver.version, "0.3.0");
   assert.equal(sarif.runs[0].tool.driver.rules.length, ALL_RULES.length);
   assert.equal(sarif.runs[0].results.length, result.findings.length);
   assert.ok(sarif.runs[0].tool.driver.rules[0].properties.tags.includes("Electron-Checklist-2"));
@@ -51,7 +52,10 @@ test("SARIF 2.1.0 reporter includes OWASP & Electron standards tags", () => {
 test("Markdown reporter includes standards column and all categories", () => {
   const result = scanDirectory({ targetDir: VULNERABLE_DIR });
   const md = formatMarkdown(result);
-  assert.match(md, /# Security Audit Report — mcp-desktop-guard v0\.2\.1/);
+  assert.match(md, /# Security Audit Report — mcp-desktop-guard v0\.3\.0/);
+  assert.match(md, /AG-001/);
+  assert.match(md, /AG-002/);
+  assert.match(md, /AG-003/);
   assert.match(md, /OWASP-ASI01/);
   assert.match(md, /MCP-006/);
   assert.match(md, /CFG-001/);

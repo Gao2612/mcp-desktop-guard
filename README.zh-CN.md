@@ -17,7 +17,7 @@
   - **配置文件审计（`CFG-001` – `CFG-003`）**：检测 `mcp.json`/`claude_desktop_config.json` 中的明文密钥、未锁定版本的 `npx`/`uvx`（Rug Pull 风险）、以及 `package.json` 中的危险 Electron 启动参数。
 - **开箱即用的 GitHub Action（`action.yml`）**：5 行 YAML 即可接入任意仓库的 PR 门禁与 SARIF 安全面板。
 
-完整规则表见 [docs/RULES.md](docs/RULES.md)。
+完整规则表见 [docs/RULES.md](docs/RULES.md)，持续演进路线见 [ROADMAP.md](ROADMAP.md)（`v0.3.0` 已升级至 20 条规则，新增 AI Agent Rules/Skills/Hooks 供应链检测 `AG-001`–`AG-003`）。
 
 ## 安全研究与实战案例
 

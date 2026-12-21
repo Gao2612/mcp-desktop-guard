@@ -13,7 +13,7 @@ import {
   SupportedLanguage
 } from "./types.js";
 
-export const TOOL_VERSION = "0.2.1";
+export const TOOL_VERSION = "0.3.0";
 
 const DEFAULT_EXCLUDES = new Set([
   "node_modules",
@@ -45,10 +45,14 @@ const EXTENSION_MAP: Record<string, SupportedLanguage> = {
   ".html": "html",
   ".htm": "html",
   ".py": "python",
-  ".json": "json"
+  ".json": "json",
+  ".md": "markdown",
+  ".mdc": "markdown"
 };
 
 function detectLanguage(filePath: string): SupportedLanguage | null {
+  const base = path.basename(filePath).toLowerCase();
+  if (base === ".cursorrules") return "markdown";
   const ext = path.extname(filePath).toLowerCase();
   return EXTENSION_MAP[ext] ?? null;
 }
@@ -165,7 +169,8 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     electron: 0,
     mcp: 0,
     "cross-layer": 0,
-    config: 0
+    config: 0,
+    "agent-supply-chain": 0
   };
 
   for (const finding of findings) {

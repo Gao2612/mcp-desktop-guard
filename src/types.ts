@@ -2,9 +2,9 @@ import type ts from "typescript";
 
 export type Severity = "critical" | "high" | "medium" | "low";
 
-export type RuleCategory = "electron" | "mcp" | "cross-layer" | "config";
+export type RuleCategory = "electron" | "mcp" | "cross-layer" | "config" | "agent-supply-chain";
 
-export type SupportedLanguage = "javascript" | "typescript" | "python" | "html" | "json";
+export type SupportedLanguage = "javascript" | "typescript" | "python" | "html" | "json" | "markdown";
 
 export interface Finding {
   ruleId: string;

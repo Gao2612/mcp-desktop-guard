@@ -18,7 +18,7 @@ Defensive static security auditor for **Electron-based AI desktop clients**, **M
 - **Multiple Output Formats**: Console, Markdown report, JSON, and GitHub Code Scanning **SARIF 2.1.0**.
 - **Ready-to-use GitHub Action (`action.yml`)**: Drop into any CI workflow in 5 lines.
 
-See [docs/RULES.md](docs/RULES.md) for the complete 17-rule reference.
+See [docs/RULES.md](docs/RULES.md) for the complete rule reference and [ROADMAP.md](ROADMAP.md) for upcoming milestones (`v0.3.0` ships 20 rules including AI Agent Rules/Skills/Hooks supply-chain checks `AG-001`–`AG-003`).
 
 ## Research & Field Studies
 
