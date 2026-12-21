@@ -1,0 +1,49 @@
+{
+  "name": "mcp-desktop-guard",
+  "version": "0.1.0",
+  "description": "Defensive static security auditor for Electron-based AI desktop clients, MCP servers, and local AI plugins.",
+  "type": "module",
+  "bin": {
+    "mcp-desktop-guard": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE",
+    "SECURITY.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js",
+    "scan:self": "npm run build && node dist/cli.js . --exclude fixtures --exclude tests --fail-on high",
+    "scan:fixtures": "npm run build && node dist/cli.js fixtures --format markdown"
+  },
+  "keywords": [
+    "security",
+    "mcp",
+    "electron",
+    "static-analysis",
+    "sarif",
+    "ai-security",
+    "defensive-security",
+    "audit"
+  ],
+  "author": "Gao2612",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Gao2612/mcp-desktop-guard.git"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}

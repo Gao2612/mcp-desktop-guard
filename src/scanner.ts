@@ -1,0 +1,177 @@
+import fs from "node:fs";
+import path from "node:path";
+import { ALL_RULES } from "./rules/index.js";
+import {
+  FileContext,
+  Finding,
+  RuleCategory,
+  ScanOptions,
+  ScanResult,
+  Severity,
+  SEVERITY_RANK,
+  SupportedLanguage
+} from "./types.js";
+
+export const TOOL_VERSION = "0.1.0";
+
+const DEFAULT_EXCLUDES = new Set([
+  "node_modules",
+  ".git",
+  "dist",
+  "dist-test",
+  "build",
+  "out",
+  ".next",
+  ".venv",
+  "venv",
+  "__pycache__",
+  "coverage"
+]);
+
+const EXTENSION_MAP: Record<string, SupportedLanguage> = {
+  ".js": "javascript",
+  ".mjs": "javascript",
+  ".cjs": "javascript",
+  ".jsx": "javascript",
+  ".ts": "typescript",
+  ".mts": "typescript",
+  ".cts": "typescript",
+  ".tsx": "typescript",
+  ".vue": "html",
+  ".html": "html",
+  ".htm": "html",
+  ".py": "python"
+};
+
+function detectLanguage(filePath: string): SupportedLanguage | null {
+  const ext = path.extname(filePath).toLowerCase();
+  return EXTENSION_MAP[ext] ?? null;
+}
+
+function shouldExclude(relativePosixPath: string, entryName: string, extraExcludes: string[]): boolean {
+  if (DEFAULT_EXCLUDES.has(entryName)) return true;
+  for (const pattern of extraExcludes) {
+    const normalized = pattern.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    if (!normalized) continue;
+    if (
+      relativePosixPath === normalized ||
+      relativePosixPath.startsWith(`${normalized}/`) ||
+      entryName === normalized
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function collectFiles(rootDir: string, currentDir: string, extraExcludes: string[], acc: string[]): void {
+  const entries = fs.readdirSync(currentDir, { withFileTypes: true });
+  for (const entry of entries) {
+    const fullPath = path.join(currentDir, entry.name);
+    const relativePosix = path.relative(rootDir, fullPath).replace(/\\/g, "/");
+    if (shouldExclude(relativePosix, entry.name, extraExcludes)) continue;
+
+    if (entry.isDirectory()) {
+      collectFiles(rootDir, fullPath, extraExcludes, acc);
+    } else if (entry.isFile()) {
+      if (detectLanguage(fullPath) !== null) {
+        acc.push(fullPath);
+      }
+    }
+  }
+}
+
+export function scanDirectory(options: ScanOptions): ScanResult {
+  const targetDir = path.resolve(options.targetDir);
+  if (!fs.existsSync(targetDir)) {
+    throw new Error(`Target path does not exist: ${targetDir}`);
+  }
+
+  const extraExcludes = options.exclude ?? [];
+  const files: string[] = [];
+  const stat = fs.statSync(targetDir);
+  if (stat.isFile()) {
+    if (detectLanguage(targetDir) !== null) {
+      files.push(targetDir);
+    }
+  } else {
+    collectFiles(targetDir, targetDir, extraExcludes, files);
+  }
+
+  const activeRules = options.ruleIds && options.ruleIds.length > 0
+    ? ALL_RULES.filter((r) => options.ruleIds!.includes(r.id))
+    : ALL_RULES;
+
+  const minRank = options.minSeverity ? SEVERITY_RANK[options.minSeverity] : 0;
+  const findings: Finding[] = [];
+
+  for (const filePath of files) {
+    const language = detectLanguage(filePath);
+    if (!language) continue;
+
+    let content: string;
+    try {
+      const fileStat = fs.statSync(filePath);
+      // Skip very large generated/minified bundles (> 2MB)
+      if (fileStat.size > 2 * 1024 * 1024) continue;
+      content = fs.readFileSync(filePath, "utf8");
+    } catch {
+      continue;
+    }
+
+    const relativePath = stat.isFile()
+      ? path.basename(filePath)
+      : path.relative(targetDir, filePath).replace(/\\/g, "/");
+
+    const ctx: FileContext = {
+      filePath,
+      relativePath,
+      language,
+      content,
+      lines: content.split(/\r?\n/)
+    };
+
+    for (const rule of activeRules) {
+      if (!rule.languages.includes(language)) continue;
+      if (SEVERITY_RANK[rule.severity] < minRank) continue;
+      findings.push(...rule.evaluate(ctx));
+    }
+  }
+
+  findings.sort((a, b) => {
+    const sevDiff = SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity];
+    if (sevDiff !== 0) return sevDiff;
+    if (a.file !== b.file) return a.file.localeCompare(b.file);
+    return a.line - b.line;
+  });
+
+  const bySeverity: Record<Severity, number> = {
+    critical: 0,
+    high: 0,
+    medium: 0,
+    low: 0
+  };
+  const byCategory: Record<RuleCategory, number> = {
+    electron: 0,
+    mcp: 0,
+    "cross-layer": 0
+  };
+
+  for (const finding of findings) {
+    bySeverity[finding.severity]++;
+    byCategory[finding.category]++;
+  }
+
+  return {
+    toolVersion: TOOL_VERSION,
+    targetDir,
+    timestamp: new Date().toISOString(),
+    summary: {
+      totalFilesScanned: files.length,
+      totalFindings: findings.length,
+      bySeverity,
+      byCategory
+    },
+    findings
+  };
+}
