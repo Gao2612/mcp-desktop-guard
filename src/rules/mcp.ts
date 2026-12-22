@@ -180,6 +180,7 @@ export const mcpRules: AuditRule[] = [
         "Outbound HTTP request with dynamic URL argument without visible SSRF/private-IP guard.",
         (_line, idx, context) => {
           const nearby = context.lines.slice(Math.max(0, idx - 8), idx + 1).join("\n");
+          const bareUrlArg = !/\(\s*(?:args|params|input)\./.test(_line);
           if (/isPrivateIp|isAllowedUrl|allowedHosts|169\.254\.169\.254|localhost|applySSRFSafeAgent|fetchGuard|guardedFetch|isBlockedAddress/i.test(nearby))
             return false;
           // Browser frontend code fetches same-origin/API-base URLs; SSRF is
@@ -189,6 +190,25 @@ export const mcpRules: AuditRule[] = [
           // class with `private readonly baseUrl = "https://api.example.com"`)
           // means the dynamic part is a path, not an attacker-chosen host.
           if (/\bbase_?[Uu]rl\s*(?::[^=]+)?=\s*["'`]https:\/\//.test(context.content))
+            return false;
+          // Operator-configured API base with a fixed https default, e.g.
+          // `const base = (api.apiUrl ?? DEFAULT_API_URL)...` where
+          // DEFAULT_API_URL is a literal https URL: the host comes from
+          // deployment config, not from tool arguments.
+          if (
+            bareUrlArg &&
+            /\bDEFAULT_[A-Z_]*URL\s*=\s*["']https:\/\//.test(context.content) &&
+            /\b(?:apiUrl|baseUrl)\s*\?\?\s*DEFAULT_[A-Z_]*URL/.test(context.content)
+          )
+            return false;
+          // Base URL injected via constructor/options config, e.g.
+          // `const apiUrl = ensureNoTrailingSlash(options.apiUrl)` or
+          // `this.#url = options.url`: operator-supplied, not tool input.
+          if (
+            bareUrlArg &&
+            (/\b(?:options|config)\.(?:apiUrl|baseUrl)\b/.test(context.content) ||
+              /this\.#?url\s*=\s*options\.url\b/.test(context.content))
+          )
             return false;
           return true;
         }
