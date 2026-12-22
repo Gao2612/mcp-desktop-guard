@@ -77,3 +77,8 @@ export const MAINTAINER_BADGE = "👨‍💻 Security Maintainer";
 // Regex literals matching emoji ZWJ must not trigger AG-001 false positives
 export const EMOJI_STRIP_REGEX =
   /\p{Extended_Pictographic}|‍/gu;
+
+// Static log messages mentioning "authorization" without printing a variable must not trigger MCP-004
+export function logAuthNotice(logger: { warn: (m: string) => void }) {
+  logger.warn("[oauth] Missing authorization code");
+}

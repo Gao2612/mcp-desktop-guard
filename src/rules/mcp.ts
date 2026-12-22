@@ -125,7 +125,7 @@ export const mcpRules: AuditRule[] = [
         "Outbound HTTP request with dynamic URL argument without visible SSRF/private-IP guard.",
         (_line, idx, context) => {
           const nearby = context.lines.slice(Math.max(0, idx - 8), idx + 1).join("\n");
-          if (/isPrivateIp|isAllowedUrl|allowedHosts|169\.254\.169\.254|localhost/i.test(nearby))
+          if (/isPrivateIp|isAllowedUrl|allowedHosts|169\.254\.169\.254|localhost|applySSRFSafeAgent|fetchGuard|guardedFetch|isBlockedAddress/i.test(nearby))
             return false;
           // Browser frontend code fetches same-origin/API-base URLs; SSRF is
           // a server-side concern, so do not flag frontend/ trees.
@@ -166,7 +166,10 @@ export const mcpRules: AuditRule[] = [
         this,
         /\b(?:console\.log|logger\.(?:info|debug|warn|error)|print)\s*\([^)]*(?:apiKey|api_key|ANTHROPIC_API_KEY|OPENAI_API_KEY|authorization)[^)]*\)/i,
         "Sensitive API key or authorization credential may be written to plaintext logs.",
-        (line) => !/mask|redact|slice\(0,\s*4\)|\*+/i.test(line)
+        (line) =>
+          !/mask|redact|slice\(0,\s*4\)|\*+/i.test(line) &&
+          // Skip static log messages with no interpolated/extra arguments (e.g. `logger.warn('Missing authorization code')`)
+          /(?:,|\+|\$\{)/.test(line)
       );
       return [...keyFindings, ...logFindings];
     }
