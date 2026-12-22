@@ -13,7 +13,26 @@ import {
   SupportedLanguage
 } from "./types.js";
 
-export const TOOL_VERSION = "0.4.1";
+export const TOOL_VERSION = "0.5.0";
+
+interface IgnoreConfig {
+  ignoreRules?: string[];
+  ignoreFiles?: string[];
+}
+
+function loadIgnoreConfig(targetDir: string): IgnoreConfig {
+  const ignorePath = path.join(targetDir, ".mcp-guard-ignore.json");
+  if (!fs.existsSync(ignorePath)) return {};
+  try {
+    const parsed = JSON.parse(fs.readFileSync(ignorePath, "utf8")) as IgnoreConfig;
+    return {
+      ignoreRules: Array.isArray(parsed.ignoreRules) ? parsed.ignoreRules : [],
+      ignoreFiles: Array.isArray(parsed.ignoreFiles) ? parsed.ignoreFiles : []
+    };
+  } catch {
+    return {};
+  }
+}
 
 const DEFAULT_EXCLUDES = new Set([
   "node_modules",
@@ -109,9 +128,10 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     throw new Error(`Target path does not exist: ${targetDir}`);
   }
 
-  const extraExcludes = options.exclude ?? [];
-  const files: string[] = [];
   const stat = fs.statSync(targetDir);
+  const ignoreCfg = stat.isDirectory() ? loadIgnoreConfig(targetDir) : {};
+  const extraExcludes = [...(options.exclude ?? []), ...(ignoreCfg.ignoreFiles ?? [])];
+  const files: string[] = [];
   if (stat.isFile()) {
     if (detectLanguage(targetDir) !== null) {
       files.push(targetDir);
@@ -120,9 +140,11 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     collectFiles(targetDir, targetDir, extraExcludes, files);
   }
 
-  const activeRules = options.ruleIds && options.ruleIds.length > 0
+  const ignoredRuleSet = new Set(ignoreCfg.ignoreRules ?? []);
+  const activeRules = (options.ruleIds && options.ruleIds.length > 0
     ? ALL_RULES.filter((r) => options.ruleIds!.includes(r.id))
-    : ALL_RULES;
+    : ALL_RULES
+  ).filter((r) => !ignoredRuleSet.has(r.id));
 
   const minRank = options.minSeverity ? SEVERITY_RANK[options.minSeverity] : 0;
   const findings: Finding[] = [];

@@ -20,6 +20,13 @@ export function openLinkUnsafe(targetUrl: string) {
   shell.openExternal(targetUrl);
 }
 
+export function attachUnsafeWindowOpenHandler(win: BrowserWindow) {
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url);
+    return { action: "deny" };
+  });
+}
+
 export function renderMarkdownUnsafe(el: HTMLElement, llmOutput: string) {
   el.innerHTML = llmOutput;
 }

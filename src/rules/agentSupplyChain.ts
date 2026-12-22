@@ -21,6 +21,11 @@ function isAgentRuleOrSkillFile(relativePath: string): boolean {
 const HIDDEN_UNICODE_REGEX = /[\u200B-\u200D\u202A-\u202E\u2066-\u2069]|\uDB40[\uDC00-\uDC7F]/;
 
 function isBenignLocalizedOrEmojiJoiner(line: string, matchIndex: number, relativePath: string): boolean {
+  const trimmed = line.trim();
+  // Ignore regex literals that explicitly match emoji/unicode classes
+  if (/^\/.*\/[gimsuy]*[,;]?$/.test(trimmed)) {
+    return true;
+  }
   const codeUnit = line.charCodeAt(matchIndex);
   // Allow ZWJ (U+200D) inside standard multi-codepoint emoji sequences (e.g. 👨‍💻)
   if (codeUnit === 0x200d) {

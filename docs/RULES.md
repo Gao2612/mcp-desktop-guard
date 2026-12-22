@@ -11,6 +11,7 @@
 | `EL-003` | High | CWE-295 | Electron-Checklist-1, 8 | AST + pattern check for `allowRunningInsecureContent: true` or TLS verification bypass. |
 | `EL-004` | High | CWE-78 | Electron-Checklist-14 · OWASP-ASI02 | Unvalidated dynamic URL passed to `shell.openExternal()`. |
 | `EL-005` | Medium | CWE-79 | Electron-Checklist-7 · OWASP-ASI01 | Unsanitized `innerHTML` / `dangerouslySetInnerHTML` / `v-html` rendering LLM output. |
+| `EL-006` | High | CWE-78 | Electron-Checklist-14 · OWASP-ASI02 | AST check for `setWindowOpenHandler` calling `shell.openExternal()` without protocol allowlist validation. |
 
 ## 2. MCP Server & AI Plugin Layer (`MCP-*`)
 

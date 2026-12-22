@@ -33,10 +33,11 @@ This roadmap tracks planned defensive capabilities for `mcp-desktop-guard` acros
 - [x] npm public package metadata (`publishConfig`, `homepage`, `bugs`) ready for `npm publish`.
 - [ ] Python AST support (`python3 -m ast` bridge) for higher-precision Python MCP server auditing.
 
-### v0.5.0 — Large-Scale Empirical Audits & Ecosystem Integrations
-- [ ] Large-scale empirical study across 200+ public AI Skills / Agent Rules / MCP repositories.
+### v0.5.0 — Baseline Suppression, `setWindowOpenHandler` AST & Empirical Studies
+- [x] Empirical supply-chain study across Top 50 public MCP repositories (`docs/research/top-50-mcp-supply-chain-study-2026.md`).
+- [x] Baseline / suppression file (`.mcp-guard-ignore.json`) for incremental CI adoption in legacy repositories.
+- [x] `EL-006` AST check for unvalidated `shell.openExternal()` inside `setWindowOpenHandler`.
 - [ ] Optional MCP server mode (read-only defensive self-audit tool callable by coding agents).
-- [ ] Baseline / suppression file (`.mcp-guard-ignore.json`) for incremental CI adoption in legacy repositories.
 
 ---
 

@@ -73,3 +73,7 @@ export const BLOCKED_PATTERNS = [
 
 // Standard multi-codepoint emoji ZWJ sequences must not trigger AG-001 false positives
 export const MAINTAINER_BADGE = "👨‍💻 Security Maintainer";
+
+// Regex literals matching emoji ZWJ must not trigger AG-001 false positives
+export const EMOJI_STRIP_REGEX =
+  /\p{Extended_Pictographic}|‍/gu;

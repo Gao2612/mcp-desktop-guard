@@ -244,5 +244,43 @@ export const electronRules: AuditRule[] = [
         }
       );
     }
+  },
+  {
+    id: "EL-006",
+    title: "Unvalidated shell.openExternal Inside Electron setWindowOpenHandler",
+    category: "electron",
+    severity: "high",
+    cwe: "CWE-78",
+    standards: ["Electron-Checklist-14", "OWASP-ASI02"],
+    languages: ["javascript", "typescript"],
+    description:
+      "Uses TypeScript AST inspection to detect Electron webContents.setWindowOpenHandler callbacks that call shell.openExternal() without enforcing an explicit http/https protocol allowlist.",
+    remediation:
+      "Validate `new URL(url).protocol` against an explicit allowlist (`https:`, `http:`, `mailto:`) inside `setWindowOpenHandler` before calling `shell.openExternal()`.",
+    evaluate(ctx) {
+      if (!ctx.ast) return [];
+      const findings: Finding[] = [];
+      const sf = ctx.ast;
+      visitAst(sf, (node) => {
+        if (!ts.isCallExpression(node)) return;
+        const callee = node.expression.getText(sf);
+        if (!callee.endsWith("setWindowOpenHandler") || node.arguments.length === 0) return;
+        const callbackText = node.arguments[0].getText(sf);
+        if (!/\bshell\.openExternal\s*\(/.test(callbackText)) return;
+        const hasProtocolGuard =
+          /\.protocol\b|allowedProtocols|openSafeExternal|startsWith\s*\(\s*["']https?:\/\//i.test(callbackText);
+        if (!hasProtocolGuard) {
+          findings.push(
+            createAstFinding(
+              ctx,
+              this,
+              node,
+              "`setWindowOpenHandler` invokes `shell.openExternal()` without validating the URL protocol inside the handler callback."
+            )
+          );
+        }
+      });
+      return findings;
+    }
   }
 ];
