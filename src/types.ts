@@ -11,6 +11,18 @@ export type RuleCategory = "electron" | "mcp" | "cross-layer" | "config" | "agen
 
 export type SupportedLanguage = "javascript" | "typescript" | "python" | "html" | "json" | "markdown";
 
+export type LlmProvider = "anthropic" | "openai";
+
+export type LlmVerdict = "true_positive" | "false_positive" | "needs_review";
+
+export interface LlmTriageResult {
+  provider: LlmProvider;
+  model: string;
+  verdict: LlmVerdict;
+  confidence: Confidence;
+  rationale: string;
+}
+
 export interface Finding {
   ruleId: string;
   title: string;
@@ -18,6 +30,7 @@ export interface Finding {
   severity: Severity;
   confidence?: Confidence;
   taintPath?: string[];
+  llmTriage?: LlmTriageResult;
   cwe: string;
   standards: string[];
   file: string;

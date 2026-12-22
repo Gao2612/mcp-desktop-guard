@@ -37,6 +37,11 @@ export function formatConsole(result: ScanResult): string {
     if (f.taintPath && f.taintPath.length > 0) {
       lines.push(`  Taint:    ${f.taintPath.join(" -> ")}`);
     }
+    if (f.llmTriage) {
+      lines.push(
+        `  LLM:      ${f.llmTriage.verdict} (${f.llmTriage.confidence}, ${f.llmTriage.provider}/${f.llmTriage.model}) - ${f.llmTriage.rationale}`
+      );
+    }
     lines.push(`  Code:     ${f.snippet}`);
     lines.push(`  Detail:   ${f.message}`);
     lines.push(`  Fix:      ${f.remediation}`);
@@ -91,6 +96,11 @@ export function formatMarkdown(result: ScanResult): string {
     );
     lines.push(`- **Finding**: ${f.message}`);
     lines.push(`- **Snippet**: \`${f.snippet.replace(/`/g, "\\`")}\``);
+    if (f.llmTriage) {
+      lines.push(
+        `- **LLM Triage**: \`${f.llmTriage.verdict}\` (${f.llmTriage.confidence}, \`${f.llmTriage.provider}/${f.llmTriage.model}\`) — ${f.llmTriage.rationale}`
+      );
+    }
     lines.push(`- **Remediation**: ${f.remediation}`);
     lines.push("");
   }
@@ -132,6 +142,7 @@ export function formatSarif(result: ScanResult): string {
           ruleId: f.ruleId,
           level: severityToSarifLevel(f.severity),
           message: { text: `${f.message} Remediation: ${f.remediation}` },
+          properties: f.llmTriage ? { llmTriage: f.llmTriage } : undefined,
           locations: [
             {
               physicalLocation: {

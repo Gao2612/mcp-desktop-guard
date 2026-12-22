@@ -77,6 +77,9 @@ node dist/cli.js /path/to/target-repo --format markdown --output audit-report.md
 # 导出 SARIF 2.1.0 并在存在 High/Critical 风险时返回非零退出码
 node dist/cli.js /path/to/target-repo --format sarif --output audit.sarif --fail-on high
 
+# 可选双引擎模式：使用自有 Claude / OpenAI API Key 对 High/Critical 告警做二次语义复核与误报过滤
+ANTHROPIC_API_KEY=... node dist/cli.js /path/to/target-repo --exclude-tests --llm-triage --llm-filter-fp
+
 # 运行内置靶场演示（触发全部 21 条规则）
 npm run scan:fixtures
 

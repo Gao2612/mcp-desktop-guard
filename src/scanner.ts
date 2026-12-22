@@ -15,7 +15,7 @@ import {
   SupportedLanguage
 } from "./types.js";
 
-export const TOOL_VERSION = "0.6.0";
+export const TOOL_VERSION = "0.7.0";
 
 interface IgnoreConfig {
   ignoreRules?: string[];
@@ -124,6 +124,53 @@ function collectFiles(rootDir: string, currentDir: string, extraExcludes: string
   }
 }
 
+export function recalculateSummary(totalFilesScanned: number, findings: Finding[]) {
+  const bySeverity: Record<Severity, number> = {
+    critical: 0,
+    high: 0,
+    medium: 0,
+    low: 0
+  };
+  const byCategory: Record<RuleCategory, number> = {
+    electron: 0,
+    mcp: 0,
+    "cross-layer": 0,
+    config: 0,
+    "agent-supply-chain": 0
+  };
+
+  for (const finding of findings) {
+    bySeverity[finding.severity]++;
+    byCategory[finding.category]++;
+  }
+
+  const penalty =
+    bySeverity.critical * 20 +
+    bySeverity.high * 10 +
+    bySeverity.medium * 4 +
+    bySeverity.low * 1;
+  const securityScore = Math.max(0, 100 - penalty);
+  const grade: SecurityGrade =
+    securityScore >= 90
+      ? "A"
+      : securityScore >= 75
+        ? "B"
+        : securityScore >= 60
+          ? "C"
+          : securityScore >= 40
+            ? "D"
+            : "F";
+
+  return {
+    totalFilesScanned,
+    totalFindings: findings.length,
+    securityScore,
+    grade,
+    bySeverity,
+    byCategory
+  };
+}
+
 export function scanDirectory(options: ScanOptions): ScanResult {
   const targetDir = path.resolve(options.targetDir);
   if (!fs.existsSync(targetDir)) {
@@ -198,54 +245,11 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     return a.line - b.line;
   });
 
-  const bySeverity: Record<Severity, number> = {
-    critical: 0,
-    high: 0,
-    medium: 0,
-    low: 0
-  };
-  const byCategory: Record<RuleCategory, number> = {
-    electron: 0,
-    mcp: 0,
-    "cross-layer": 0,
-    config: 0,
-    "agent-supply-chain": 0
-  };
-
-  for (const finding of findings) {
-    bySeverity[finding.severity]++;
-    byCategory[finding.category]++;
-  }
-
-  const penalty =
-    bySeverity.critical * 20 +
-    bySeverity.high * 10 +
-    bySeverity.medium * 4 +
-    bySeverity.low * 1;
-  const securityScore = Math.max(0, 100 - penalty);
-  const grade: SecurityGrade =
-    securityScore >= 90
-      ? "A"
-      : securityScore >= 75
-        ? "B"
-        : securityScore >= 60
-          ? "C"
-          : securityScore >= 40
-            ? "D"
-            : "F";
-
   return {
     toolVersion: TOOL_VERSION,
     targetDir,
     timestamp: new Date().toISOString(),
-    summary: {
-      totalFilesScanned: files.length,
-      totalFindings: findings.length,
-      securityScore,
-      grade,
-      bySeverity,
-      byCategory
-    },
+    summary: recalculateSummary(files.length, findings),
     findings
   };
 }

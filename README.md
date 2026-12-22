@@ -78,6 +78,9 @@ node dist/cli.js /path/to/target-repo --format markdown --output audit-report.md
 # Export SARIF 2.1.0 and fail CI on High/Critical findings
 node dist/cli.js /path/to/target-repo --format sarif --output audit.sarif --fail-on high
 
+# Optional dual-engine mode: semantic LLM triage on High/Critical findings (bring your own API key)
+ANTHROPIC_API_KEY=... node dist/cli.js /path/to/target-repo --exclude-tests --llm-triage --llm-filter-fp
+
 # Run built-in vulnerable fixtures demo (triggers all 21 rules)
 npm run scan:fixtures
 
