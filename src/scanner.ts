@@ -70,12 +70,21 @@ const EXTENSION_MAP: Record<string, SupportedLanguage> = {
   ".go": "go",
   ".json": "json",
   ".md": "markdown",
-  ".mdc": "markdown"
+  ".mdc": "markdown",
+  ".yml": "yaml",
+  ".yaml": "yaml",
+  ".sh": "shell",
+  ".bash": "shell"
 };
 
 function detectLanguage(filePath: string): SupportedLanguage | null {
   const base = path.basename(filePath).toLowerCase();
   if (base === ".cursorrules") return "markdown";
+  // Container/startup defaults are where exposed MCP binds are often set
+  // (e.g. a Dockerfile CMD passing --host 0.0.0.0), so scan them too.
+  if (base === "dockerfile" || base.startsWith("dockerfile.") || base.endsWith(".dockerfile")) {
+    return "dockerfile";
+  }
   const ext = path.extname(filePath).toLowerCase();
   return EXTENSION_MAP[ext] ?? null;
 }

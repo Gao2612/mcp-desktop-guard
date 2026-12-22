@@ -358,19 +358,50 @@ export const mcpRules: AuditRule[] = [
     severity: "high",
     cwe: "CWE-306",
     standards: ["OWASP-ASI02", "OWASP-ASI07"],
-    languages: ["javascript", "typescript", "python", "go"],
+    languages: ["javascript", "typescript", "python", "go", "json", "dockerfile", "yaml", "shell"],
     description:
-      "Detects remote Streamable HTTP / SSE MCP servers binding directly to 0.0.0.0 without visible authentication/origin checks, or enabling wildcard CORS (`*`) alongside `credentials: true`.",
+      "Detects remote Streamable HTTP / SSE MCP servers binding directly to 0.0.0.0 (in code, Dockerfile/compose/startup arguments, or an env-var default) or listening with no host specified, without visible authentication/origin checks, or enabling wildcard CORS (`*`) alongside `credentials: true`. Escalates to critical when the same file also exposes a code-execution tool surface (the CVE-2026-155815 pattern: unauthenticated run_python_code reachable by anyone who can reach the port).",
     remediation:
-      "Bind local MCP servers strictly to `127.0.0.1`, enforce OAuth/Bearer authentication and Origin/Host validation (anti-DNS-rebinding) for remote transports, and never pair wildcard CORS with `credentials: true`.",
+      "Bind local MCP servers strictly to `127.0.0.1` (including Dockerfile/compose defaults and env-var fallbacks), enforce OAuth/Bearer authentication and Origin/Host validation (anti-DNS-rebinding) for remote transports, and never pair wildcard CORS with `credentials: true`.",
     evaluate(ctx) {
-      const bindFindings = collectLineMatches(
+      const noAuthGuard = (_line: string, _idx: number, context: typeof ctx) =>
+        !/authorization|bearer|apiKey|authenticate|verifyToken|allowedOrigins|dnsRebinding/i.test(context.content);
+      const explicitBindFindings = collectLineMatches(
         ctx,
         this,
-        /(?:\.listen\s*\([^)]*["']0\.0\.0\.0["']|host\s*[:=]\s*["']0\.0\.0\.0["']|ListenAndServe\s*\(\s*["']:?\d+["'])/,
+        /(?:\.listen\s*\([^)]*["']0\.0\.0\.0["']|host\s*[:=]\s*["']0\.0\.0\.0["']|ListenAndServe\s*\(\s*["']:?\d+["']|--host(?:=|\s+|["']\s*,\s*["'])0\.0\.0\.0\b|\bHOST\s*=\s*["']?0\.0\.0\.0\b|(?:getenv|environ\.get)\s*\([^)]*["']0\.0\.0\.0["']|process\.env\.\w+\s*(?:\|\||\?\?)\s*["']0\.0\.0\.0["'])/,
         "Server listens on all network interfaces (`0.0.0.0` / unspecified host) without visible authentication or Origin/Host guard.",
-        (_line, _idx, context) =>
-          !/authorization|bearer|apiKey|authenticate|verifyToken|allowedOrigins|dnsRebinding/i.test(context.content)
+        noAuthGuard,
+        { allowPureLiteralLines: true }
+      );
+      // Node's server.listen(port) / listen(port, callback) with no host
+      // argument binds every interface, same exposure as an explicit
+      // 0.0.0.0. JS/TS only: Python socket.listen(backlog) is unrelated.
+      const unspecifiedHostFindings =
+        ctx.language === "javascript" || ctx.language === "typescript"
+          ? collectLineMatches(
+              ctx,
+              this,
+              /\.listen\s*\(\s*(?:\d+|[\w$]+(?:\.[\w$]+)*)\s*(?:\)|,\s*(?:async\s*)?(?:\(|function\b))/,
+              "HTTP server listens with no host specified, which binds all network interfaces (`0.0.0.0`), without visible authentication or Origin/Host guard.",
+              noAuthGuard
+            )
+          : [];
+      // Unauthenticated all-interfaces bind plus a code-execution tool in
+      // the same file is unauthenticated RCE for anyone who can reach the
+      // port (CVE-2026-155815), so escalate those bind findings.
+      const exposesCodeExecution =
+        /(?:run_python|python[_-]?interpreter|execute[_-]?code|code[_-]?execution|\beval\s*\(|\bexec\s*\(|subprocess|child_process|os\.system)/i.test(
+          ctx.content
+        );
+      const bindFindings = [...explicitBindFindings, ...unspecifiedHostFindings].map((f) =>
+        exposesCodeExecution
+          ? {
+              ...f,
+              severity: "critical" as const,
+              message: `${f.message} The same file also exposes a code-execution tool surface, making this unauthenticated remote code execution for anyone who can reach the port.`
+            }
+          : f
       );
       const corsFindings = collectLineMatches(
         ctx,

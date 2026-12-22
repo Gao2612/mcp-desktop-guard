@@ -9,7 +9,17 @@ export type SecurityGrade = "A" | "B" | "C" | "D" | "F";
 
 export type RuleCategory = "electron" | "mcp" | "cross-layer" | "config" | "agent-supply-chain";
 
-export type SupportedLanguage = "javascript" | "typescript" | "python" | "go" | "html" | "json" | "markdown";
+export type SupportedLanguage =
+  | "javascript"
+  | "typescript"
+  | "python"
+  | "go"
+  | "html"
+  | "json"
+  | "markdown"
+  | "dockerfile"
+  | "yaml"
+  | "shell";
 
 export type LlmProvider = "anthropic" | "openai";
 
