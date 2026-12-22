@@ -1,5 +1,5 @@
 name: "mcp-desktop-guard Security Audit"
-description: "Defensive static security auditor for Electron-based AI desktop clients, MCP servers, and local AI plugins."
+description: "Defensive static security auditor for Electron/Tauri AI desktop clients, MCP servers, and local AI plugins."
 author: "Gao2612"
 
 branding:
@@ -27,6 +27,18 @@ inputs:
     description: "Optional path or folder name to exclude"
     required: false
     default: ""
+  exclude-tests:
+    description: "Exclude common test, fixture, and eval directories (true/false)"
+    required: false
+    default: "true"
+  baseline:
+    description: "Optional previous JSON or SARIF 2.1.0 report path to gate only newly introduced findings"
+    required: false
+    default: ""
+  rules:
+    description: "Optional path to an external JSON custom rule pack"
+    required: false
+    default: ""
 
 runs:
   using: "composite"
@@ -47,8 +59,17 @@ runs:
       shell: bash
       run: |
         EXTRA_ARGS=""
+        if [ "${{ inputs.exclude-tests }}" = "true" ]; then
+          EXTRA_ARGS="$EXTRA_ARGS --exclude-tests"
+        fi
         if [ -n "${{ inputs.exclude }}" ]; then
-          EXTRA_ARGS="--exclude ${{ inputs.exclude }}"
+          EXTRA_ARGS="$EXTRA_ARGS --exclude ${{ inputs.exclude }}"
+        fi
+        if [ -n "${{ inputs.baseline }}" ]; then
+          EXTRA_ARGS="$EXTRA_ARGS --baseline ${{ inputs.baseline }}"
+        fi
+        if [ -n "${{ inputs.rules }}" ]; then
+          EXTRA_ARGS="$EXTRA_ARGS --rules ${{ inputs.rules }}"
         fi
         node "${{ github.action_path }}/dist/cli.js" "${{ inputs.target }}" \
           --format "${{ inputs.format }}" \

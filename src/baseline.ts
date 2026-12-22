@@ -3,36 +3,88 @@ import path from "node:path";
 import { recalculateSummary } from "./scanner.js";
 import { Finding, ScanResult } from "./types.js";
 
-function fingerprintFinding(f: Pick<Finding, "ruleId" | "file" | "snippet">): string {
-  return `${f.ruleId}|${f.file.replace(/\\/g, "/")}|${f.snippet.trim()}`;
+function fingerprintWithSnippet(ruleId: string, file: string, snippet: string): string {
+  return `${ruleId}|${file.replace(/\\/g, "/")}|${snippet.trim()}`;
+}
+
+function fingerprintWithLine(ruleId: string, file: string, line: number): string {
+  return `${ruleId}|${file.replace(/\\/g, "/")}|L${line}`;
+}
+
+interface SarifBaselineDoc {
+  version?: string;
+  runs?: Array<{
+    results?: Array<{
+      ruleId?: string;
+      locations?: Array<{
+        physicalLocation?: {
+          artifactLocation?: { uri?: string };
+          region?: { startLine?: number; snippet?: { text?: string } };
+        };
+      }>;
+    }>;
+  }>;
 }
 
 /**
- * Filters a ScanResult against a previously exported JSON report (`--format json`),
- * keeping only newly introduced findings for incremental CI adoption ("New Code" gate).
+ * Filters a ScanResult against a previously exported JSON report (`--format json`)
+ * OR a SARIF 2.1.0 report (`--format sarif`), keeping only newly introduced findings
+ * for incremental CI adoption ("New Code" gate).
  */
 export function filterBaselineFindings(
   current: ScanResult,
-  baselineJsonPath: string
+  baselinePath: string
 ): { result: ScanResult; suppressedCount: number } {
-  const resolved = path.resolve(baselineJsonPath);
+  const resolved = path.resolve(baselinePath);
   const raw = fs.readFileSync(resolved, "utf8");
-  const prev = JSON.parse(raw) as { findings?: Array<Pick<Finding, "ruleId" | "file" | "snippet">> };
-  const baselineCounts = new Map<string, number>();
+  const parsed = JSON.parse(raw) as {
+    findings?: Array<Pick<Finding, "ruleId" | "file" | "snippet" | "line">>;
+  } & SarifBaselineDoc;
 
-  for (const f of prev.findings ?? []) {
-    const key = fingerprintFinding(f);
-    baselineCounts.set(key, (baselineCounts.get(key) ?? 0) + 1);
+  const snippetCounts = new Map<string, number>();
+  const lineCounts = new Map<string, number>();
+
+  if (Array.isArray(parsed.runs)) {
+    // SARIF 2.1.0 baseline format
+    for (const run of parsed.runs) {
+      for (const r of run.results ?? []) {
+        const ruleId = r.ruleId ?? "";
+        const phys = r.locations?.[0]?.physicalLocation;
+        const uri = phys?.artifactLocation?.uri ?? "";
+        const snippet = phys?.region?.snippet?.text;
+        const startLine = phys?.region?.startLine;
+        if (ruleId && uri) {
+          if (snippet) {
+            const k = fingerprintWithSnippet(ruleId, uri, snippet);
+            snippetCounts.set(k, (snippetCounts.get(k) ?? 0) + 1);
+          } else if (typeof startLine === "number") {
+            const k = fingerprintWithLine(ruleId, uri, startLine);
+            lineCounts.set(k, (lineCounts.get(k) ?? 0) + 1);
+          }
+        }
+      }
+    }
+  } else {
+    // Native mcp-desktop-guard JSON baseline format
+    for (const f of parsed.findings ?? []) {
+      const key = fingerprintWithSnippet(f.ruleId, f.file, f.snippet);
+      snippetCounts.set(key, (snippetCounts.get(key) ?? 0) + 1);
+    }
   }
 
   const remaining: Finding[] = [];
   let suppressedCount = 0;
 
   for (const f of current.findings) {
-    const key = fingerprintFinding(f);
-    const count = baselineCounts.get(key) ?? 0;
-    if (count > 0) {
-      baselineCounts.set(key, count - 1);
+    const sKey = fingerprintWithSnippet(f.ruleId, f.file, f.snippet);
+    const lKey = fingerprintWithLine(f.ruleId, f.file, f.line);
+    const sCount = snippetCounts.get(sKey) ?? 0;
+    const lCount = lineCounts.get(lKey) ?? 0;
+    if (sCount > 0) {
+      snippetCounts.set(sKey, sCount - 1);
+      suppressedCount++;
+    } else if (lCount > 0) {
+      lineCounts.set(lKey, lCount - 1);
       suppressedCount++;
     } else {
       remaining.push(f);

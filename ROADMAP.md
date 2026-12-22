@@ -53,13 +53,17 @@ This roadmap tracks shipped and planned defensive capabilities for `mcp-desktop-
 - Incremental CI baseline diffing (`--baseline <prev.json>`) and pluggable JSON custom rule packs (`--rules <custom-rules.json>`).
 - Field-driven false-positive reductions (`MCP-001` TS interfaces, `MCP-005` regex literals, `EL-004` protocol-wrapper helpers, `evals/` exclusion) backed by the 8-repo cross-language empirical study (`docs/research/multi-language-mcp-audit-2026.md`).
 
+### v1.1.0 — SARIF 2.1.0 Baseline Diff, CodeQL v4 CI & IDE Integration
+- `--baseline` now natively supports both JSON and **SARIF 2.1.0** baseline files (`runs[].results[]`).
+- Upgraded CI workflow to `github/codeql-action/upload-sarif@v4` and expanded `action.yml` with `baseline`, `rules`, and `exclude-tests` inputs.
+- Added [docs/IDE_INTEGRATION.md](docs/IDE_INTEGRATION.md) for Claude Desktop, Cursor, and VS Code SARIF Viewer integration.
+
 ---
 
 ## Planned
 
-### v1.1.0 — Monorepo Acceleration & IDE Diagnostics
+### v1.2.0 — Monorepo Fast-Parser Acceleration
 - [ ] Optional WASM/NAPI fast-parser acceleration (`oxc-parser` / `tree-sitter`) for 100k-file monorepos.
-- [ ] SARIF baseline comparison helper and VS Code Problems-panel integration guide.
 
 ---
 
