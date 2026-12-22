@@ -2,6 +2,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { generateAutofixDiff } from "./autofix.js";
+import { filterBaselineFindings } from "./baseline.js";
+import { loadCustomRules } from "./customRules.js";
 import { triageFindingsWithLlm } from "./llmTriage.js";
 import { verifyOrPinLiveMcpCommand, verifyOrPinLiveMcpUrl } from "./mcpLivePin.js";
 import { McpPinReport, verifyOrPinMcpTools } from "./mcpPin.js";
@@ -38,6 +40,8 @@ Options:
   --llm-filter-fp                         Drop high-confidence LLM false_positive findings and rescore
   --fix-diff                              Print deterministic Unified Diff remediation patch (read-only)
   --fix-diff-out <file.patch>             Write Unified Diff patch to file
+  --baseline <prev-report.json>           Only report newly introduced findings vs a previous JSON report
+  --rules <custom-rules.json>             Load an external JSON custom rule pack
   --pin-mcp <tools.json>                  Verify or pin MCP tools/list SHA-256 hashes (anti-rug-pull)
   --pin-mcp-cmd "<command>"               Probe a live stdio MCP server for tools/list and verify/pin hashes
   --pin-mcp-url "<http-url>"              Probe a live Streamable HTTP MCP endpoint and verify/pin hashes
@@ -133,6 +137,8 @@ async function main(): Promise<void> {
   let llmFilterFp = false;
   let fixDiff = false;
   let fixDiffOut: string | undefined;
+  let baselinePath: string | undefined;
+  let customRulesPath: string | undefined;
   const exclude: string[] = [];
 
   let positionalSet = false;
@@ -160,6 +166,7 @@ async function main(): Promise<void> {
         "__fixtures__",
         "playground",
         "scripts",
+        "evals",
         "*.test.*",
         "*.spec.*",
         "*_test.go"
@@ -196,6 +203,10 @@ async function main(): Promise<void> {
     } else if (arg === "--fix-diff-out") {
       fixDiff = true;
       fixDiffOut = args[++i];
+    } else if (arg === "--baseline") {
+      baselinePath = args[++i];
+    } else if (arg === "--rules") {
+      customRulesPath = args[++i];
     } else if (!arg.startsWith("-") && !positionalSet) {
       targetDir = arg;
       positionalSet = true;
@@ -205,11 +216,19 @@ async function main(): Promise<void> {
     }
   }
 
+  const customRules = customRulesPath ? loadCustomRules(customRulesPath) : undefined;
   let result = scanDirectory({
     targetDir,
     exclude,
-    minSeverity
+    minSeverity,
+    customRules
   });
+
+  if (baselinePath) {
+    const filtered = filterBaselineFindings(result, baselinePath);
+    result = filtered.result;
+    console.error(`[baseline] Suppressed ${filtered.suppressedCount} pre-existing finding(s); ${result.findings.length} new finding(s) remain.`);
+  }
 
   if (llmTriage) {
     const triaged = await triageFindingsWithLlm(result, {

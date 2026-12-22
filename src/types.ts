@@ -69,6 +69,7 @@ export interface ScanOptions {
   exclude?: string[];
   ruleIds?: string[];
   minSeverity?: Severity;
+  customRules?: AuditRule[];
 }
 
 export interface ScanSummary {

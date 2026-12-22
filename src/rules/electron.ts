@@ -211,7 +211,9 @@ export const electronRules: AuditRule[] = [
         (_line, idx, context) => {
           const windowStart = Math.max(0, idx - 6);
           const nearby = context.lines.slice(windowStart, idx + 1).join("\n");
-          return !/\.protocol\s*(?:===|!==|==)|startsWith\s*\(\s*["']https?:\/\//.test(nearby);
+          return !/\.protocol\s*(?:===|!==|==)|startsWith\s*\(\s*["']https?:\/\/|parseAllowedExternalUrl|isAllowedHttpUrl|safeOpenExternal|SAFE_LINK/i.test(
+            nearby
+          );
         }
       );
     }

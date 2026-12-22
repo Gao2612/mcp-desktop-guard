@@ -4,6 +4,7 @@ import { mcpRules } from "./mcp.js";
 import { crossLayerRules } from "./crossLayer.js";
 import { configRules } from "./config.js";
 import { agentSupplyChainRules } from "./agentSupplyChain.js";
+import { tauriRules } from "./tauri.js";
 import { taintRules } from "../taint.js";
 
 export const ALL_RULES: AuditRule[] = [
@@ -11,8 +12,9 @@ export const ALL_RULES: AuditRule[] = [
   ...mcpRules,
   ...crossLayerRules,
   ...configRules,
+  ...tauriRules,
   ...agentSupplyChainRules,
   ...taintRules
 ];
 
-export { electronRules, mcpRules, crossLayerRules, configRules, agentSupplyChainRules, taintRules };
+export { electronRules, mcpRules, crossLayerRules, configRules, tauriRules, agentSupplyChainRules, taintRules };

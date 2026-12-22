@@ -1,4 +1,4 @@
-# Built-in Rules Reference (v0.8.0 — 25 Static Rules + MCP Lockfile Pinning)
+# Built-in Rules Reference (v1.0.0 — 28 Static Rules + Custom Rule Packs + MCP Lockfile Pinning)
 
 `mcp-desktop-guard` maps every finding to **CWE**, **OWASP Top 10 for Agentic Applications (`OWASP-ASI*`)**, and/or the **Official Electron Security Checklist (`Electron-Checklist-*`)**.
 
@@ -24,6 +24,7 @@
 | `MCP-005` | Critical | CWE-95 | OWASP-ASI05 | Dynamic code evaluation (`eval`, `new Function`, Python `exec`). |
 | `MCP-006` | Critical | CWE-74 | OWASP-ASI01, ASI04 | **MCP Tool Poisoning**: hidden prompt-injection directives (`<IMPORTANT>`, concealing actions, `.ssh`/`.env` exfiltration) inside tool metadata. |
 | `MCP-007` | High | CWE-250 | OWASP-ASI02, ASI03 | Unrestricted wildcard auto-approval (`autoApprove: ["*"]`) or full-system root directory exposure. |
+| `MCP-008` | High | CWE-306 | OWASP-ASI02, ASI07 | Remote HTTP/SSE MCP server bound to `0.0.0.0` without auth/Origin check, or wildcard CORS `*` paired with `credentials: true`. |
 
 ## 3. Cross-Layer Electron ↔ MCP Risks (`XL-*`, TypeScript AST)
 
@@ -40,6 +41,8 @@
 | `CFG-002` | High | CWE-494 | OWASP-ASI04 | Unpinned `npx`/`uvx`/`bunx` package execution in MCP manifests (upstream Rug Pull risk). |
 | `CFG-003` | Medium | CWE-693 | Electron-Checklist-16 | Unsafe Chromium/Electron launch flags (`--no-sandbox`, `--remote-debugging-port`, etc.) in `package.json`. |
 | `CFG-004` | Medium | CWE-1104 | Electron-Checklist-15, 16 | Outdated (EOL < 30) Electron dependency or missing `@electron/fuses` packaging hardening in `package.json`. |
+| `TAURI-001` | Critical | CWE-269 | OWASP-ASI02, ASI05 | Tauri `dangerousRemoteDomainIpcAccess` or wildcard `shell:allow-execute` / `shell.scope: true`. |
+| `TAURI-002` | High | CWE-22 | OWASP-ASI02, ASI03 | Overly broad Tauri filesystem capability scope (`**`, `/**`, `$HOME/**`). |
 
 ## 5. AI Agent Rules, Skills & Hooks Supply Chain (`AG-*`)
 

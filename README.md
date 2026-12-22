@@ -4,23 +4,24 @@
 
 Defensive static & supply-chain security auditor for **Electron-based AI desktop clients**, **Model Context Protocol (MCP) servers**, and **local AI plugins**.
 
-`mcp-desktop-guard` (`v0.9.0`) combines **TypeScript Compiler API AST + intra/cross-file taint analysis**, **Python stdlib AST & Go MCP auditing**, **JSON manifest auditing** (`mcp.json`, `claude_desktop_config.json`, `package.json`), **live stdio/HTTP MCP `tools/list` SHA-256 hash pinning (anti-Rug-Pull)**, **read-only Unified Diff autofix patches**, a **built-in read-only MCP Server mode (`--mcp-server`)**, and **optional dual-engine LLM semantic triage** to catch both single-layer and cross-layer vulnerabilities between Electron desktop shells and local MCP tool runtimes.
+`mcp-desktop-guard` (`v1.0.0`) combines **TypeScript Compiler API AST + intra/cross-file taint analysis**, **Python stdlib AST & Go MCP auditing**, **Electron & Tauri desktop configuration auditing**, **live stdio/HTTP MCP `tools/list` SHA-256 hash pinning (anti-Rug-Pull)**, **incremental CI baseline diffing (`--baseline`)**, **custom JSON rule packs (`--rules`)**, **read-only Unified Diff autofix patches**, a **built-in read-only MCP Server mode (`--mcp-server`)**, and **optional dual-engine LLM semantic triage** to catch both single-layer and cross-layer vulnerabilities across AI desktop shells and MCP tool runtimes.
 
 ---
 
-## Key Capabilities (v0.9.0)
+## Key Capabilities (v1.0.0)
 
-- **25 high-signal defensive rules** mapped to **CWE**, **OWASP Top 10 for Agentic Applications**, and the **Official Electron Security Checklist**:
+- **28 high-signal defensive rules** mapped to **CWE**, **OWASP Top 10 for Agentic Applications**, and the **Official Electron Security Checklist**:
   - **Electron Desktop Shell (`EL-001` – `EL-006`)**: TypeScript AST checks (with intra-file boolean constant tracking) for `nodeIntegration`/`contextIsolation`, `webSecurity`/`sandbox`, TLS bypasses, unvalidated `shell.openExternal`, unsanitized HTML rendering, and `setWindowOpenHandler`.
-  - **MCP & AI Plugin Execution (`MCP-001` – `MCP-007`)**: shell command injection (Node.js, Python stdlib AST, and Go `exec.Command`), path traversal, SSRF, hardcoded/logged API keys, dynamic `eval`/`exec`, **MCP Tool Description Poisoning (`MCP-006`)**, and wildcard auto-approval / root exposure (`MCP-007`).
+  - **MCP & AI Plugin Execution (`MCP-001` – `MCP-008`)**: shell command injection (Node.js, Python stdlib AST, and Go `exec.Command`), path traversal, SSRF, hardcoded/logged API keys, dynamic `eval`/`exec`, **MCP Tool Description Poisoning (`MCP-006`)**, wildcard auto-approval (`MCP-007`), and **exposed remote HTTP/SSE MCP endpoints without auth / permissive CORS (`MCP-008`)**.
   - **Cross-Layer Electron ↔ MCP (`XL-001` – `XL-002`)**: AST inspection of overly permissive `contextBridge` exports and `ipcMain` handlers forwarding renderer input to shell execution.
-  - **Configuration Manifests (`CFG-001` – `CFG-004`)**: plaintext credentials in `mcp.json`/`claude_desktop_config.json`, unpinned `npx`/`uvx` Rug Pull risk, unsafe Electron CLI flags in `package.json`, and outdated (EOL) Electron versions / missing `@electron/fuses` packaging hardening (`CFG-004`).
+  - **Electron & Tauri Configuration Manifests (`CFG-001` – `CFG-004`, `TAURI-001` – `TAURI-002`)**: plaintext credentials in `mcp.json`/`claude_desktop_config.json`, unpinned `npx`/`uvx` Rug Pull risk, unsafe Electron CLI flags, outdated (EOL) Electron / missing `@electron/fuses`, plus **Tauri `dangerousRemoteDomainIpcAccess`, wildcard `shell:allow-execute`, and broad `**` filesystem capabilities**.
   - **AI Agent Rules, Skills & Hooks Supply Chain (`AG-001` – `AG-003`)**: hidden zero-width/Bidi/Unicode Tag-block smuggling in rules and skills, prompt-injection directives hidden in Markdown HTML comments (`CLAUDE.md`/`AGENTS.md`/`SKILL.md`/`.cursorrules`), and remote pipe-to-shell (`curl | sh`) in agent hooks and settings.
   - **Intra-File & Cross-File AST Taint Tracking (`TAINT-001` – `TAINT-003`)**: tracks untrusted inputs across local variable assignments (`TAINT-001` shell, `TAINT-002` path traversal) and across **ES module import boundaries** (`TAINT-003`: caller → imported helper → shell/filesystem sink).
 - **Live & Offline MCP `tools/list` SHA-256 Pinning (`--pin-mcp` / `--pin-mcp-cmd` / `--pin-mcp-url` / `--lockfile`)**: directly probes live stdio or Streamable HTTP MCP servers (or offline JSON) and hashes canonicalized tool names, descriptions, and `inputSchema` into `mcp-lock.json` to detect silent Rug Pull drift, unapproved shadow tools, removed tools, and embedded tool poisoning.
 - **Built-In Read-Only MCP Server Mode (`--mcp-server`)**: exposes `scan_repository`, `generate_autofix_diff`, and `verify_mcp_lockfile` over stdio JSON-RPC 2.0 so Claude Desktop, Cursor, and coding agents can invoke defensive self-audits directly.
 - **Deterministic Read-Only Autofix Diff (`--fix-diff` / `--fix-diff-out`)**: generates `git apply`-ready Unified Diff patches for high-certainty rules (`EL-001`, `EL-002`, `EL-003`, `MCP-007`) without mutating workspace files.
 - **Optional Dual-Engine LLM Triage (`--llm-triage` / `--llm-filter-fp`)**: bring your own `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` for secondary semantic false-positive filtering on High/Critical findings.
+- **Enterprise CI Baseline Diffing (`--baseline`) & Custom Rule Packs (`--rules`)**: gate CI strictly on newly introduced findings vs a prior JSON report, and plug in team-specific JSON rule packs without modifying source code.
 - **Baseline Suppression & Scoring**: `.mcp-guard-ignore.json` incremental CI adoption, 0–100 security score (A–F grade), Console/Markdown/JSON/**SARIF 2.1.0**, and 5-line GitHub Action (`action.yml`).
 
 See [docs/RULES.md](docs/RULES.md) for the complete rule reference and [ROADMAP.md](ROADMAP.md) for the roadmap.
@@ -29,6 +30,7 @@ See [docs/RULES.md](docs/RULES.md) for the complete rule reference and [ROADMAP.
 
 - [Top 50 Public MCP Repositories: A Supply-Chain & Agent-Rule Security Snapshot (Dec 2026)](docs/research/top-50-mcp-supply-chain-study-2026.md) — Read-only empirical study across the top 50 MCP server repositories (96.3% unpinned `npx`/`uvx`, 58% shipping root AI agent rules, 36% missing `SECURITY.md`).
 - [Auditing Real-World Electron MCP Servers: Cross-Layer Findings & Defensive Patterns (Dec 2026)](docs/research/auditing-electron-mcp-servers-2026.md) — Read-only static audit and manual verification across 4 active open-source Electron MCP servers, upstream hardening PRs, and false-positive engineering lessons.
+- [Cross-Language Static Audit Across 8 High-Star MCP & Desktop AI Repositories (Dec 2026)](docs/research/multi-language-mcp-audit-2026.md) — Read-only audit across 4,200+ TypeScript, Go, and Python files in 8 flagship repositories (7.3k–41.3k stars), upstream OpenAPI hardening PR (`fastmcp#7636`), and `v1.0.0` false-positive engineering lessons.
 
 ---
 
@@ -43,7 +45,7 @@ npx github:Gao2612/mcp-desktop-guard /path/to/target-repo --exclude-tests
 
 ```yaml
 - name: Audit Electron & MCP security
-  uses: Gao2612/mcp-desktop-guard@v0.9.0
+  uses: Gao2612/mcp-desktop-guard@v1.0.0
   with:
     target: "."
     format: "sarif"
@@ -96,6 +98,12 @@ node dist/cli.js /path/to/target-repo --fix-diff --fix-diff-out remediation.patc
 node dist/cli.js --pin-mcp tools-list.json --lockfile mcp-lock.json
 node dist/cli.js --pin-mcp-cmd "npx -y @modelcontextprotocol/server-filesystem /tmp" --lockfile mcp-lock.json
 node dist/cli.js --pin-mcp-url "http://127.0.0.1:3000/mcp" --lockfile mcp-lock.json
+
+# Incremental CI gate: only report findings newly introduced since baseline.json
+node dist/cli.js /path/to/target-repo --baseline baseline.json --fail-on high
+
+# Load a custom team JSON rule pack
+node dist/cli.js /path/to/target-repo --rules custom-rules.json
 
 # Start read-only stdio MCP server mode for coding agents
 node dist/cli.js --mcp-server

@@ -8,3 +8,5 @@ export * from "./mcpPin.js";
 export * from "./mcpLivePin.js";
 export * from "./mcpServer.js";
 export * from "./autofix.js";
+export * from "./baseline.js";
+export * from "./customRules.js";

@@ -55,7 +55,12 @@ export const mcpRules: AuditRule[] = [
         this,
         /\b(?:exec|execSync)\s*\(\s*(?:`[^`]*\$\{|[^"'`\s)][^)]*\+|[^"'`\s)][^,)]*)/,
         "Dynamic command passed to `exec`/`execSync`; use `execFile` or `spawn` with `shell: false` and explicit argument arrays.",
-        (line) => !/\.exec\s*\(/.test(line)
+        (line) =>
+          !/\.exec\s*\(/.test(line) &&
+          // Ignore TypeScript interface/abstract method signatures like `exec(command: string): Promise<...>;`
+          !/^\s*(?:readonly\s+|public\s+|private\s+|protected\s+)?exec\s*\([^)]*:\s*[^)]*\)\s*:/.test(line) &&
+          // Ignore wrapper/dispatcher assignments like `execute: exec(def).execute`
+          !/\bexecute\s*:\s*exec\s*\(/.test(line)
       );
     }
   },
@@ -284,7 +289,9 @@ export const mcpRules: AuditRule[] = [
         ctx,
         this,
         /(?<![\w.])eval\s*\(|\bnew\s+Function\s*\(/,
-        "Dynamic JavaScript code evaluation (`eval` / `new Function`) detected."
+        "Dynamic JavaScript code evaluation (`eval` / `new Function`) detected.",
+        // Ignore regex literals inside security validators/linters (e.g. `{ pattern: /eval\s*\(/ }`)
+        (line) => !/\/[^/\n]*(?:eval|Function)[^/\n]*\/[gimsuy]*/.test(line)
       );
     }
   },
@@ -342,6 +349,40 @@ export const mcpRules: AuditRule[] = [
         undefined,
         { allowPureLiteralLines: true }
       );
+    }
+  },
+  {
+    id: "MCP-008",
+    title: "Exposed Remote MCP HTTP/SSE Endpoint Without Auth or Permissive CORS",
+    category: "mcp",
+    severity: "high",
+    cwe: "CWE-306",
+    standards: ["OWASP-ASI02", "OWASP-ASI07"],
+    languages: ["javascript", "typescript", "python", "go"],
+    description:
+      "Detects remote Streamable HTTP / SSE MCP servers binding directly to 0.0.0.0 without visible authentication/origin checks, or enabling wildcard CORS (`*`) alongside `credentials: true`.",
+    remediation:
+      "Bind local MCP servers strictly to `127.0.0.1`, enforce OAuth/Bearer authentication and Origin/Host validation (anti-DNS-rebinding) for remote transports, and never pair wildcard CORS with `credentials: true`.",
+    evaluate(ctx) {
+      const bindFindings = collectLineMatches(
+        ctx,
+        this,
+        /(?:\.listen\s*\([^)]*["']0\.0\.0\.0["']|host\s*[:=]\s*["']0\.0\.0\.0["']|ListenAndServe\s*\(\s*["']:?\d+["'])/,
+        "Server listens on all network interfaces (`0.0.0.0` / unspecified host) without visible authentication or Origin/Host guard.",
+        (_line, _idx, context) =>
+          !/authorization|bearer|apiKey|authenticate|verifyToken|allowedOrigins|dnsRebinding/i.test(context.content)
+      );
+      const corsFindings = collectLineMatches(
+        ctx,
+        this,
+        /(?:origin\s*:\s*["']\*["']|Access-Control-Allow-Origin["']?\s*[:,]\s*["']\*["'])/,
+        "Wildcard CORS (`*`) combined with `credentials: true` allows cross-origin websites to invoke authenticated local/remote MCP endpoints.",
+        (_line, idx, context) => {
+          const nearby = context.lines.slice(Math.max(0, idx - 5), idx + 6).join("\n");
+          return /credentials\s*:\s*true|Access-Control-Allow-Credentials["']?\s*[:,]\s*["']?true/i.test(nearby);
+        }
+      );
+      return [...bindFindings, ...corsFindings];
     }
   }
 ];

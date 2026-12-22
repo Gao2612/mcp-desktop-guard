@@ -16,7 +16,7 @@ import {
   SupportedLanguage
 } from "./types.js";
 
-export const TOOL_VERSION = "0.9.0";
+export const TOOL_VERSION = "1.0.0";
 
 interface IgnoreConfig {
   ignoreRules?: string[];
@@ -195,9 +195,10 @@ export function scanDirectory(options: ScanOptions): ScanResult {
   }
 
   const ignoredRuleSet = new Set(ignoreCfg.ignoreRules ?? []);
+  const combinedRules = [...ALL_RULES, ...(options.customRules ?? [])];
   const activeRules = (options.ruleIds && options.ruleIds.length > 0
-    ? ALL_RULES.filter((r) => options.ruleIds!.includes(r.id))
-    : ALL_RULES
+    ? combinedRules.filter((r) => options.ruleIds!.includes(r.id))
+    : combinedRules
   ).filter((r) => !ignoredRuleSet.has(r.id));
 
   const minRank = options.minSeverity ? SEVERITY_RANK[options.minSeverity] : 0;

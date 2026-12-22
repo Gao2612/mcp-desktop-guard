@@ -48,13 +48,18 @@ This roadmap tracks shipped and planned defensive capabilities for `mcp-desktop-
 - Direct live stdio (`--pin-mcp-cmd`) and Streamable HTTP (`--pin-mcp-url`) MCP `tools/list` probing & SHA-256 pinning without intermediate JSON export.
 - Multi-language Go MCP server auditing (`MCP-001` shell invocation checks for `exec.Command("sh", "-c", ...)` + `*_test.go` test exclusions).
 
+### v1.0.0 — Frontier Attack Surfaces, Enterprise CI Baseline Diff, Custom Rule Packs & Field Hardening
+- `MCP-008` (remote HTTP/SSE MCP auth/CORS exposure) and Tauri desktop client capability rules (`TAURI-001`, `TAURI-002`).
+- Incremental CI baseline diffing (`--baseline <prev.json>`) and pluggable JSON custom rule packs (`--rules <custom-rules.json>`).
+- Field-driven false-positive reductions (`MCP-001` TS interfaces, `MCP-005` regex literals, `EL-004` protocol-wrapper helpers, `evals/` exclusion) backed by the 8-repo cross-language empirical study (`docs/research/multi-language-mcp-audit-2026.md`).
+
 ---
 
 ## Planned
 
-### v1.0.0 — Multi-Language CFG Taint & Community Rule Pack Ecosystem
-- [ ] Optional WASM/NAPI fast-parser acceleration (`oxc-parser` / `tree-sitter`) for monorepo-scale scanning.
-- [ ] Pluggable custom YAML/JSON rule packs and SARIF baseline diffing.
+### v1.1.0 — Monorepo Acceleration & IDE Diagnostics
+- [ ] Optional WASM/NAPI fast-parser acceleration (`oxc-parser` / `tree-sitter`) for 100k-file monorepos.
+- [ ] SARIF baseline comparison helper and VS Code Problems-panel integration guide.
 
 ---
 

@@ -1,0 +1,16 @@
+{
+  "app": {
+    "security": {
+      "dangerousRemoteDomainIpcAccess": [
+        { "domain": "untrusted.example.com", "windows": ["main"], "enableTauriAPI": true }
+      ]
+    }
+  },
+  "permissions": [
+    "shell:allow-execute",
+    {
+      "identifier": "fs:allow-read-file",
+      "allow": ["**"]
+    }
+  ]
+}
