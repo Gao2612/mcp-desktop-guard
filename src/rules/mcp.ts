@@ -211,7 +211,20 @@ export const mcpRules: AuditRule[] = [
         (line) =>
           !/mask|redact|slice\(0,\s*4\)|\*+/i.test(line) &&
           // Skip static log messages with no interpolated/extra arguments (e.g. `logger.warn('Missing authorization code')`)
-          /(?:,|\+|\$\{)/.test(line)
+          /(?:,|\+|\$\{)/.test(line) &&
+          // The sensitive word must name a logged value, not just appear in
+          // the message text: strip string/template literal text (keeping
+          // ${...} expressions) and require the identifier to survive, so
+          // `console.log(\`Authorization: ${url}api/auth/authorize\`)` and
+          // `console.log(\`Authorization error: ${error}\`)` stay silent while
+          // `console.log('key', apiKey)` still fires.
+          /\b(?:apiKey|api_key|ANTHROPIC_API_KEY|OPENAI_API_KEY|authorization)\b/i.test(
+            line
+              .replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, "''")
+              .replace(/`(?:[^`\\$]|\\.|\$(?!\{)|\$\{[^}]*\})*`/g, (tpl) =>
+                [...tpl.matchAll(/\$\{([^}]*)\}/g)].map((m) => m[1]).join(" ")
+              )
+          )
       );
       return [...keyFindings, ...logFindings];
     }

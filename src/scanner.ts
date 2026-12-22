@@ -80,6 +80,9 @@ function detectLanguage(filePath: string): SupportedLanguage | null {
 
 function shouldExclude(relativePosixPath: string, entryName: string, extraExcludes: string[]): boolean {
   if (DEFAULT_EXCLUDES.has(entryName)) return true;
+  // Vendored minified bundles (e.g. public/workers/pdf.worker.min.mjs) are
+  // third-party build output; line rules only produce noise inside them.
+  if (/\.min\.(?:js|mjs|cjs)$/i.test(entryName)) return true;
   for (const pattern of extraExcludes) {
     const normalized = pattern.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
     if (!normalized) continue;

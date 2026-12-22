@@ -92,7 +92,12 @@ async function main(): Promise<void> {
         "__fixtures__",
         "playground",
         "scripts",
+        "examples",
+        "example",
+        "e2e",
+        "test_*",
         "*.test.*",
+        "*.examples.*",
         "*.spec.*"
       );
     } else if (arg === "--min-severity") {

@@ -123,3 +123,53 @@ test("--exclude-tests wildcard patterns exclude colocated test files", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/**
+ * False-positive regressions from the 2026-12-22 audit round against
+ * modelcontextprotocol/typescript-sdk, unstructured-io/unstructured and
+ * enricoros/big-AGI: example/test-fixture trees, vendored minified
+ * bundles, and log labels mentioning "Authorization" must stay silent.
+ */
+test("MCP-004 ignores sensitive words in log message text; fires on logged values", () => {
+  const hits = scan(
+    {
+      "auth.ts": [
+        "console.log(`  Authorization: ${authServerUrl}api/auth/mcp/authorize`);",
+        "console.log(`Authorization error: ${error}`);",
+        "console.log('Authorization code received:', code);",
+        "logger.info('key', apiKey);",
+        "console.log(`token=${authorization}`);"
+      ].join("\n")
+    },
+    ["MCP-004"]
+  );
+  assert.deepEqual(hits, ["MCP-004:auth.ts:4", "MCP-004:auth.ts:5"]);
+});
+
+test("--exclude-tests patterns exclude examples and test_* fixture trees; minified bundles always skipped", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mdg-excl2-"));
+  try {
+    for (const name of [
+      "examples/oauth/client.ts",
+      "packages/server/src/mcp.examples.ts",
+      "test_unstructured/expected/output.md",
+      "public/workers/pdf.worker.min.mjs",
+      "src/server.ts"
+    ]) {
+      const full = path.join(dir, name);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, "eval(x);\n", "utf8");
+    }
+    const result = scanDirectory({
+      targetDir: dir,
+      ruleIds: ["MCP-005"],
+      exclude: ["examples", "example", "test_*", "*.examples.*"]
+    });
+    assert.deepEqual(
+      result.findings.map((f) => f.file),
+      ["src/server.ts"]
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
