@@ -16,6 +16,25 @@ export const mcpRules: AuditRule[] = [
       "Use argument arrays without a shell (`execFile` / `spawn` with `shell: false` in Node.js, or `subprocess.run([...], shell=False)` in Python) and validate all tool parameters against strict allowlists.",
     evaluate(ctx) {
       if (ctx.language === "python") {
+        if (ctx.pythonAstHits !== undefined) {
+          return ctx.pythonAstHits
+            .filter((h) => h.kind === "shell")
+            .map((h) => ({
+              ruleId: this.id,
+              title: this.title,
+              category: this.category,
+              severity: this.severity,
+              confidence: "high",
+              cwe: this.cwe,
+              standards: this.standards,
+              file: ctx.relativePath,
+              line: h.line,
+              column: h.column,
+              snippet: (ctx.lines[h.line - 1] ?? "").trim().slice(0, 180),
+              message: `Python AST detected ${h.detail}; untrusted MCP tool arguments can inject arbitrary OS commands.`,
+              remediation: this.remediation
+            }));
+        }
         return collectLineMatches(
           ctx,
           this,
@@ -46,10 +65,33 @@ export const mcpRules: AuditRule[] = [
       "Canonicalize paths with `path.resolve()` + `fs.realpathSync()` (or `Path.resolve()` in Python) and verify the resolved path stays inside an explicit allowlisted root directory.",
     evaluate(ctx) {
       if (ctx.language === "python") {
+        if (ctx.pythonAstHits !== undefined) {
+          return ctx.pythonAstHits
+            .filter((h) => {
+              if (h.kind !== "open") return false;
+              const nearby = ctx.lines.slice(Math.max(0, h.line - 7), h.line).join("\n");
+              return !/is_relative_to|commonpath|startswith\s*\(\s*str\(/i.test(nearby);
+            })
+            .map((h) => ({
+              ruleId: this.id,
+              title: this.title,
+              category: this.category,
+              severity: this.severity,
+              confidence: "high",
+              cwe: this.cwe,
+              standards: this.standards,
+              file: ctx.relativePath,
+              line: h.line,
+              column: h.column,
+              snippet: (ctx.lines[h.line - 1] ?? "").trim().slice(0, 180),
+              message: "Python AST detected bare open() with dynamic path and no visible root boundary check (`is_relative_to` / `commonpath`).",
+              remediation: this.remediation
+            }));
+        }
         return collectLineMatches(
           ctx,
           this,
-          /\bopen\s*\(\s*(?:os\.path\.join\s*\(|f["'][^"']*\{)/,
+          /(?<!\.)\bopen\s*\(\s*(?:os\.path\.join\s*\(|f["'][^"']*\{)/,
           "Dynamic file path opened without visible root boundary check (`is_relative_to` / `commonpath`).",
           (_line, idx, context) => {
             const nearby = context.lines.slice(Math.max(0, idx - 6), idx + 1).join("\n");
@@ -188,19 +230,32 @@ export const mcpRules: AuditRule[] = [
       "Replace `eval`/`exec`/`new Function` with safe parsers (e.g., `JSON.parse`, `ast.literal_eval`) or an isolated sandbox runtime.",
     evaluate(ctx) {
       if (ctx.language === "python") {
+        if (ctx.pythonAstHits !== undefined) {
+          return ctx.pythonAstHits
+            .filter((h) => h.kind === "eval")
+            .map((h) => ({
+              ruleId: this.id,
+              title: this.title,
+              category: this.category,
+              severity: this.severity,
+              confidence: "high",
+              cwe: this.cwe,
+              standards: this.standards,
+              file: ctx.relativePath,
+              line: h.line,
+              column: h.column,
+              snippet: (ctx.lines[h.line - 1] ?? "").trim().slice(0, 180),
+              message: `Python AST detected ${h.detail}; use \`ast.literal_eval()\` or explicit dispatch maps instead.`,
+              remediation: this.remediation
+            }));
+        }
         return collectLineMatches(
           ctx,
           this,
-          // Bare builtin only: attribute calls such as redis.eval(...) (Lua),
-          // model.eval() (PyTorch), manager.exec(...) (sandbox API) and
-          // method definitions (`def exec(...)`) are not code evaluation.
           /(?<![\w.])(?:eval|exec)\(/,
           "Dynamic Python `eval()` or `exec()` call detected; use `ast.literal_eval()` or explicit dispatch maps instead.",
           (line) =>
             !/^\s*(?:async\s+)?def\s+(?:eval|exec)\s*\(/.test(line) &&
-            // Code-generation string literal, e.g. f"    exec(compile(...))\n"
-            // written into a sandbox program, is not executed in this process:
-            // a quote opens before the eval/exec token on the line.
             !/["'][^"']*\b(?:eval|exec)\s*\(/.test(line)
         );
       }

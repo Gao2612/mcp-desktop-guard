@@ -34,6 +34,10 @@ function isBenignLocalizedOrEmojiJoiner(line: string, matchIndex: number, relati
       return true;
     }
   }
+  // Allow Unicode Tag sequences immediately following black flag U+1F3F4 (standard subdivision flags like 🏴󠁧󠁢󠁳󠁣󠁴󠁿)
+  if (codeUnit === 0xdb40 && line.slice(Math.max(0, matchIndex - 4), matchIndex).includes("\uD83C\uDFF4")) {
+    return true;
+  }
   // Allow ZWNJ (U+200C) inside Persian/Arabic i18n locale dictionaries
   if (codeUnit === 0x200c) {
     const lowerPath = relativePath.toLowerCase();

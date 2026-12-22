@@ -82,3 +82,6 @@ export const EMOJI_STRIP_REGEX =
 export function logAuthNotice(logger: { warn: (m: string) => void }) {
   logger.warn("[oauth] Missing authorization code");
 }
+
+// Standard subdivision flag emoji (U+1F3F4 + tag sequence) must not trigger AG-001
+export const SCOTLAND_FLAG = "🏴󠁧󠁢󠁳󠁣󠁴󠁿";

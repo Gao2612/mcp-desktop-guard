@@ -18,7 +18,7 @@ export function formatConsole(result: ScanResult): string {
   lines.push(`mcp-desktop-guard v${result.toolVersion}`);
   lines.push(`Target: ${result.targetDir}`);
   lines.push(
-    `Scanned ${result.summary.totalFilesScanned} file(s) | Findings: ${result.summary.totalFindings} ` +
+    `Scanned ${result.summary.totalFilesScanned} file(s) | Score: ${result.summary.securityScore}/100 (Grade ${result.summary.grade}) | Findings: ${result.summary.totalFindings} ` +
       `(critical: ${result.summary.bySeverity.critical}, high: ${result.summary.bySeverity.high}, ` +
       `medium: ${result.summary.bySeverity.medium}, low: ${result.summary.bySeverity.low})`
   );
@@ -31,8 +31,12 @@ export function formatConsole(result: ScanResult): string {
 
   for (const f of result.findings) {
     const stds = f.standards.length > 0 ? ` | ${f.standards.join(", ")}` : "";
-    lines.push(`[${f.severity.toUpperCase()}] ${f.ruleId} (${f.cwe}${stds}) - ${f.title}`);
+    const conf = f.confidence ? ` | confidence: ${f.confidence}` : "";
+    lines.push(`[${f.severity.toUpperCase()}] ${f.ruleId} (${f.cwe}${stds}${conf}) - ${f.title}`);
     lines.push(`  Location: ${f.file}:${f.line}:${f.column}`);
+    if (f.taintPath && f.taintPath.length > 0) {
+      lines.push(`  Taint:    ${f.taintPath.join(" -> ")}`);
+    }
     lines.push(`  Code:     ${f.snippet}`);
     lines.push(`  Detail:   ${f.message}`);
     lines.push(`  Fix:      ${f.remediation}`);
@@ -49,6 +53,7 @@ export function formatMarkdown(result: ScanResult): string {
   lines.push(`- **Target**: \`${result.targetDir}\``);
   lines.push(`- **Timestamp**: ${result.timestamp}`);
   lines.push(`- **Files Scanned**: ${result.summary.totalFilesScanned}`);
+  lines.push(`- **Security Score**: **${result.summary.securityScore}/100 (Grade ${result.summary.grade})**`);
   lines.push(`- **Total Findings**: ${result.summary.totalFindings}`);
   lines.push("");
   lines.push("## Summary");

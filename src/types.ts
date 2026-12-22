@@ -1,6 +1,11 @@
 import type ts from "typescript";
+import type { PythonAstHit } from "./pythonAst.js";
 
 export type Severity = "critical" | "high" | "medium" | "low";
+
+export type Confidence = "high" | "medium" | "low";
+
+export type SecurityGrade = "A" | "B" | "C" | "D" | "F";
 
 export type RuleCategory = "electron" | "mcp" | "cross-layer" | "config" | "agent-supply-chain";
 
@@ -11,6 +16,8 @@ export interface Finding {
   title: string;
   category: RuleCategory;
   severity: Severity;
+  confidence?: Confidence;
+  taintPath?: string[];
   cwe: string;
   standards: string[];
   file: string;
@@ -28,6 +35,7 @@ export interface FileContext {
   content: string;
   lines: string[];
   ast?: ts.SourceFile;
+  pythonAstHits?: PythonAstHit[];
 }
 
 export interface AuditRule {
@@ -53,6 +61,8 @@ export interface ScanOptions {
 export interface ScanSummary {
   totalFilesScanned: number;
   totalFindings: number;
+  securityScore: number;
+  grade: SecurityGrade;
   bySeverity: Record<Severity, number>;
   byCategory: Record<RuleCategory, number>;
 }

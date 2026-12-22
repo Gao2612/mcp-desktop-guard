@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseJsTsAst } from "./ast.js";
+import { inspectPythonAst } from "./pythonAst.js";
 import { ALL_RULES } from "./rules/index.js";
 import {
   FileContext,
@@ -8,12 +9,13 @@ import {
   RuleCategory,
   ScanOptions,
   ScanResult,
+  SecurityGrade,
   Severity,
   SEVERITY_RANK,
   SupportedLanguage
 } from "./types.js";
 
-export const TOOL_VERSION = "0.5.1";
+export const TOOL_VERSION = "0.6.0";
 
 interface IgnoreConfig {
   ignoreRules?: string[];
@@ -170,6 +172,7 @@ export function scanDirectory(options: ScanOptions): ScanResult {
       language === "javascript" || language === "typescript"
         ? parseJsTsAst(filePath, content)
         : undefined;
+    const pythonAstHits = language === "python" ? inspectPythonAst(content) : undefined;
 
     const ctx: FileContext = {
       filePath,
@@ -177,7 +180,8 @@ export function scanDirectory(options: ScanOptions): ScanResult {
       language,
       content,
       lines: content.split(/\r?\n/),
-      ast
+      ast,
+      pythonAstHits
     };
 
     for (const rule of activeRules) {
@@ -213,6 +217,23 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     byCategory[finding.category]++;
   }
 
+  const penalty =
+    bySeverity.critical * 20 +
+    bySeverity.high * 10 +
+    bySeverity.medium * 4 +
+    bySeverity.low * 1;
+  const securityScore = Math.max(0, 100 - penalty);
+  const grade: SecurityGrade =
+    securityScore >= 90
+      ? "A"
+      : securityScore >= 75
+        ? "B"
+        : securityScore >= 60
+          ? "C"
+          : securityScore >= 40
+            ? "D"
+            : "F";
+
   return {
     toolVersion: TOOL_VERSION,
     targetDir,
@@ -220,6 +241,8 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     summary: {
       totalFilesScanned: files.length,
       totalFindings: findings.length,
+      securityScore,
+      grade,
       bySeverity,
       byCategory
     },
