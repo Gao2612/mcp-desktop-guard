@@ -261,11 +261,38 @@ export const electronRules: AuditRule[] = [
       if (!ctx.ast) return [];
       const findings: Finding[] = [];
       const sf = ctx.ast;
+      // Handlers are often factored out and registered by reference
+      // (`setWindowOpenHandler(handler)`), so resolve intra-file callback
+      // definitions — function declarations, const arrow/function
+      // expressions, and simple aliases — instead of only inspecting
+      // inline callbacks. Unresolved (e.g. imported) handlers stay silent.
+      const callbackDefs = new Map<string, ts.Node>();
+      visitAst(sf, (node) => {
+        if (ts.isFunctionDeclaration(node) && node.name) {
+          callbackDefs.set(node.name.text, node);
+        } else if (
+          ts.isVariableDeclaration(node) &&
+          ts.isIdentifier(node.name) &&
+          node.initializer &&
+          (ts.isArrowFunction(node.initializer) ||
+            ts.isFunctionExpression(node.initializer) ||
+            ts.isIdentifier(node.initializer))
+        ) {
+          callbackDefs.set(node.name.text, node.initializer);
+        }
+      });
+      const resolveCallbackText = (arg: ts.Node, seen = new Set<string>()): string => {
+        if (!ts.isIdentifier(arg)) return arg.getText(sf);
+        if (seen.has(arg.text)) return "";
+        seen.add(arg.text);
+        const def = callbackDefs.get(arg.text);
+        return def ? resolveCallbackText(def, seen) : "";
+      };
       visitAst(sf, (node) => {
         if (!ts.isCallExpression(node)) return;
         const callee = node.expression.getText(sf);
         if (!callee.endsWith("setWindowOpenHandler") || node.arguments.length === 0) return;
-        const callbackText = node.arguments[0].getText(sf);
+        const callbackText = resolveCallbackText(node.arguments[0]);
         if (!/\bshell\.openExternal\s*\(/.test(callbackText)) return;
         const hasProtocolGuard =
           /\.protocol\b|allowedProtocols|openSafeExternal|startsWith\s*\(\s*["']https?:\/\//i.test(callbackText);
