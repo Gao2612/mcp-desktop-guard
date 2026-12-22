@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { scanDirectory } from "../src/scanner.js";
+import { scanDirectory, TOOL_VERSION } from "../src/scanner.js";
 import { formatMarkdown, formatSarif } from "../src/reporters.js";
 import { ALL_RULES } from "../src/rules/index.js";
 
@@ -48,7 +48,7 @@ test("SARIF 2.1.0 reporter includes OWASP & Electron standards tags", () => {
 
   assert.equal(sarif.version, "2.1.0");
   assert.equal(sarif.runs[0].tool.driver.name, "mcp-desktop-guard");
-  assert.equal(sarif.runs[0].tool.driver.version, "0.8.0");
+  assert.equal(sarif.runs[0].tool.driver.version, TOOL_VERSION);
   assert.equal(sarif.runs[0].tool.driver.rules.length, ALL_RULES.length);
   assert.equal(sarif.runs[0].results.length, result.findings.length);
   assert.ok(sarif.runs[0].tool.driver.rules[0].properties.tags.includes("Electron-Checklist-2"));
@@ -57,7 +57,7 @@ test("SARIF 2.1.0 reporter includes OWASP & Electron standards tags", () => {
 test("Markdown reporter includes standards column and all categories", () => {
   const result = scanDirectory({ targetDir: VULNERABLE_DIR });
   const md = formatMarkdown(result);
-  assert.match(md, /# Security Audit Report — mcp-desktop-guard v0\.8\.0/);
+  assert.ok(md.includes(`# Security Audit Report — mcp-desktop-guard v${TOOL_VERSION}`));
   assert.match(md, /Security Score/);
   assert.match(md, /TAINT-001/);
   assert.match(md, /TAINT-002/);

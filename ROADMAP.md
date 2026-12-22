@@ -43,13 +43,18 @@ This roadmap tracks shipped and planned defensive capabilities for `mcp-desktop-
 - `--pin-mcp` / `--lockfile`: Canonical SHA-256 `mcp-lock.json` verification to catch MCP Rug Pull drift, shadow tools, and embedded tool poisoning.
 - `--fix-diff` / `--fix-diff-out`: Read-only `git apply`-compatible Unified Diff remediation patch generator for deterministic rules (`EL-001`, `EL-002`, `EL-003`, `MCP-007`).
 
+### v0.9.0 — Read-Only MCP Server Mode, Live Stdio/HTTP Tool Pinning & Go MCP Auditing
+- Read-only stdio JSON-RPC 2.0 MCP Server mode (`--mcp-server`) exposing `scan_repository`, `generate_autofix_diff`, and `verify_mcp_lockfile`.
+- Direct live stdio (`--pin-mcp-cmd`) and Streamable HTTP (`--pin-mcp-url`) MCP `tools/list` probing & SHA-256 pinning without intermediate JSON export.
+- Multi-language Go MCP server auditing (`MCP-001` shell invocation checks for `exec.Command("sh", "-c", ...)` + `*_test.go` test exclusions).
+
 ---
 
 ## Planned
 
-### v0.9.0 — Read-Only MCP Server Mode & Live Stdio/SSE Tool Pinning
-- [ ] Optional read-only MCP server mode callable by coding agents for self-auditing.
-- [ ] Direct stdio/HTTP MCP `tools/list` probe integration for `--pin-mcp` without intermediate JSON export.
+### v1.0.0 — Multi-Language CFG Taint & Community Rule Pack Ecosystem
+- [ ] Optional WASM/NAPI fast-parser acceleration (`oxc-parser` / `tree-sitter`) for monorepo-scale scanning.
+- [ ] Pluggable custom YAML/JSON rule packs and SARIF baseline diffing.
 
 ---
 

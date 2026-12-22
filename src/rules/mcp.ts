@@ -9,7 +9,7 @@ export const mcpRules: AuditRule[] = [
     severity: "critical",
     cwe: "CWE-78",
     standards: ["OWASP-ASI02", "OWASP-ASI05"],
-    languages: ["javascript", "typescript", "python"],
+    languages: ["javascript", "typescript", "python", "go"],
     description:
       "Detects shell-invoking command execution APIs (child_process.exec, execSync, subprocess with shell=True, os.system) prone to command injection from LLM tool arguments.",
     remediation:
@@ -42,6 +42,14 @@ export const mcpRules: AuditRule[] = [
           "Shell-enabled subprocess or os.system call detected; untrusted MCP tool arguments can inject arbitrary OS commands."
         );
       }
+      if (ctx.language === "go") {
+        return collectLineMatches(
+          ctx,
+          this,
+          /\bexec\.Command(?:Context)?\s*\([^)]*"(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?)"\s*,\s*"(?:-c|\/[cC])"/,
+          "Go exec.Command invokes a shell interpreter (`sh -c` / `cmd /c`); pass executable and argument slices directly without a shell."
+        );
+      }
       return collectLineMatches(
         ctx,
         this,
@@ -58,7 +66,7 @@ export const mcpRules: AuditRule[] = [
     severity: "high",
     cwe: "CWE-22",
     standards: ["OWASP-ASI02", "OWASP-ASI03"],
-    languages: ["javascript", "typescript", "python"],
+    languages: ["javascript", "typescript", "python", "go"],
     description:
       "Detects dynamic filesystem access via path.join/resolve or Python open() without visible root-directory boundary enforcement.",
     remediation:
@@ -132,7 +140,7 @@ export const mcpRules: AuditRule[] = [
     severity: "high",
     cwe: "CWE-918",
     standards: ["OWASP-ASI02", "OWASP-ASI07"],
-    languages: ["javascript", "typescript", "python"],
+    languages: ["javascript", "typescript", "python", "go"],
     description:
       "Detects outbound HTTP requests driven by dynamic URL variables without visible private-IP/localhost blocking.",
     remediation:
@@ -189,7 +197,7 @@ export const mcpRules: AuditRule[] = [
     severity: "high",
     cwe: "CWE-798",
     standards: ["OWASP-ASI03"],
-    languages: ["javascript", "typescript", "python"],
+    languages: ["javascript", "typescript", "python", "go"],
     description:
       "Detects hardcoded API keys (Anthropic, OpenAI, GitHub tokens) or plaintext logging of API keys/authorization tokens.",
     remediation:
@@ -236,7 +244,7 @@ export const mcpRules: AuditRule[] = [
     severity: "critical",
     cwe: "CWE-95",
     standards: ["OWASP-ASI05"],
-    languages: ["javascript", "typescript", "python"],
+    languages: ["javascript", "typescript", "python", "go"],
     description:
       "Detects eval(), new Function(), or Python exec() calls that allow prompt-injected or untrusted payloads to execute arbitrary code.",
     remediation:

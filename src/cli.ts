@@ -3,7 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { generateAutofixDiff } from "./autofix.js";
 import { triageFindingsWithLlm } from "./llmTriage.js";
-import { verifyOrPinMcpTools } from "./mcpPin.js";
+import { verifyOrPinLiveMcpCommand, verifyOrPinLiveMcpUrl } from "./mcpLivePin.js";
+import { McpPinReport, verifyOrPinMcpTools } from "./mcpPin.js";
+import { startReadOnlyMcpServer } from "./mcpServer.js";
 import { ALL_RULES } from "./rules/index.js";
 import { formatConsole, formatJson, formatMarkdown, formatSarif } from "./reporters.js";
 import { scanDirectory, TOOL_VERSION } from "./scanner.js";
@@ -18,6 +20,9 @@ Defensive static + cross-file taint + optional LLM dual-engine security auditor 
 Usage:
   mcp-desktop-guard <target-dir> [options]
   mcp-desktop-guard --pin-mcp <tools.json> [--lockfile <mcp-lock.json>]
+  mcp-desktop-guard --pin-mcp-cmd "<stdio-command>" [--lockfile <mcp-lock.json>]
+  mcp-desktop-guard --pin-mcp-url "<http-url>" [--lockfile <mcp-lock.json>]
+  mcp-desktop-guard --mcp-server
 
 Options:
   --format <console|markdown|json|sarif>  Output format (default: console)
@@ -34,7 +39,10 @@ Options:
   --fix-diff                              Print deterministic Unified Diff remediation patch (read-only)
   --fix-diff-out <file.patch>             Write Unified Diff patch to file
   --pin-mcp <tools.json>                  Verify or pin MCP tools/list SHA-256 hashes (anti-rug-pull)
-  --lockfile <mcp-lock.json>              Lockfile path for --pin-mcp (default: mcp-lock.json)
+  --pin-mcp-cmd "<command>"               Probe a live stdio MCP server for tools/list and verify/pin hashes
+  --pin-mcp-url "<http-url>"              Probe a live Streamable HTTP MCP endpoint and verify/pin hashes
+  --lockfile <mcp-lock.json>              Lockfile path for --pin-mcp* (default: mcp-lock.json)
+  --mcp-server                            Start read-only stdio MCP server mode for coding agents
   --list-rules                            Print all built-in rules and exit
   -h, --help                              Show this help message
   -v, --version                           Show version
@@ -63,16 +71,12 @@ async function main(): Promise<void> {
     process.exit(0);
   }
 
-  const pinIdx = args.indexOf("--pin-mcp");
-  if (pinIdx >= 0) {
-    const toolsFile = args[pinIdx + 1];
-    if (!toolsFile) {
-      console.error("Missing path after --pin-mcp");
-      process.exit(2);
-    }
-    const lockIdx = args.indexOf("--lockfile");
-    const lockfile = lockIdx >= 0 && args[lockIdx + 1] ? args[lockIdx + 1] : "mcp-lock.json";
-    const report = verifyOrPinMcpTools(toolsFile, lockfile);
+  if (args.includes("--mcp-server")) {
+    startReadOnlyMcpServer();
+    return;
+  }
+
+  const printPinReport = (report: McpPinReport) => {
     console.log(`mcp-desktop-guard v${TOOL_VERSION} — MCP Tool Hash Pinning (${report.mode})`);
     console.log(`Tools inspected: ${report.totalTools} | Lockfile: ${report.lockfilePath}`);
     if (report.alerts.length === 0) {
@@ -83,6 +87,39 @@ async function main(): Promise<void> {
       }
     }
     process.exit(report.passed ? 0 : 1);
+  };
+
+  const lockIdx = args.indexOf("--lockfile");
+  const lockfile = lockIdx >= 0 && args[lockIdx + 1] ? args[lockIdx + 1] : "mcp-lock.json";
+
+  const pinIdx = args.indexOf("--pin-mcp");
+  if (pinIdx >= 0) {
+    const toolsFile = args[pinIdx + 1];
+    if (!toolsFile) {
+      console.error("Missing path after --pin-mcp");
+      process.exit(2);
+    }
+    printPinReport(verifyOrPinMcpTools(toolsFile, lockfile));
+  }
+
+  const pinCmdIdx = args.indexOf("--pin-mcp-cmd");
+  if (pinCmdIdx >= 0) {
+    const cmd = args[pinCmdIdx + 1];
+    if (!cmd) {
+      console.error("Missing command after --pin-mcp-cmd");
+      process.exit(2);
+    }
+    printPinReport(await verifyOrPinLiveMcpCommand(cmd, lockfile));
+  }
+
+  const pinUrlIdx = args.indexOf("--pin-mcp-url");
+  if (pinUrlIdx >= 0) {
+    const url = args[pinUrlIdx + 1];
+    if (!url) {
+      console.error("Missing URL after --pin-mcp-url");
+      process.exit(2);
+    }
+    printPinReport(await verifyOrPinLiveMcpUrl(url, lockfile));
   }
 
   let targetDir = ".";
@@ -124,7 +161,8 @@ async function main(): Promise<void> {
         "playground",
         "scripts",
         "*.test.*",
-        "*.spec.*"
+        "*.spec.*",
+        "*_test.go"
       );
     } else if (arg === "--min-severity") {
       const val = args[++i];

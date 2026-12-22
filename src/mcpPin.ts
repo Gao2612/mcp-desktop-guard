@@ -76,14 +76,7 @@ function extractToolsList(rawJson: unknown): McpToolDefinition[] {
   return [];
 }
 
-/**
- * Verifies or creates a SHA-256 tool-description/schema lockfile (`mcp-lock.json`)
- * to detect MCP Rug Pull mutations, unapproved shadow tools, and embedded tool poisoning.
- */
-export function verifyOrPinMcpTools(toolsJsonPath: string, lockfilePath: string): McpPinReport {
-  const resolvedTools = path.resolve(toolsJsonPath);
-  const rawContent = fs.readFileSync(resolvedTools, "utf8");
-  const tools = extractToolsList(JSON.parse(rawContent));
+export function verifyOrPinMcpToolsFromList(tools: McpToolDefinition[], lockfilePath: string): McpPinReport {
   const alerts: McpPinAlert[] = [];
 
   for (const tool of tools) {
@@ -169,4 +162,15 @@ export function verifyOrPinMcpTools(toolsJsonPath: string, lockfilePath: string)
     alerts,
     passed: alerts.every((a) => a.severity === "medium")
   };
+}
+
+/**
+ * Verifies or creates a SHA-256 tool-description/schema lockfile (`mcp-lock.json`)
+ * to detect MCP Rug Pull mutations, unapproved shadow tools, and embedded tool poisoning.
+ */
+export function verifyOrPinMcpTools(toolsJsonPath: string, lockfilePath: string): McpPinReport {
+  const resolvedTools = path.resolve(toolsJsonPath);
+  const rawContent = fs.readFileSync(resolvedTools, "utf8");
+  const tools = extractToolsList(JSON.parse(rawContent));
+  return verifyOrPinMcpToolsFromList(tools, lockfilePath);
 }
