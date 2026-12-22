@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
+import { generateAutofixDiff } from "./autofix.js";
 import { triageFindingsWithLlm } from "./llmTriage.js";
+import { verifyOrPinMcpTools } from "./mcpPin.js";
 import { ALL_RULES } from "./rules/index.js";
 import { formatConsole, formatJson, formatMarkdown, formatSarif } from "./reporters.js";
 import { scanDirectory, TOOL_VERSION } from "./scanner.js";
@@ -11,10 +13,11 @@ type OutputFormat = "console" | "markdown" | "json" | "sarif";
 
 function printHelp(): void {
   console.log(`mcp-desktop-guard v${TOOL_VERSION}
-Defensive static + optional LLM dual-engine security auditor for Electron AI clients & MCP servers.
+Defensive static + cross-file taint + optional LLM dual-engine security auditor for Electron AI clients & MCP servers.
 
 Usage:
   mcp-desktop-guard <target-dir> [options]
+  mcp-desktop-guard --pin-mcp <tools.json> [--lockfile <mcp-lock.json>]
 
 Options:
   --format <console|markdown|json|sarif>  Output format (default: console)
@@ -25,10 +28,13 @@ Options:
                                           Only report findings at or above severity
   --fail-on <low|medium|high|critical>    Exit with code 1 if any finding meets/exceeds severity
   --llm-triage                            Enable optional LLM semantic triage on High/Critical findings
-                                          (uses ANTHROPIC_API_KEY or OPENAI_API_KEY)
   --llm-provider <anthropic|openai>       Explicitly choose LLM triage provider
   --llm-model <model-id>                  Override default LLM triage model
   --llm-filter-fp                         Drop high-confidence LLM false_positive findings and rescore
+  --fix-diff                              Print deterministic Unified Diff remediation patch (read-only)
+  --fix-diff-out <file.patch>             Write Unified Diff patch to file
+  --pin-mcp <tools.json>                  Verify or pin MCP tools/list SHA-256 hashes (anti-rug-pull)
+  --lockfile <mcp-lock.json>              Lockfile path for --pin-mcp (default: mcp-lock.json)
   --list-rules                            Print all built-in rules and exit
   -h, --help                              Show this help message
   -v, --version                           Show version
@@ -53,7 +59,30 @@ async function main(): Promise<void> {
     for (const r of ALL_RULES) {
       console.log(`${r.id} [${r.severity.toUpperCase()}] (${r.cwe}, ${r.category}) - ${r.title}`);
     }
+    console.log("TAINT-003 [CRITICAL] (CWE-78, mcp) - Cross-File Taint Flow Across Imported Modules (AST Call Graph)");
     process.exit(0);
+  }
+
+  const pinIdx = args.indexOf("--pin-mcp");
+  if (pinIdx >= 0) {
+    const toolsFile = args[pinIdx + 1];
+    if (!toolsFile) {
+      console.error("Missing path after --pin-mcp");
+      process.exit(2);
+    }
+    const lockIdx = args.indexOf("--lockfile");
+    const lockfile = lockIdx >= 0 && args[lockIdx + 1] ? args[lockIdx + 1] : "mcp-lock.json";
+    const report = verifyOrPinMcpTools(toolsFile, lockfile);
+    console.log(`mcp-desktop-guard v${TOOL_VERSION} — MCP Tool Hash Pinning (${report.mode})`);
+    console.log(`Tools inspected: ${report.totalTools} | Lockfile: ${report.lockfilePath}`);
+    if (report.alerts.length === 0) {
+      console.log("No drift, shadow tools, or tool poisoning detected.");
+    } else {
+      for (const a of report.alerts) {
+        console.log(`[${a.severity.toUpperCase()}] ${a.kind} (${a.toolName}) - ${a.detail}`);
+      }
+    }
+    process.exit(report.passed ? 0 : 1);
   }
 
   let targetDir = ".";
@@ -65,6 +94,8 @@ async function main(): Promise<void> {
   let llmProvider: LlmProvider | undefined;
   let llmModel: string | undefined;
   let llmFilterFp = false;
+  let fixDiff = false;
+  let fixDiffOut: string | undefined;
   const exclude: string[] = [];
 
   let positionalSet = false;
@@ -92,12 +123,7 @@ async function main(): Promise<void> {
         "__fixtures__",
         "playground",
         "scripts",
-        "examples",
-        "example",
-        "e2e",
-        "test_*",
         "*.test.*",
-        "*.examples.*",
         "*.spec.*"
       );
     } else if (arg === "--min-severity") {
@@ -127,6 +153,11 @@ async function main(): Promise<void> {
       llmModel = args[++i];
     } else if (arg === "--llm-filter-fp") {
       llmFilterFp = true;
+    } else if (arg === "--fix-diff") {
+      fixDiff = true;
+    } else if (arg === "--fix-diff-out") {
+      fixDiff = true;
+      fixDiffOut = args[++i];
     } else if (!arg.startsWith("-") && !positionalSet) {
       targetDir = arg;
       positionalSet = true;
@@ -157,6 +188,19 @@ async function main(): Promise<void> {
           (triaged.filteredCount > 0 ? `, filtered ${triaged.filteredCount} high-confidence false positive(s).` : ".")
       );
     }
+  }
+
+  if (fixDiff) {
+    const { patch, fixCount } = generateAutofixDiff(result);
+    if (fixDiffOut) {
+      const resolvedPatch = path.resolve(fixDiffOut);
+      fs.mkdirSync(path.dirname(resolvedPatch), { recursive: true });
+      fs.writeFileSync(resolvedPatch, patch, "utf8");
+      console.error(`[autofix] Generated ${fixCount} deterministic fix(es) in ${resolvedPatch}`);
+    } else {
+      console.log(patch || "# No deterministic autofix patches available for current findings.");
+    }
+    return;
   }
 
   let rendered: string;

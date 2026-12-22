@@ -1,4 +1,4 @@
-# Built-in Rules Reference (v0.4.1 — 21 Rules)
+# Built-in Rules Reference (v0.8.0 — 25 Static Rules + MCP Lockfile Pinning)
 
 `mcp-desktop-guard` maps every finding to **CWE**, **OWASP Top 10 for Agentic Applications (`OWASP-ASI*`)**, and/or the **Official Electron Security Checklist (`Electron-Checklist-*`)**.
 
@@ -48,3 +48,18 @@
 | `AG-001` | Critical | CWE-116 | OWASP-ASI01, ASI04 | Hidden zero-width Unicode, Bidi Trojan Source overrides, or Unicode Tag-block smuggling in rules/skills/code. |
 | `AG-002` | High | CWE-74 | OWASP-ASI01, ASI04 | Hidden prompt-injection or exfiltration directives inside Markdown HTML comments of `CLAUDE.md`/`AGENTS.md`/`SKILL.md`/`.cursorrules`. |
 | `AG-003` | Critical | CWE-78 | OWASP-ASI04, ASI05 | Unsafe remote pipe-to-shell (`curl \| sh`, `wget \| bash`, encoded PowerShell) inside agent hooks or settings. |
+
+## 6. Intra-File & Cross-File AST Taint Tracking (`TAINT-*`, TypeScript AST Call Graph)
+
+| Rule ID | Severity | CWE | Standards | Risk Summary |
+| :--- | :--- | :--- | :--- | :--- |
+| `TAINT-001` | Critical | CWE-78 | OWASP-ASI02, ASI05 | Intra-file dataflow from untrusted input parameters/variables into shell execution sinks. |
+| `TAINT-002` | High | CWE-22 | OWASP-ASI02, ASI03 | Intra-file dataflow from untrusted input parameters/variables into unguarded filesystem sinks. |
+| `TAINT-003` | Critical | CWE-78 | OWASP-ASI02, ASI05 | Cross-file AST taint flow across ES module `import` boundaries (caller → imported helper → shell/fs sink). |
+
+## 7. MCP `tools/list` Lockfile Pinning (`--pin-mcp` / `--lockfile`)
+
+- **`rug_pull_drift` (Critical)**: Canonicalized SHA-256 hash mismatch on an existing tool's `description` or `inputSchema`.
+- **`shadow_tool_added` (High)**: Unapproved new tool appeared in `tools/list` that is absent from `mcp-lock.json`.
+- **`tool_poisoning` (Critical)**: Hidden prompt-injection or credential-exfiltration directives detected in tool metadata.
+- **`tool_removed` (Medium)**: Previously pinned tool disappeared from `tools/list`.

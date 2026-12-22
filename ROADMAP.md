@@ -1,6 +1,6 @@
 # Roadmap — mcp-desktop-guard
 
-This roadmap tracks planned defensive capabilities for `mcp-desktop-guard` across Electron desktop shells, Model Context Protocol (MCP) servers, and AI coding-agent supply-chain artifacts.
+This roadmap tracks shipped and planned defensive capabilities for `mcp-desktop-guard` across Electron desktop shells, Model Context Protocol (MCP) servers, and AI coding-agent supply-chain artifacts.
 
 ---
 
@@ -23,21 +23,33 @@ This roadmap tracks planned defensive capabilities for `mcp-desktop-guard` acros
 - `AG-002`: Hidden prompt-injection directives inside Markdown HTML comments.
 - `AG-003`: Unsafe remote pipe-to-shell execution (`curl | sh`, `wget | bash`, encoded PowerShell) in agent hooks and settings.
 
+### v0.4.0 – v0.5.0 — Constant Tracking, Electron EOL/Fuses, Baseline Suppression & Empirical Studies
+- Intra-file boolean constant tracking in TypeScript AST (`EL-001`–`EL-003`) and `EL-006` (`setWindowOpenHandler`).
+- Electron EOL major-version & `@electron/fuses` packaging hardening check (`CFG-004`).
+- `.mcp-guard-ignore.json` baseline suppression for incremental CI adoption.
+- Empirical research studies in `docs/research/` (Top 50 public MCP repos + 4 Electron MCP servers).
+
+### v0.6.0 — Intra-File Taint, Python AST Bridge & Security Scoring
+- Intra-file TypeScript AST taint tracking (`TAINT-001` shell, `TAINT-002` path traversal).
+- Python stdlib `ast` bridge for high-precision Python MCP server auditing.
+- 0–100 security score & A–F grade across Console, Markdown, and JSON outputs.
+
+### v0.7.0 — Optional Dual-Engine LLM Semantic Triage & Zero-Install `npx`
+- Optional `--llm-triage` / `--llm-filter-fp` mode (BYOK `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`) for secondary semantic false-positive triage on High/Critical findings.
+- `prepare` build hook enabling zero-install execution via `npx github:Gao2612/mcp-desktop-guard`.
+
+### v0.8.0 — Cross-File Taint, MCP Hash Pinning & Deterministic Autofix Diff
+- `TAINT-003`: Cross-file AST taint tracking across ES module `import` boundaries.
+- `--pin-mcp` / `--lockfile`: Canonical SHA-256 `mcp-lock.json` verification to catch MCP Rug Pull drift, shadow tools, and embedded tool poisoning.
+- `--fix-diff` / `--fix-diff-out`: Read-only `git apply`-compatible Unified Diff remediation patch generator for deterministic rules (`EL-001`, `EL-002`, `EL-003`, `MCP-007`).
+
 ---
 
 ## Planned
 
-### v0.4.0 — Intra-File Constant Tracking, Electron EOL/Fuses & npm Readiness
-- [x] Intra-file boolean constant tracking in TypeScript AST (`const ALLOW_NODE = true; nodeIntegration: ALLOW_NODE`).
-- [x] Electron EOL major-version & `@electron/fuses` packaging hardening check (`CFG-004`).
-- [x] npm public package metadata (`publishConfig`, `homepage`, `bugs`) ready for `npm publish`.
-- [ ] Python AST support (`python3 -m ast` bridge) for higher-precision Python MCP server auditing.
-
-### v0.5.0 — Baseline Suppression, `setWindowOpenHandler` AST & Empirical Studies
-- [x] Empirical supply-chain study across Top 50 public MCP repositories (`docs/research/top-50-mcp-supply-chain-study-2026.md`).
-- [x] Baseline / suppression file (`.mcp-guard-ignore.json`) for incremental CI adoption in legacy repositories.
-- [x] `EL-006` AST check for unvalidated `shell.openExternal()` inside `setWindowOpenHandler`.
-- [ ] Optional MCP server mode (read-only defensive self-audit tool callable by coding agents).
+### v0.9.0 — Read-Only MCP Server Mode & Live Stdio/SSE Tool Pinning
+- [ ] Optional read-only MCP server mode callable by coding agents for self-auditing.
+- [ ] Direct stdio/HTTP MCP `tools/list` probe integration for `--pin-mcp` without intermediate JSON export.
 
 ---
 

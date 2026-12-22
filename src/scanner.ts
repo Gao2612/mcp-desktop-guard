@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseJsTsAst } from "./ast.js";
+import { runCrossFileTaintAnalysis } from "./crossFileTaint.js";
 import { inspectPythonAst } from "./pythonAst.js";
 import { ALL_RULES } from "./rules/index.js";
 import {
@@ -15,7 +16,7 @@ import {
   SupportedLanguage
 } from "./types.js";
 
-export const TOOL_VERSION = "0.7.0";
+export const TOOL_VERSION = "0.8.0";
 
 interface IgnoreConfig {
   ignoreRules?: string[];
@@ -200,6 +201,7 @@ export function scanDirectory(options: ScanOptions): ScanResult {
 
   const minRank = options.minSeverity ? SEVERITY_RANK[options.minSeverity] : 0;
   const findings: Finding[] = [];
+  const fileContexts: FileContext[] = [];
 
   for (const filePath of files) {
     const language = detectLanguage(filePath);
@@ -233,12 +235,24 @@ export function scanDirectory(options: ScanOptions): ScanResult {
       ast,
       pythonAstHits
     };
+    fileContexts.push(ctx);
 
     for (const rule of activeRules) {
       if (!rule.languages.includes(language)) continue;
       if (SEVERITY_RANK[rule.severity] < minRank) continue;
       findings.push(...rule.evaluate(ctx));
     }
+  }
+
+  // Project-wide cross-file taint pass (TAINT-003)
+  const allowTaint003 =
+    !ignoredRuleSet.has("TAINT-003") &&
+    (!options.ruleIds || options.ruleIds.length === 0 || options.ruleIds.includes("TAINT-003"));
+  if (allowTaint003) {
+    const crossFindings = runCrossFileTaintAnalysis(fileContexts).filter(
+      (f) => SEVERITY_RANK[f.severity] >= minRank
+    );
+    findings.push(...crossFindings);
   }
 
   findings.sort((a, b) => {
