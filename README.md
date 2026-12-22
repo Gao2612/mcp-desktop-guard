@@ -28,6 +28,13 @@ See [docs/RULES.md](docs/RULES.md) for the complete rule reference and [ROADMAP.
 
 ---
 
+## Zero-Install Run via GitHub (`npx`)
+
+```bash
+# Run directly without cloning or npm registry install
+npx github:Gao2612/mcp-desktop-guard /path/to/target-repo --exclude-tests
+```
+
 ## GitHub Action Usage
 
 ```yaml

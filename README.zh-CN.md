@@ -27,6 +27,13 @@
 
 ---
 
+## 零安装一键运行（`npx` 直连 GitHub）
+
+```bash
+# 无需手动克隆，直接通过 npx 拉取并执行扫描
+npx github:Gao2612/mcp-desktop-guard /path/to/target-repo --exclude-tests
+```
+
 ## GitHub Action 快速接入
 
 ```yaml
