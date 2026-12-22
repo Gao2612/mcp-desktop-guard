@@ -113,6 +113,39 @@ export function formatJson(result: ScanResult): string {
 }
 
 export function formatSarif(result: ScanResult): string {
+  const sarifRules = ALL_RULES.map((r) => ({
+    id: r.id,
+    name: r.title,
+    shortDescription: { text: r.title },
+    fullDescription: { text: r.description },
+    help: { text: r.remediation },
+    properties: {
+      category: r.category,
+      cwe: r.cwe,
+      severity: r.severity,
+      tags: ["security", r.category, r.cwe, ...r.standards]
+    }
+  }));
+
+  const seenRuleIds = new Set(sarifRules.map((r) => r.id));
+  for (const f of result.findings) {
+    if (seenRuleIds.has(f.ruleId)) continue;
+    seenRuleIds.add(f.ruleId);
+    sarifRules.push({
+      id: f.ruleId,
+      name: f.title,
+      shortDescription: { text: f.title },
+      fullDescription: { text: f.message },
+      help: { text: f.remediation },
+      properties: {
+        category: f.category,
+        cwe: f.cwe,
+        severity: f.severity,
+        tags: ["security", f.category, f.cwe, ...f.standards]
+      }
+    });
+  }
+
   const sarif = {
     $schema: "https://json.schemastore.org/sarif-2.1.0.json",
     version: "2.1.0",
@@ -123,19 +156,7 @@ export function formatSarif(result: ScanResult): string {
             name: "mcp-desktop-guard",
             version: result.toolVersion,
             informationUri: "https://github.com/Gao2612/mcp-desktop-guard",
-            rules: ALL_RULES.map((r) => ({
-              id: r.id,
-              name: r.title,
-              shortDescription: { text: r.title },
-              fullDescription: { text: r.description },
-              help: { text: r.remediation },
-              properties: {
-                category: r.category,
-                cwe: r.cwe,
-                severity: r.severity,
-                tags: ["security", r.category, r.cwe, ...r.standards]
-              }
-            }))
+            rules: sarifRules
           }
         },
         results: result.findings.map((f) => ({

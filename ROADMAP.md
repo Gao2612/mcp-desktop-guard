@@ -58,11 +58,16 @@ This roadmap tracks shipped and planned defensive capabilities for `mcp-desktop-
 - Upgraded CI workflow to `github/codeql-action/upload-sarif@v4` and expanded `action.yml` with `baseline`, `rules`, and `exclude-tests` inputs.
 - Added [docs/IDE_INTEGRATION.md](docs/IDE_INTEGRATION.md) for Claude Desktop, Cursor, and VS Code SARIF Viewer integration.
 
+### v1.2.0 — Multi-Hop Cross-File Taint, Schema-Complete SARIF & MCP `readOnlyHint`
+- Upgraded `TAINT-003` to track multi-hop wrapper chains (`A -> B -> C`), default imports, namespace imports, and CommonJS `require()`.
+- Fixed SARIF 2.1.0 `tool.driver.rules` to dynamically include `TAINT-003` and external `--rules` custom rules.
+- Added MCP `annotations: { readOnlyHint: true }` and `baselinePath` / `customRulesPath` support to `--mcp-server`, plus upgraded `docs/ci.workflow.yml.example` to CodeQL Action `v4`.
+
 ---
 
 ## Planned
 
-### v1.2.0 — Monorepo Fast-Parser Acceleration
+### v1.3.0 — Monorepo Fast-Parser Acceleration
 - [ ] Optional WASM/NAPI fast-parser acceleration (`oxc-parser` / `tree-sitter`) for 100k-file monorepos.
 
 ---

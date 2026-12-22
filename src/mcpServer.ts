@@ -1,5 +1,7 @@
 import readline from "node:readline";
 import { generateAutofixDiff } from "./autofix.js";
+import { filterBaselineFindings } from "./baseline.js";
+import { loadCustomRules } from "./customRules.js";
 import { verifyOrPinMcpTools } from "./mcpPin.js";
 import { scanDirectory, TOOL_VERSION } from "./scanner.js";
 import { Severity } from "./types.js";
@@ -22,16 +24,25 @@ const READ_ONLY_TOOLS = [
   {
     name: "scan_repository",
     description:
-      "Read-only defensive static + AST + cross-file taint security audit for Electron AI desktop clients, MCP servers, and AI agent rules.",
+      "Read-only defensive static + AST + cross-file taint security audit for Electron/Tauri AI desktop clients, MCP servers, and AI agent rules.",
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: "object",
       properties: {
         targetDir: { type: "string", description: "Local repository directory path to audit." },
-        excludeTests: { type: "boolean", description: "Exclude common test/fixture directories (default: true)." },
+        excludeTests: { type: "boolean", description: "Exclude common test/fixture/eval directories (default: true)." },
         minSeverity: {
           type: "string",
           enum: ["low", "medium", "high", "critical"],
           description: "Optional minimum severity filter."
+        },
+        baselinePath: {
+          type: "string",
+          description: "Optional JSON or SARIF 2.1.0 baseline report path to return only newly introduced findings."
+        },
+        customRulesPath: {
+          type: "string",
+          description: "Optional path to an external JSON custom rule pack."
         }
       },
       required: ["targetDir"]
@@ -41,6 +52,7 @@ const READ_ONLY_TOOLS = [
     name: "generate_autofix_diff",
     description:
       "Generates a read-only git-apply Unified Diff remediation patch for deterministic Electron/MCP security rules (EL-001/002/003, MCP-007) without mutating disk files.",
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: "object",
       properties: {
@@ -53,6 +65,7 @@ const READ_ONLY_TOOLS = [
     name: "verify_mcp_lockfile",
     description:
       "Verifies or creates a SHA-256 mcp-lock.json fingerprint from an exported MCP tools/list JSON to detect Rug Pull drift, shadow tools, and tool poisoning.",
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: "object",
       properties: {
@@ -108,10 +121,28 @@ export function handleMcpJsonRpcRequest(req: JsonRpcRequest): JsonRpcResponse | 
         const targetDir = String(args.targetDir ?? ".");
         const excludeTests = args.excludeTests !== false;
         const minSeverity = typeof args.minSeverity === "string" ? (args.minSeverity as Severity) : undefined;
+        const baselinePath = typeof args.baselinePath === "string" ? args.baselinePath : undefined;
+        const customRulesPath = typeof args.customRulesPath === "string" ? args.customRulesPath : undefined;
         const exclude = excludeTests
-          ? ["test", "tests", "__tests__", "spec", "fixtures", "__fixtures__", "scripts", "*.test.*", "*.spec.*", "*_test.go"]
+          ? [
+              "test",
+              "tests",
+              "__tests__",
+              "spec",
+              "fixtures",
+              "__fixtures__",
+              "scripts",
+              "evals",
+              "*.test.*",
+              "*.spec.*",
+              "*_test.go"
+            ]
           : [];
-        const result = scanDirectory({ targetDir, exclude, minSeverity });
+        const customRules = customRulesPath ? loadCustomRules(customRulesPath) : undefined;
+        let result = scanDirectory({ targetDir, exclude, minSeverity, customRules });
+        if (baselinePath) {
+          result = filterBaselineFindings(result, baselinePath).result;
+        }
         return {
           jsonrpc: "2.0",
           id,
