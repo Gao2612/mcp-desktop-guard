@@ -83,7 +83,14 @@ export const mcpRules: AuditRule[] = [
             .filter((h) => {
               if (h.kind !== "open") return false;
               const nearby = ctx.lines.slice(Math.max(0, h.line - 7), h.line).join("\n");
-              return !/is_relative_to|commonpath|startswith\s*\(\s*str\(/i.test(nearby);
+              if (/is_relative_to|commonpath|startswith\s*\(\s*str\(/i.test(nearby)) return false;
+              // Package-bundled resources are not tool-controlled paths:
+              // open(_bundled_rules_path()), open(Path(__file__).parent / "x"),
+              // importlib.resources lookups resolve inside the installed package.
+              const line = ctx.lines[h.line - 1] ?? "";
+              if (/\bopen\s*\(\s*_?[A-Za-z_]*bundled[A-Za-z_]*\s*\(/i.test(line)) return false;
+              if (/\bopen\s*\(\s*(?:Path\s*\(\s*__file__\s*\)|resources\.(?:files|path)\s*\()/i.test(line)) return false;
+              return true;
             })
             .map((h) => ({
               ruleId: this.id,
