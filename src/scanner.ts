@@ -79,6 +79,11 @@ const EXTENSION_MAP: Record<string, SupportedLanguage> = {
 
 function detectLanguage(filePath: string): SupportedLanguage | null {
   const base = path.basename(filePath).toLowerCase();
+  // TypeScript declaration files contain type signatures only, never
+  // executable code. Generated ones (e.g. wrangler's
+  // worker-configuration.d.ts) declare interface methods such as
+  // URLPattern.exec(...) that line rules misread as shell execution.
+  if (/\.d\.(?:ts|mts|cts)$/.test(base)) return null;
   if (base === ".cursorrules") return "markdown";
   // Container/startup defaults are where exposed MCP binds are often set
   // (e.g. a Dockerfile CMD passing --host 0.0.0.0), so scan them too.
