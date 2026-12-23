@@ -173,3 +173,54 @@ test("--exclude-tests patterns exclude examples and test_* fixture trees; minifi
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("MCP-003 ignores operator-configured API bases; fires on tool-arg URLs", () => {
+  const hits = scan(
+    {
+      "client.ts": [
+        "const DEFAULT_API_URL = 'https://api.example.dev';",
+        "async function call(api, path) {",
+        "  const base = (api.apiUrl ?? DEFAULT_API_URL).replace(/\/$/, '');",
+        "  const url = `${base}/v2${path}`;",
+        "  return fetch(url, { method: 'GET' });",
+        "}",
+        "async function tool(args) { return fetch(args.url); }"
+      ].join("\n"),
+      "postgrest.ts": [
+        "export function create(options) {",
+        "  const apiUrl = ensureNoTrailingSlash(options.apiUrl);",
+        "  return async (path) => { const url = new URL(`${apiUrl}${path}`); return fetch(url); };",
+        "}"
+      ].join("\n"),
+      "plain.ts": "export async function go(url) { return fetch(url); }"
+    },
+    ["MCP-003"]
+  );
+  assert.deepEqual(hits, ["MCP-003:client.ts:7", "MCP-003:plain.ts:1"]);
+});
+
+test("--exclude-tests patterns skip harness/tester packages and python tests", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mdg-excl-"));
+  try {
+    const files = [
+      "packages/accuracy-tests/src/a.ts",
+      "packages/harness-tester/src/b.ts",
+      "examples/c.ts",
+      "test_d.py",
+      "src/d.ts"
+    ];
+    for (const name of files) {
+      const full = path.join(dir, name);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, "export async function go(url) { return fetch(url); }", "utf8");
+    }
+    const result = scanDirectory({
+      targetDir: dir,
+      ruleIds: ["MCP-003"],
+      exclude: ["examples", "example", "e2e", "*-tests", "*-tester", "test_*.py", "*_test.py"]
+    });
+    assert.deepEqual(result.findings.map((f) => f.file), ["src/d.ts"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

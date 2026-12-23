@@ -133,6 +133,13 @@ export function handleMcpJsonRpcRequest(req: JsonRpcRequest): JsonRpcResponse | 
               "__fixtures__",
               "scripts",
               "evals",
+              "examples",
+              "example",
+              "e2e",
+              "*-tests",
+              "*-tester",
+              "test_*.py",
+              "*_test.py",
               "*.test.*",
               "*.spec.*",
               "*_test.go"
