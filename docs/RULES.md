@@ -1,4 +1,4 @@
-# Built-in Rules Reference (v1.0.0 — 28 Static Rules + Custom Rule Packs + MCP Lockfile Pinning)
+# Built-in Rules Reference (v1.2.1 — 28 Static Rules + Custom Rule Packs + MCP Lockfile Pinning)
 
 `mcp-desktop-guard` maps every finding to **CWE**, **OWASP Top 10 for Agentic Applications (`OWASP-ASI*`)**, and/or the **Official Electron Security Checklist (`Electron-Checklist-*`)**.
 

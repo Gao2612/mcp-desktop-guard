@@ -63,6 +63,10 @@ This roadmap tracks shipped and planned defensive capabilities for `mcp-desktop-
 - Fixed SARIF 2.1.0 `tool.driver.rules` to dynamically include `TAINT-003` and external `--rules` custom rules.
 - Added MCP `annotations: { readOnlyHint: true }` and `baselinePath` / `customRulesPath` support to `--mcp-server`, plus upgraded `docs/ci.workflow.yml.example` to CodeQL Action `v4`.
 
+### v1.2.1 — MCP-003 Operator-Config False Positives & MCP-008 Deployment Exposure
+- `MCP-003` no longer flags operator-configured API bases; `--exclude-tests` also excludes harness packages.
+- `MCP-008` now scans Dockerfile/Compose/startup-script defaults and unspecified-host `listen()` binds, escalating to Critical when the same file exposes a code-execution surface.
+
 ---
 
 ## Planned
