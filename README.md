@@ -4,15 +4,15 @@
 
 Defensive static & supply-chain security auditor for **Electron-based AI desktop clients**, **Model Context Protocol (MCP) servers**, and **local AI plugins**.
 
-`mcp-desktop-guard` (`v1.2.0`) combines **TypeScript Compiler API AST + multi-hop cross-file taint analysis (ESM & CommonJS)**, **Python stdlib AST & Go MCP auditing**, **Electron & Tauri desktop configuration auditing**, **live stdio/HTTP MCP `tools/list` SHA-256 hash pinning (anti-Rug-Pull)**, **incremental JSON & SARIF 2.1.0 CI baseline diffing (`--baseline`)**, **custom JSON rule packs (`--rules`)**, **read-only Unified Diff autofix patches**, a **built-in read-only MCP Server mode (`--mcp-server`)**, and **optional dual-engine LLM semantic triage** to catch both single-layer and cross-layer vulnerabilities across AI desktop shells and MCP tool runtimes.
+`mcp-desktop-guard` (`v1.2.1`) combines **TypeScript Compiler API AST + multi-hop cross-file taint analysis (ESM & CommonJS)**, **Python stdlib AST & Go MCP auditing**, **Electron, Tauri & Docker/Compose deployment auditing**, **live stdio/HTTP MCP `tools/list` SHA-256 hash pinning (anti-Rug-Pull)**, **incremental JSON & SARIF 2.1.0 CI baseline diffing (`--baseline`)**, **custom JSON rule packs (`--rules`)**, **read-only Unified Diff autofix patches**, a **built-in read-only MCP Server mode (`--mcp-server`)**, and **optional dual-engine LLM semantic triage** to catch both single-layer and cross-layer vulnerabilities across AI desktop shells and MCP tool runtimes.
 
 ---
 
-## Key Capabilities (v1.2.0)
+## Key Capabilities (v1.2.1)
 
 - **28 high-signal defensive rules** mapped to **CWE**, **OWASP Top 10 for Agentic Applications**, and the **Official Electron Security Checklist**:
   - **Electron Desktop Shell (`EL-001` – `EL-006`)**: TypeScript AST checks (with intra-file boolean constant tracking) for `nodeIntegration`/`contextIsolation`, `webSecurity`/`sandbox`, TLS bypasses, unvalidated `shell.openExternal`, unsanitized HTML rendering, and `setWindowOpenHandler`.
-  - **MCP & AI Plugin Execution (`MCP-001` – `MCP-008`)**: shell command injection (Node.js, Python stdlib AST, and Go `exec.Command`), path traversal, SSRF, hardcoded/logged API keys, dynamic `eval`/`exec`, **MCP Tool Description Poisoning (`MCP-006`)**, wildcard auto-approval (`MCP-007`), and **exposed remote HTTP/SSE MCP endpoints without auth / permissive CORS (`MCP-008`)**.
+  - **MCP & AI Plugin Execution (`MCP-001` – `MCP-008`)**: shell command injection (Node.js, Python stdlib AST, and Go `exec.Command`), path traversal, SSRF, hardcoded/logged API keys, dynamic `eval`/`exec`, **MCP Tool Description Poisoning (`MCP-006`)**, wildcard auto-approval (`MCP-007`), and **exposed remote HTTP/SSE MCP endpoints (`0.0.0.0` / unspecified-host `listen`, Dockerfile/compose/shell defaults, Critical escalation with code-exec tools) & permissive CORS (`MCP-008`)**.
   - **Cross-Layer Electron ↔ MCP (`XL-001` – `XL-002`)**: AST inspection of overly permissive `contextBridge` exports and `ipcMain` handlers forwarding renderer input to shell execution.
   - **Electron & Tauri Configuration Manifests (`CFG-001` – `CFG-004`, `TAURI-001` – `TAURI-002`)**: plaintext credentials in `mcp.json`/`claude_desktop_config.json`, unpinned `npx`/`uvx` Rug Pull risk, unsafe Electron CLI flags, outdated (EOL) Electron / missing `@electron/fuses`, plus **Tauri `dangerousRemoteDomainIpcAccess`, wildcard `shell:allow-execute`, and broad `**` filesystem capabilities**.
   - **AI Agent Rules, Skills & Hooks Supply Chain (`AG-001` – `AG-003`)**: hidden zero-width/Bidi/Unicode Tag-block smuggling in rules and skills, prompt-injection directives hidden in Markdown HTML comments (`CLAUDE.md`/`AGENTS.md`/`SKILL.md`/`.cursorrules`), and remote pipe-to-shell (`curl | sh`) in agent hooks and settings.
@@ -45,7 +45,7 @@ npx github:Gao2612/mcp-desktop-guard /path/to/target-repo --exclude-tests
 
 ```yaml
 - name: Audit Electron & MCP security
-  uses: Gao2612/mcp-desktop-guard@v1.2.0
+  uses: Gao2612/mcp-desktop-guard@v1.2.1
   with:
     target: "."
     format: "sarif"
