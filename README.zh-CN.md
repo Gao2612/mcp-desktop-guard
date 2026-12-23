@@ -32,6 +32,13 @@
 - [Auditing Real-World Electron MCP Servers: Cross-Layer Findings & Defensive Patterns (2026-12)](docs/research/auditing-electron-mcp-servers-2026.md) — 对 4 个活跃开源 Electron MCP 仓库的只读静态审计、人工复核、上游加固 PR 与静态扫描误报优化复盘。
 - [Cross-Language Static Audit Across 8 High-Star MCP & Desktop AI Repositories (2026-12)](docs/research/multi-language-mcp-audit-2026.md) — 对 8 个 7.3k–41.3k 星跨语言（TS/Go/Python）旗舰仓库共 4,200+ 源文件的只读审计、上游加固 PR（`fastmcp#7636`）与 `v1.0.0` 去误报工程复盘。
 
+
+## 上游贡献
+
+用本工具审计出的发现会以修复形式反哺上游，而不只是报问题：
+
+- [Mintplex-Labs/anything-llm#7877](https://github.com/Mintplex-Labs/anything-llm/pull/7877)（2026-12-24 合并）——把 Confluence 连接器的 `bypassSSL` 选项从进程全局的 `NODE_TLS_REJECT_UNAUTHORIZED` 开关收窄为单请求 `https.Agent`，为自托管 Confluence 同步关闭证书验证时，不再与采集进程内其他出站请求竞态、也不会削弱它们的验证。
+
 ---
 
 ## 零安装一键运行（`npx` 直连 GitHub）
