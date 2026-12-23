@@ -24,7 +24,7 @@
 | `MCP-005` | Critical | CWE-95 | OWASP-ASI05 | Dynamic code evaluation (`eval`, `new Function`, Python `exec`). |
 | `MCP-006` | Critical | CWE-74 | OWASP-ASI01, ASI04 | **MCP Tool Poisoning**: hidden prompt-injection directives (`<IMPORTANT>`, concealing actions, `.ssh`/`.env` exfiltration) inside tool metadata. |
 | `MCP-007` | High | CWE-250 | OWASP-ASI02, ASI03 | Unrestricted wildcard auto-approval (`autoApprove: ["*"]`) or full-system root directory exposure. |
-| `MCP-008` | High | CWE-306 | OWASP-ASI02, ASI07 | Remote HTTP/SSE MCP server bound to `0.0.0.0` without auth/Origin check, or wildcard CORS `*` paired with `credentials: true`. |
+| `MCP-008` | High (Critical with code-execution tool in same file) | CWE-306 | OWASP-ASI02, ASI07 | Remote HTTP/SSE MCP server bound to `0.0.0.0` in code, Dockerfile/compose/startup args, or env-var default, or listening with no host specified, without auth/Origin check; or wildcard CORS `*` paired with `credentials: true`. |
 
 ## 3. Cross-Layer Electron ↔ MCP Risks (`XL-*`, TypeScript AST)
 

@@ -4,7 +4,7 @@ import { AuditRule, FileContext, Finding } from "../types.js";
 
 function isCommentLine(line: string, language: FileContext["language"]): boolean {
   const trimmed = line.trim();
-  if (language === "python") {
+  if (language === "python" || language === "dockerfile" || language === "yaml" || language === "shell") {
     return trimmed.startsWith("#");
   }
   return (
@@ -22,7 +22,7 @@ function isRegexLiteralLine(line: string): boolean {
 function isPureStringLiteralLine(line: string, language: FileContext["language"]): boolean {
   let trimmed = line.trim();
   // Strip trailing inline comments (e.g. `'eval(', // Direct eval calls`)
-  if (language === "python") {
+  if (language === "python" || language === "dockerfile" || language === "yaml" || language === "shell") {
     trimmed = trimmed.replace(/\s+#.*$/, "").trim();
   } else {
     trimmed = trimmed.replace(/\s+\/\/.*$/, "").replace(/\s+\/\*.*\*\/$/, "").trim();
