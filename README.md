@@ -32,6 +32,13 @@ See [docs/RULES.md](docs/RULES.md) for the complete rule reference and [ROADMAP.
 - [Auditing Real-World Electron MCP Servers: Cross-Layer Findings & Defensive Patterns (Dec 2026)](docs/research/auditing-electron-mcp-servers-2026.md) — Read-only static audit and manual verification across 4 active open-source Electron MCP servers, upstream hardening PRs, and false-positive engineering lessons.
 - [Cross-Language Static Audit Across 8 High-Star MCP & Desktop AI Repositories (Dec 2026)](docs/research/multi-language-mcp-audit-2026.md) — Read-only audit across 4,200+ TypeScript, Go, and Python files in 8 flagship repositories (7.3k–41.3k stars), upstream OpenAPI hardening PR (`fastmcp#7636`), and `v1.0.0` false-positive engineering lessons.
 
+
+## Upstream Contributions
+
+Findings from audits with this tool are fed back upstream as fixes, not just reports:
+
+- [Mintplex-Labs/anything-llm#7877](https://github.com/Mintplex-Labs/anything-llm/pull/7877) (merged 2026-12-24) — Scoped the Confluence connector's `bypassSSL` option from the process-global `NODE_TLS_REJECT_UNAUTHORIZED` flag to a per-request `https.Agent`, so disabling certificate verification for one self-hosted Confluence sync no longer races with — or weakens — every other outbound request in the collector process.
+
 ---
 
 ## Zero-Install Run via GitHub (`npx`)
