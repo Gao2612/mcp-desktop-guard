@@ -1,5 +1,33 @@
+import fs from "node:fs";
 import path from "node:path";
 import { AuditRule, FileContext, Finding } from "../types.js";
+
+/**
+ * A vendor repo shipping an example mcp.json that launches its OWN package
+ * (package.json "name" next to / above the manifest) is not a third-party
+ * rug-pull surface: whoever installs that manifest already chose to trust
+ * that package. CFG-002 targets unpinned THIRD-party packages, so skip
+ * self-references. Audit rounds 5/7 hit this FP on official MCP servers.
+ */
+function isOwnPackage(manifestPath: string, pkgArg: string): boolean {
+  const bare = pkgArg.replace(/@(?:latest|\d+\.\d+\.\d+.*)$/, "").replace(/==.*$/, "");
+  let dir = path.dirname(manifestPath);
+  for (let depth = 0; depth < 4; depth++) {
+    try {
+      const pkgPath = path.join(dir, "package.json");
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as {
+        name?: unknown;
+      };
+      if (typeof pkg.name === "string" && pkg.name === bare) return true;
+    } catch {
+      // no readable package.json at this level; keep walking up
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return false;
+}
 
 function isMcpConfigFile(relativePath: string): boolean {
   const base = path.basename(relativePath).toLowerCase();
@@ -109,7 +137,7 @@ export const configRules: AuditRule[] = [
         if (!pkgArg) continue;
 
         const hasPinnedVersion = /@(?:[0-9]+\.[0-9]+\.[0-9]+)|==[0-9]+\.[0-9]+/.test(pkgArg);
-        if (!hasPinnedVersion) {
+        if (!hasPinnedVersion && !isOwnPackage(ctx.filePath, pkgArg)) {
           const line = findLineForNeedle(ctx.lines, pkgArg);
           findings.push({
             ruleId: this.id,
