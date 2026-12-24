@@ -23,7 +23,8 @@
     "typecheck": "tsc --noEmit",
     "test": "tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js",
     "scan:self": "npm run build && node dist/cli.js . --exclude fixtures --exclude tests --fail-on high",
-    "scan:fixtures": "npm run build && node dist/cli.js fixtures --format markdown"
+    "scan:fixtures": "npm run build && node dist/cli.js fixtures --format markdown",
+    "snapshot:rules": "npm run build && node scripts/update-rule-snapshot.mjs"
   },
   "keywords": [
     "security",
