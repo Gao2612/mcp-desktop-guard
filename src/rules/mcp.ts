@@ -90,6 +90,11 @@ export const mcpRules: AuditRule[] = [
               const line = ctx.lines[h.line - 1] ?? "";
               if (/\bopen\s*\(\s*_?[A-Za-z_]*bundled[A-Za-z_]*\s*\(/i.test(line)) return false;
               if (/\bopen\s*\(\s*(?:Path\s*\(\s*__file__\s*\)|resources\.(?:files|path)\s*\()/i.test(line)) return false;
+              // A path passed through an explicit validator call inline --
+              // open(str(validate_file_path(p)), "rb", opener=...) -- has its
+              // boundary check in the wrapper (allowlist + descriptor
+              // re-check in the audited pattern), not on a nearby line.
+              if (/\bopen\s*\(\s*(?:str\s*\(\s*)?(?:validate|sanitize|ensure|assert)_[A-Za-z_]*(?:path|file|dir)[A-Za-z_]*\s*\(/i.test(line)) return false;
               return true;
             })
             .map((h) => ({
