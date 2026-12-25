@@ -447,5 +447,53 @@ export const mcpRules: AuditRule[] = [
       );
       return [...bindFindings, ...corsFindings];
     }
+  },
+  {
+    id: "MCP-009",
+    title: "SSRF Filter Bypass via Incomplete IPv6 Check or Unpinned DNS Rebinding",
+    category: "mcp",
+    severity: "high",
+    cwe: "CWE-918",
+    standards: ["OWASP-ASI02", "OWASP-ASI07"],
+    languages: ["javascript", "typescript"],
+    description:
+      "Detects MCP HTTP/OAuth proxy SSRF guards that rely on naive `::ffff:` string-prefix stripping without full IPv6 16-bit group parsing (bypassed by hex IPv4-mapped `::ffff:a9fe:a9fe`, SIIT, NAT64 `64:ff9b::`, or 6to4), or that validate `dns.lookup()` addresses and then issue an unpinned `fetch()` vulnerable to DNS rebinding (TOCTOU).",
+    remediation:
+      "Parse IPv6 literals into 8 16-bit groups (checking IPv4-mapped, SIIT, IPv4-compatible, NAT64, and 6to4 embeddings) and pin the validated IP at socket connect time using a custom `lookup` callback (e.g., `undici` `Agent({ connect: { lookup } })` or `node:https` `lookup`).",
+    evaluate(ctx) {
+      const hasFullIpv6Parser =
+        /(?:parseIPv6|parseIpv6|0x64\b.*0xff9b|64:ff9b|0x2002\b|ipaddr\.js|netmask|ssrf-req-filter|request-filtering-agent)/i.test(
+          ctx.content
+        );
+      const naiveIpv6Findings = hasFullIpv6Parser
+        ? []
+        : collectLineMatches(
+            ctx,
+            this,
+            /\.(?:startsWith|replace)\s*\(\s*(?:["']::ffff:["']|\/\^?::ffff:\/i?)/i,
+            "Naive `::ffff:` string-prefix check without full IPv6 group parsing is bypassed by hex IPv4-mapped (`::ffff:a9fe:a9fe`), SIIT (`::ffff:0:...`), NAT64 (`64:ff9b::...`), and 6to4 (`2002:...`) addresses."
+          );
+
+      const hasDnsValidation =
+        /\b(?:dns\.lookup|lookup)\s*\(/.test(ctx.content) &&
+        /\b(?:isPublicAddress|isPrivateAddress|isPrivateIp|isBlockedIp|isSafeProxyTarget|isSafeUrl|isSafeTarget)\b/.test(
+          ctx.content
+        );
+      const hasConnectPinning =
+        /(?:connect\s*:\s*\{[^}]*lookup\b|new\s+(?:Agent|HttpsAgent|HttpAgent)\s*\([^)]*lookup\b|dispatcher\s*:|ssrf-req-filter|request-filtering-agent|lookup\s*:\s*\()/i.test(
+          ctx.content
+        );
+      const rebindingFindings =
+        hasDnsValidation && !hasConnectPinning
+          ? collectLineMatches(
+              ctx,
+              this,
+              /\b(?:await\s+)?fetch\s*\(/,
+              "Outbound `fetch()` runs after `dns.lookup()` SSRF validation without connect-time IP pinning, leaving a DNS rebinding (TOCTOU) window."
+            )
+          : [];
+
+      return [...naiveIpv6Findings, ...rebindingFindings];
+    }
   }
 ];

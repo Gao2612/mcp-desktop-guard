@@ -4,15 +4,15 @@
 
 面向 **Electron AI 桌面客户端**、**MCP（Model Context Protocol）Server** 及 **本地 AI 插件** 的防御性静态与供应链安全审计工具。
 
-`v1.3.0` 融合 **TypeScript Compiler API AST + 单文件/多跳跨文件污点追踪（ESM 与 CommonJS）**、**Python 标准库 AST 与 Go MCP 审计**、**Electron、Tauri 与 Docker/Compose 部署配置审计**、**实时 stdio/HTTP MCP `tools/list` SHA-256 哈希锁防 Rug Pull**、**增量 JSON / SARIF 2.1.0 基线 Diff（`--baseline`）**、**外部自定义 JSON 规则包（`--rules`）**、**只读 Unified Diff 自动修复补丁生成**、**内置只读 MCP Server 自审模式（`--mcp-server`）** 以及 **可选双引擎 LLM 语义复核**，全面覆盖桌面 AI 客户端壳层与 MCP 工具执行层的跨层高危风险。
+`v1.4.0` 融合 **TypeScript Compiler API AST + 单文件/多跳跨文件污点追踪（ESM 与 CommonJS）**、**Python 标准库 AST 与 Go MCP 审计**、**Electron、Tauri 与 Docker/Compose 部署配置审计**、**实时 stdio/HTTP MCP `tools/list` SHA-256 哈希锁防 Rug Pull**、**增量 JSON / SARIF 2.1.0 基线 Diff（`--baseline`）**、**外部自定义 JSON 规则包（`--rules`）**、**只读 Unified Diff 自动修复补丁生成**、**内置只读 MCP Server 自审模式（`--mcp-server`）** 以及 **可选双引擎 LLM 语义复核**，全面覆盖桌面 AI 客户端壳层与 MCP 工具执行层的跨层高危风险。
 
 ---
 
-## 核心特性（v1.3.0）
+## 核心特性（v1.4.0）
 
-- **28 条高信号防御规则**，全面映射到 **CWE**、**OWASP Agentic Top 10** 与 **Electron 官方安全清单**：
+- **29 条高信号防御规则**，全面映射到 **CWE**、**OWASP Agentic Top 10** 与 **Electron 官方安全清单**：
   - **Electron 桌面壳层（`EL-001` – `EL-006`）**：基于 TS AST（含文件内布尔常量追踪）精准检测 `nodeIntegration` / `contextIsolation`、`webSecurity` / `sandbox`、TLS 绕过、未校验协议的 `shell.openExternal`、未净化 HTML 渲染以及 `setWindowOpenHandler`。
-  - **MCP / AI 插件执行层（`MCP-001` – `MCP-008`）**：Node.js、Python 标准库 AST 与 Go（`exec.Command`）命令注入、路径穿越、SSRF、硬编码/明文日志泄露 API Key、`eval`/`exec`、**MCP 工具描述投毒（`MCP-006`）**、通配符免确认（`MCP-007`），以及 **无鉴权 `0.0.0.0`/Dockerfile/Compose 暴露（含代码执行面自动升 Critical）与宽泛 CORS 远程 MCP 端点（`MCP-008`）**。
+  - **MCP / AI 插件执行层（`MCP-001` – `MCP-009`）**：Node.js、Python 标准库 AST 与 Go（`exec.Command`）命令注入、路径穿越、SSRF、硬编码/明文日志泄露 API Key、`eval`/`exec`、**MCP 工具描述投毒（`MCP-006`）**、通配符免确认（`MCP-007`）、**无鉴权 `0.0.0.0`/Dockerfile/Compose 暴露（含代码执行面自动升 Critical）与宽泛 CORS 远程 MCP 端点（`MCP-008`）**，以及 **不完整 IPv6 校验与未固定解析 IP 的 DNS Rebinding SSRF 绕过（`MCP-009`）**。
   - **跨层联动风险（`XL-001` – `XL-002`）**：基于 TS AST 检测 `contextBridge` 暴露原始 `ipcRenderer`/Node 模块、`ipcMain` 回调直接转发至 Shell 执行。
   - **Electron 与 Tauri 配置文件审计（`CFG-001` – `CFG-004`、`TAURI-001` – `TAURI-002`）**：检测 `mcp.json`/`claude_desktop_config.json` 明文密钥、未锁版本 `npx`/`uvx`、危险 Electron 启动参数、EOL 版本 / 缺失 `@electron/fuses`，以及 **Tauri `dangerousRemoteDomainIpcAccess`、通配 `shell:allow-execute` 与 `**` 宽泛文件系统权限**。
   - **AI Agent Rules/Skills/Hooks 供应链（`AG-001` – `AG-003`）**：规则与技能文件中的隐藏零宽/Bidi/Unicode Tag 块走私、Markdown HTML 注释中隐藏的提示注入指令（`CLAUDE.md`/`AGENTS.md`/`SKILL.md`/`.cursorrules`）、以及 Agent hooks 与设置中的远程管道执行（`curl | sh`）。
@@ -22,7 +22,7 @@
 - **只读 Unified Diff 自动修复补丁（`--fix-diff` / `--fix-diff-out`）**：针对高确定性规则（`EL-001`、`EL-002`、`EL-003`、`MCP-007`）生成可直接 `git apply` 的标准补丁，不修改本地磁盘源码。
 - **可选双引擎 LLM 语义去误报（`--llm-triage` / `--llm-filter-fp`）**：支持用户自带 `ANTHROPIC_API_KEY` 或 `OPENAI_API_KEY` 对 High/Critical 告警进行二次语义复核。
 - **企业级增量基线 Diff（`--baseline`）与自定义规则包（`--rules`）**：支持基于历史 **JSON 或 SARIF 2.1.0** 基线仅对新增告警触发 CI 门禁，支持免改源码加载团队自定义 JSON 规则包；IDE 与 Agent 接入指南见 [docs/IDE_INTEGRATION.md](docs/IDE_INTEGRATION.md)。
-- **规则完整性快照与埋错自检**：内置规则定义 SHA-256 快照（`npm run snapshot:rules`）防止规则被静默弱化或降级，配合逐规则最小种子埋错自检与 **74 项单元测试** 保障零回归。
+- **规则完整性快照与埋错自检**：内置规则定义 SHA-256 快照（`npm run snapshot:rules`）防止规则被静默弱化或降级，配合逐规则最小种子埋错自检与 **78 项单元测试** 保障零回归。
 - **基线抑制与安全评分**：支持 `.mcp-guard-ignore.json` 渐进式接入、0–100 安全评分（A–F 等级）、Console/Markdown/JSON/**SARIF 2.1.0** 及 5 行 YAML GitHub Action（`action.yml`）。
 
 完整规则表见 [docs/RULES.md](docs/RULES.md)，持续演进路线见 [ROADMAP.md](ROADMAP.md)。
@@ -53,7 +53,7 @@ npx github:Gao2612/mcp-desktop-guard /path/to/target-repo --exclude-tests
 
 ```yaml
 - name: Audit Electron & MCP security
-  uses: Gao2612/mcp-desktop-guard@v1.3.0
+  uses: Gao2612/mcp-desktop-guard@v1.4.0
   with:
     target: "."
     format: "sarif"

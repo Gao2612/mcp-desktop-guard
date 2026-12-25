@@ -393,6 +393,24 @@
     "evaluateHash": "2e4a4ccc8768bd323db5bc97c067278846ffddc423b014d9cac1fc4fd93f36a6"
   },
   {
+    "id": "MCP-009",
+    "title": "SSRF Filter Bypass via Incomplete IPv6 Check or Unpinned DNS Rebinding",
+    "category": "mcp",
+    "severity": "high",
+    "cwe": "CWE-918",
+    "standards": [
+      "OWASP-ASI02",
+      "OWASP-ASI07"
+    ],
+    "languages": [
+      "javascript",
+      "typescript"
+    ],
+    "description": "Detects MCP HTTP/OAuth proxy SSRF guards that rely on naive `::ffff:` string-prefix stripping without full IPv6 16-bit group parsing (bypassed by hex IPv4-mapped `::ffff:a9fe:a9fe`, SIIT, NAT64 `64:ff9b::`, or 6to4), or that validate `dns.lookup()` addresses and then issue an unpinned `fetch()` vulnerable to DNS rebinding (TOCTOU).",
+    "remediation": "Parse IPv6 literals into 8 16-bit groups (checking IPv4-mapped, SIIT, IPv4-compatible, NAT64, and 6to4 embeddings) and pin the validated IP at socket connect time using a custom `lookup` callback (e.g., `undici` `Agent({ connect: { lookup } })` or `node:https` `lookup`).",
+    "evaluateHash": "cb6c29e8ca3631299b339e346943fe5fb7d14c01022c020718e67595e75a0c11"
+  },
+  {
     "id": "TAINT-001",
     "title": "Intra-File Taint Flow to Shell Execution (AST Dataflow)",
     "category": "mcp",

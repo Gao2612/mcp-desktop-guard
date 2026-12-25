@@ -107,6 +107,15 @@ const SEEDS: Record<string, Seed> = {
     file: "server.ts",
     content: "import http from \"node:http\";\nconst server = http.createServer((_req, res) => res.end(\"ok\"));\nserver.listen(3000, \"0.0.0.0\");\n"
   },
+  "MCP-009": {
+    file: "proxy.ts",
+    content:
+      "export function isPublicAddress(address: string): boolean {\n" +
+      "  const lower = address.toLowerCase();\n" +
+      "  if (lower.startsWith(\"::ffff:\")) return isPublicAddress(lower.slice(7));\n" +
+      "  return lower !== \"::1\";\n" +
+      "}\n"
+  },
   "TAINT-001": {
     file: "tool.ts",
     content:

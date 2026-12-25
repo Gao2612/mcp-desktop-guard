@@ -16,7 +16,7 @@ import {
   SupportedLanguage
 } from "./types.js";
 
-export const TOOL_VERSION = "1.3.0";
+export const TOOL_VERSION = "1.4.0";
 
 interface IgnoreConfig {
   ignoreRules?: string[];
