@@ -50,12 +50,20 @@ export const mcpRules: AuditRule[] = [
           "Go exec.Command invokes a shell interpreter (`sh -c` / `cmd /c`); pass executable and argument slices directly without a shell."
         );
       }
+      // A locally defined `exec` helper (const exec = async (...) => ...)
+      // shadows the child_process name; with no child_process import in the
+      // file, bare exec(...) calls are that helper, not shell execution.
+      const fileText = ctx.lines.join("\n");
+      const localExecHelper =
+        /\b(?:const|let|var)\s+exec\s*=|\bfunction\s+exec\s*\(/.test(fileText) &&
+        !/(?:from\s+["'](?:node:)?child_process["']|require\(\s*["'](?:node:)?child_process["'])/.test(fileText);
       return collectLineMatches(
         ctx,
         this,
         /\b(?:exec|execSync)\s*\(\s*(?:`[^`]*\$\{|[^"'`\s)][^)]*\+|[^"'`\s)][^,)]*)/,
         "Dynamic command passed to `exec`/`execSync`; use `execFile` or `spawn` with `shell: false` and explicit argument arrays.",
         (line) =>
+          !(localExecHelper && /\bexec\s*\(/.test(line) && !/\bexecSync\s*\(/.test(line)) &&
           !/\.exec\s*\(/.test(line) &&
           // Ignore TypeScript interface/abstract method signatures like `exec(command: string): Promise<...>;`
           !/^\s*(?:readonly\s+|public\s+|private\s+|protected\s+)?exec\s*\([^)]*:\s*[^)]*\)\s*:/.test(line) &&
