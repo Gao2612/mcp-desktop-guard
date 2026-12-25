@@ -85,7 +85,7 @@
     ],
     "description": "Detects MCP server configs invoking npx -y / uvx / bunx without pinning an exact package version, exposing users to silent upstream Rug Pull attacks.",
     "remediation": "Pin an exact audited version (e.g., `package@1.2.3`) and verify package integrity before running third-party MCP servers.",
-    "evaluateHash": "80da036e3fcd3fe5555765b4930ad7e81e616badf8acdf0bca4a977fe7c61d57"
+    "evaluateHash": "f674d7feeee29bbdbe1098c22dbd4772aa4cec9084c5bfd000deff3dff1b04f3"
   },
   {
     "id": "CFG-003",
@@ -268,7 +268,7 @@
     ],
     "description": "Detects dynamic filesystem access via path.join/resolve or Python open() without visible root-directory boundary enforcement.",
     "remediation": "Canonicalize paths with `path.resolve()` + `fs.realpathSync()` (or `Path.resolve()` in Python) and verify the resolved path stays inside an explicit allowlisted root directory.",
-    "evaluateHash": "fc941e7cdfbf8c6681eebee00a518ee54deaf158b0b508dba8999bc5c3e00f6c"
+    "evaluateHash": "715be37379f23ffc98f267f24f0283e793bd9e8aadfeed61cc8305dbecff1da9"
   },
   {
     "id": "MCP-003",
