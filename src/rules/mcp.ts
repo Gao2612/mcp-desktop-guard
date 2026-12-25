@@ -503,5 +503,53 @@ export const mcpRules: AuditRule[] = [
 
       return [...naiveIpv6Findings, ...rebindingFindings];
     }
+  },
+  {
+    id: "MCP-010",
+    title: "OAuth Callback Open Redirect or Missing CSRF State Validation",
+    category: "mcp",
+    severity: "high",
+    cwe: "CWE-601",
+    standards: ["OWASP-ASI03", "OWASP-ASI07"],
+    languages: ["javascript", "typescript", "python"],
+    description:
+      "Detects MCP OAuth/auth callback handlers that redirect directly to an unvalidated request-supplied `redirect_uri`/`returnTo` parameter (open redirect / token theft) or exchange an OAuth authorization `code` without visible CSRF `state` verification.",
+    remediation:
+      "Validate `redirect_uri` against an exact pre-registered allowlist (or strict same-origin relative path) before redirecting, and bind every OAuth authorization flow to a single-use cryptographic `state` + PKCE `code_verifier`.",
+    evaluate(ctx) {
+      const hasRedirectAllowlist =
+        /\b(?:allowedRedirects|allowedRedirectUris|isAllowedRedirect|validateRedirect|enforceRegistrationRedirectUri|redirect_uris\.includes|ALLOWED_REDIRECTS)\b|\.origin\s*===|startsWith\s*\(\s*["']\/["']\s*\)/.test(
+          ctx.content
+        );
+      const openRedirectFindings = hasRedirectAllowlist
+        ? []
+        : collectLineMatches(
+            ctx,
+            this,
+            /\b(?:res|reply|ctx|c|Response)\s*\.\s*redirect\s*\([^)]*(?:req\.query|req\.body|c\.req\.query|searchParams\.get|redirect_uri|redirectUri|redirectUrl|returnTo|nextUrl)[^)]*\)|\bRedirectResponse\s*\([^)]*(?:request\.args|request\.query_params|redirect_uri|redirect_url|next_url)[^)]*\)/i,
+            "Redirect target appears to originate from request input without visible allowlist or same-origin validation (OAuth open redirect risk)."
+          );
+
+      const readsAuthCode =
+        /(?:req\.query\.code\b|c\.req\.query\s*\(\s*["']code["']\s*\)|searchParams\.get\s*\(\s*["']code["']\s*\)|request\.(?:args|query_params)\.get\s*\(\s*["']code["']\s*\))/.test(
+          ctx.content
+        );
+      const exchangesToken =
+        /\b(?:grant_type|authorization_code|exchangeCode|token_endpoint)\b|\/oauth\/token\b/i.test(ctx.content);
+      const checksState = /\b(?:expectedState|storedState|verifyState|validateState|session\.state|oauthState|stateMismatch)\b|state\s*[!=]==?\s*/i.test(
+        ctx.content
+      );
+      const missingStateFindings =
+        readsAuthCode && exchangesToken && !checksState
+          ? collectLineMatches(
+              ctx,
+              this,
+              /(?:req\.query\.code\b|c\.req\.query\s*\(\s*["']code["']\s*\)|searchParams\.get\s*\(\s*["']code["']\s*\)|request\.(?:args|query_params)\.get\s*\(\s*["']code["']\s*\))/,
+              "OAuth callback exchanges an authorization `code` without visible CSRF `state` verification."
+            )
+          : [];
+
+      return [...openRedirectFindings, ...missingStateFindings];
+    }
   }
 ];

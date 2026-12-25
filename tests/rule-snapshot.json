@@ -411,6 +411,25 @@
     "evaluateHash": "cb6c29e8ca3631299b339e346943fe5fb7d14c01022c020718e67595e75a0c11"
   },
   {
+    "id": "MCP-010",
+    "title": "OAuth Callback Open Redirect or Missing CSRF State Validation",
+    "category": "mcp",
+    "severity": "high",
+    "cwe": "CWE-601",
+    "standards": [
+      "OWASP-ASI03",
+      "OWASP-ASI07"
+    ],
+    "languages": [
+      "javascript",
+      "python",
+      "typescript"
+    ],
+    "description": "Detects MCP OAuth/auth callback handlers that redirect directly to an unvalidated request-supplied `redirect_uri`/`returnTo` parameter (open redirect / token theft) or exchange an OAuth authorization `code` without visible CSRF `state` verification.",
+    "remediation": "Validate `redirect_uri` against an exact pre-registered allowlist (or strict same-origin relative path) before redirecting, and bind every OAuth authorization flow to a single-use cryptographic `state` + PKCE `code_verifier`.",
+    "evaluateHash": "68d6e5dbaa03e885d781fd2b0ad6c18b02d053c848fbe1c0ddb2dee11a8ce55b"
+  },
+  {
     "id": "TAINT-001",
     "title": "Intra-File Taint Flow to Shell Execution (AST Dataflow)",
     "category": "mcp",

@@ -116,6 +116,13 @@ const SEEDS: Record<string, Seed> = {
       "  return lower !== \"::1\";\n" +
       "}\n"
   },
+  "MCP-010": {
+    file: "callback.ts",
+    content:
+      "export function handleCallback(req: any, res: any) {\n" +
+      "  return res.redirect(req.query.redirect_uri);\n" +
+      "}\n"
+  },
   "TAINT-001": {
     file: "tool.ts",
     content:
