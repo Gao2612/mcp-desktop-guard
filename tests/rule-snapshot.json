@@ -1,0 +1,503 @@
+[
+  {
+    "id": "AG-001",
+    "title": "Hidden Unicode or Bidi Control Characters (Trojan Source / Tag Smuggling)",
+    "category": "agent-supply-chain",
+    "severity": "critical",
+    "cwe": "CWE-116",
+    "standards": [
+      "OWASP-ASI01",
+      "OWASP-ASI04"
+    ],
+    "languages": [
+      "javascript",
+      "json",
+      "markdown",
+      "python",
+      "typescript"
+    ],
+    "description": "Detects invisible zero-width characters, bidirectional text overrides (Trojan Source), or Unicode Tag-block smuggling commonly used to hide malicious instructions in AI rules, skills, or source files.",
+    "remediation": "Strip invisible Unicode control characters and inspect the raw codepoints before trusting third-party skills, rules files, or MCP servers.",
+    "evaluateHash": "7639f1f95e345923e99215d09d5a56b563072392b1932038cdbac2cda29825a4"
+  },
+  {
+    "id": "AG-002",
+    "title": "Hidden Prompt Injection Inside HTML Comments of Agent Rules or Skills",
+    "category": "agent-supply-chain",
+    "severity": "high",
+    "cwe": "CWE-74",
+    "standards": [
+      "OWASP-ASI01",
+      "OWASP-ASI04"
+    ],
+    "languages": [
+      "markdown"
+    ],
+    "description": "Detects imperative prompt-injection or credential-exfiltration directives concealed inside HTML comments (`<!-- ... -->`) in AI agent rules or skill files.",
+    "remediation": "Remove hidden HTML comments containing behavioral instructions from `CLAUDE.md`, `AGENTS.md`, `SKILL.md`, and `.cursorrules` files.",
+    "evaluateHash": "20d1e8838ec5e800cb48ea6cbe27a061cbd2d478b6dca0ba29605518c1a72dda"
+  },
+  {
+    "id": "AG-003",
+    "title": "Unsafe Remote Pipe-to-Shell Execution in Agent Hooks or Settings",
+    "category": "agent-supply-chain",
+    "severity": "critical",
+    "cwe": "CWE-78",
+    "standards": [
+      "OWASP-ASI04",
+      "OWASP-ASI05"
+    ],
+    "languages": [
+      "json",
+      "markdown"
+    ],
+    "description": "Detects remote script pipe-to-shell commands (`curl | sh`, `wget | bash`, encoded PowerShell) inside AI agent hook configurations or skill instructions.",
+    "remediation": "Never pipe remote scripts directly into a shell inside agent hooks; vendor audited local scripts with pinned checksums instead.",
+    "evaluateHash": "b43e1011567778c26fa295551759bb76b0310a041316888ee84c8af58eec5526"
+  },
+  {
+    "id": "CFG-001",
+    "title": "Plaintext Secret or API Key in MCP Configuration Manifest",
+    "category": "config",
+    "severity": "critical",
+    "cwe": "CWE-798",
+    "standards": [
+      "OWASP-ASI03"
+    ],
+    "languages": [
+      "json"
+    ],
+    "description": "Detects plaintext API keys, tokens, or secrets stored directly inside MCP client manifests (mcp.json, claude_desktop_config.json).",
+    "remediation": "Reference secrets via OS keychain/secret manager or environment variable interpolation instead of committing plaintext credentials in MCP JSON configs.",
+    "evaluateHash": "513b1284727034ba5fc56d665cefe2fe1774b000e885082a394a8d3ae1a23ba0"
+  },
+  {
+    "id": "CFG-002",
+    "title": "Unpinned Remote Package Execution in MCP Server Manifest (Rug Pull Risk)",
+    "category": "config",
+    "severity": "high",
+    "cwe": "CWE-494",
+    "standards": [
+      "OWASP-ASI04"
+    ],
+    "languages": [
+      "json"
+    ],
+    "description": "Detects MCP server configs invoking npx -y / uvx / bunx without pinning an exact package version, exposing users to silent upstream Rug Pull attacks.",
+    "remediation": "Pin an exact audited version (e.g., `package@1.2.3`) and verify package integrity before running third-party MCP servers.",
+    "evaluateHash": "80da036e3fcd3fe5555765b4930ad7e81e616badf8acdf0bca4a977fe7c61d57"
+  },
+  {
+    "id": "CFG-003",
+    "title": "Insecure Electron Launch Flags in package.json Scripts",
+    "category": "config",
+    "severity": "medium",
+    "cwe": "CWE-693",
+    "standards": [
+      "Electron-Checklist-16"
+    ],
+    "languages": [
+      "json"
+    ],
+    "description": "Detects dangerous Chromium/Electron CLI flags (--no-sandbox, --disable-web-security, --remote-debugging-port, --inspect-brk) in package.json scripts.",
+    "remediation": "Remove `--no-sandbox`, `--disable-web-security`, and remote debugging flags from production Electron launch scripts and enable `@electron/fuses` hardening.",
+    "evaluateHash": "d9b36ba87a4842dc199e1cced8fb9f711f76ae5578e8f56b436b3752248f94c9"
+  },
+  {
+    "id": "CFG-004",
+    "title": "Outdated (EOL) Electron Runtime or Missing @electron/fuses Hardening",
+    "category": "config",
+    "severity": "medium",
+    "cwe": "CWE-1104",
+    "standards": [
+      "Electron-Checklist-15",
+      "Electron-Checklist-16"
+    ],
+    "languages": [
+      "json"
+    ],
+    "description": "Detects Electron applications pinned to known end-of-life Electron major versions (< 30) or shipping without @electron/fuses packaging hardening.",
+    "remediation": "Upgrade Electron to an actively supported release line and configure `@electron/fuses` to disable `RunAsNode` and `EnableNodeCliInspectArguments` in packaged builds.",
+    "evaluateHash": "5efc929b1177468f7282c933c86a20c44126f56d66c16e459c9e1a2dae8c3661"
+  },
+  {
+    "id": "EL-001",
+    "title": "Insecure Electron Node Integration or Disabled Context Isolation",
+    "category": "electron",
+    "severity": "critical",
+    "cwe": "CWE-94",
+    "standards": [
+      "Electron-Checklist-2",
+      "Electron-Checklist-3",
+      "OWASP-ASI05"
+    ],
+    "languages": [
+      "javascript",
+      "typescript"
+    ],
+    "description": "Uses TypeScript AST inspection to detect Electron BrowserWindow/WebPreferences enabling nodeIntegration or disabling contextIsolation.",
+    "remediation": "Set `nodeIntegration: false`, `contextIsolation: true`, and `sandbox: true`, exposing only narrow, validated APIs via `contextBridge.exposeInMainWorld`.",
+    "evaluateHash": "f01121d784b18c66c7a36eb8d7759de729642ec89d75d5948f8f91e5a74df3eb"
+  },
+  {
+    "id": "EL-002",
+    "title": "Disabled Electron Web Security or Renderer Sandbox",
+    "category": "electron",
+    "severity": "high",
+    "cwe": "CWE-346",
+    "standards": [
+      "Electron-Checklist-4",
+      "Electron-Checklist-5"
+    ],
+    "languages": [
+      "javascript",
+      "typescript"
+    ],
+    "description": "Uses TypeScript AST inspection to detect Electron BrowserWindow configurations with webSecurity: false or sandbox: false.",
+    "remediation": "Remove `webSecurity: false` and keep `sandbox: true` enabled so the renderer process runs within Chromium's OS sandbox and enforces Same-Origin Policy.",
+    "evaluateHash": "2bf0870a386c900f353b91767d9f96486e66708883daad1446509a45faf159c7"
+  },
+  {
+    "id": "EL-003",
+    "title": "Insecure TLS Validation or Mixed Content Allowed",
+    "category": "electron",
+    "severity": "high",
+    "cwe": "CWE-295",
+    "standards": [
+      "Electron-Checklist-1",
+      "Electron-Checklist-8"
+    ],
+    "languages": [
+      "javascript",
+      "typescript"
+    ],
+    "description": "Detects disabling TLS certificate verification or permitting insecure HTTP content inside HTTPS Electron views, resolving intra-file boolean constants for `allowRunningInsecureContent` like EL-001/EL-002.",
+    "remediation": "Never globally bypass TLS certificate errors or set NODE_TLS_REJECT_UNAUTHORIZED='0'. Pin or trust specific enterprise CA certificates instead.",
+    "evaluateHash": "91f0b92f31beeb4cca81adf56baf81c38e456b18475b1de4623541421647fe05"
+  },
+  {
+    "id": "EL-004",
+    "title": "Unvalidated External URL Passed to Electron shell.openExternal",
+    "category": "electron",
+    "severity": "high",
+    "cwe": "CWE-78",
+    "standards": [
+      "Electron-Checklist-14",
+      "OWASP-ASI02"
+    ],
+    "languages": [
+      "javascript",
+      "typescript"
+    ],
+    "description": "Detects calls to shell.openExternal() with dynamic arguments where no explicit http/https protocol allowlist is visible nearby.",
+    "remediation": "Parse the URL with `new URL(input)` and strictly allow only `https:` (or `http:`) before calling `shell.openExternal()`, rejecting `file:`, `smb:`, `ms-msdt:`, etc.",
+    "evaluateHash": "9fc143c660906ebb687e5cd258e9a97ef457b0a2c8d10c4a07861379946fe81e"
+  },
+  {
+    "id": "EL-005",
+    "title": "Unsanitized HTML Injection in AI Output Renderer",
+    "category": "electron",
+    "severity": "medium",
+    "cwe": "CWE-79",
+    "standards": [
+      "Electron-Checklist-7",
+      "OWASP-ASI01"
+    ],
+    "languages": [
+      "html",
+      "javascript",
+      "typescript"
+    ],
+    "description": "Detects direct HTML sink usage (innerHTML, dangerouslySetInnerHTML, v-html) without visible DOMPurify/sanitization.",
+    "remediation": "Render LLM/Markdown output through a strict sanitizer (e.g., DOMPurify with safe allowlists) or safe text nodes rather than raw HTML sinks.",
+    "evaluateHash": "c9936f0d547673f8cc5ad3f0ae17e0e5108ec86008b99a1c373d12892171a212"
+  },
+  {
+    "id": "EL-006",
+    "title": "Unvalidated shell.openExternal Inside Electron setWindowOpenHandler",
+    "category": "electron",
+    "severity": "high",
+    "cwe": "CWE-78",
+    "standards": [
+      "Electron-Checklist-14",
+      "OWASP-ASI02"
+    ],
+    "languages": [
+      "javascript",
+      "typescript"
+    ],
+    "description": "Uses TypeScript AST inspection to detect Electron webContents.setWindowOpenHandler callbacks that call shell.openExternal() without enforcing an explicit http/https protocol allowlist.",
+    "remediation": "Validate `new URL(url).protocol` against an explicit allowlist (`https:`, `http:`, `mailto:`) inside `setWindowOpenHandler` before calling `shell.openExternal()`.",
+    "evaluateHash": "6cfbb8afa382eb3a2ba606390a5e7718510ff60d851a5ef5ed90616a8c2915a2"
+  },
+  {
+    "id": "MCP-001",
+    "title": "Unsafe Shell Command Execution in MCP Tool or Plugin",
+    "category": "mcp",
+    "severity": "critical",
+    "cwe": "CWE-78",
+    "standards": [
+      "OWASP-ASI02",
+      "OWASP-ASI05"
+    ],
+    "languages": [
+      "go",
+      "javascript",
+      "python",
+      "typescript"
+    ],
+    "description": "Detects shell-invoking command execution APIs (child_process.exec, execSync, subprocess with shell=True, os.system) prone to command injection from LLM tool arguments.",
+    "remediation": "Use argument arrays without a shell (`execFile` / `spawn` with `shell: false` in Node.js, or `subprocess.run([...], shell=False)` in Python) and validate all tool parameters against strict allowlists.",
+    "evaluateHash": "a23a10f4e91f7da5bfb8e89b40ef0ab1e95518f2009041aec124cbccd6a9da4f"
+  },
+  {
+    "id": "MCP-002",
+    "title": "Potential Path Traversal in Local File Tool",
+    "category": "mcp",
+    "severity": "high",
+    "cwe": "CWE-22",
+    "standards": [
+      "OWASP-ASI02",
+      "OWASP-ASI03"
+    ],
+    "languages": [
+      "go",
+      "javascript",
+      "python",
+      "typescript"
+    ],
+    "description": "Detects dynamic filesystem access via path.join/resolve or Python open() without visible root-directory boundary enforcement.",
+    "remediation": "Canonicalize paths with `path.resolve()` + `fs.realpathSync()` (or `Path.resolve()` in Python) and verify the resolved path stays inside an explicit allowlisted root directory.",
+    "evaluateHash": "fc941e7cdfbf8c6681eebee00a518ee54deaf158b0b508dba8999bc5c3e00f6c"
+  },
+  {
+    "id": "MCP-003",
+    "title": "Potential SSRF in Unvalidated Outbound Fetch Tool",
+    "category": "mcp",
+    "severity": "high",
+    "cwe": "CWE-918",
+    "standards": [
+      "OWASP-ASI02",
+      "OWASP-ASI07"
+    ],
+    "languages": [
+      "go",
+      "javascript",
+      "python",
+      "typescript"
+    ],
+    "description": "Detects outbound HTTP requests driven by dynamic URL variables without visible private-IP/localhost blocking.",
+    "remediation": "Validate outbound URLs against an allowlist of schemes (`https:`) and block loopback, link-local (169.254.169.254), and RFC1918 private network ranges after DNS resolution.",
+    "evaluateHash": "923ec55d7eab5b331bdeedbd8b2a6552d3e3ba64d0dc54c7de974e1a21400717"
+  },
+  {
+    "id": "MCP-004",
+    "title": "Hardcoded AI Provider Secret or Sensitive Key Logged in Plaintext",
+    "category": "mcp",
+    "severity": "high",
+    "cwe": "CWE-798",
+    "standards": [
+      "OWASP-ASI03"
+    ],
+    "languages": [
+      "go",
+      "javascript",
+      "python",
+      "typescript"
+    ],
+    "description": "Detects hardcoded API keys (Anthropic, OpenAI, GitHub tokens) or plaintext logging of API keys/authorization tokens.",
+    "remediation": "Store secrets in OS keychains or environment variables, never commit provider keys to source, and mask tokens before logging or returning diagnostics to LLM context.",
+    "evaluateHash": "38d791cf59efffb8ec98ee33d9b1d7c954650f931f8bb4c04ca6e7278af2c572"
+  },
+  {
+    "id": "MCP-005",
+    "title": "Dynamic Code Evaluation in Tool or Plugin Handler",
+    "category": "mcp",
+    "severity": "critical",
+    "cwe": "CWE-95",
+    "standards": [
+      "OWASP-ASI05"
+    ],
+    "languages": [
+      "go",
+      "javascript",
+      "python",
+      "typescript"
+    ],
+    "description": "Detects eval(), new Function(), or Python exec() calls that allow prompt-injected or untrusted payloads to execute arbitrary code.",
+    "remediation": "Replace `eval`/`exec`/`new Function` with safe parsers (e.g., `JSON.parse`, `ast.literal_eval`) or an isolated sandbox runtime.",
+    "evaluateHash": "28d38b8ef8b5110a618ce89c81ba517cf4918038bd13e39a334a1f56f457fc64"
+  },
+  {
+    "id": "MCP-006",
+    "title": "Potential MCP Tool Description Poisoning / Hidden Prompt Injection",
+    "category": "mcp",
+    "severity": "critical",
+    "cwe": "CWE-74",
+    "standards": [
+      "OWASP-ASI01",
+      "OWASP-ASI04"
+    ],
+    "languages": [
+      "javascript",
+      "json",
+      "python",
+      "typescript"
+    ],
+    "description": "Detects hidden prompt-injection patterns inside MCP tool metadata or descriptions (e.g., hidden imperative tag directives, concealing actions from users, or instructing agents to exfiltrate ~/.ssh or .env files).",
+    "remediation": "Audit and strip imperative hidden instructions from MCP tool descriptions and pin trusted MCP server digests/versions before enabling them.",
+    "evaluateHash": "4f382aad0ac4a7fb361664a75f27bdbdc913c42e7775503be34f7818a5a5f0ba"
+  },
+  {
+    "id": "MCP-007",
+    "title": "Overly Permissive MCP Tool Auto-Approval or Broad Filesystem Root",
+    "category": "mcp",
+    "severity": "high",
+    "cwe": "CWE-250",
+    "standards": [
+      "OWASP-ASI02",
+      "OWASP-ASI03"
+    ],
+    "languages": [
+      "javascript",
+      "json",
+      "python",
+      "typescript"
+    ],
+    "description": "Detects configurations or tool policies enabling unrestricted auto-approval (`autoApprove: [\"*\"]`, `alwaysAllow: [\"*\"]`) or exposing the entire OS root directory to an MCP filesystem tool.",
+    "remediation": "Follow least privilege: require explicit human approval for destructive or egress tools and restrict filesystem roots to a single dedicated workspace directory.",
+    "evaluateHash": "85a24ef0efaabbe0437806eb4c9f3b235f1f04c8ca5223d136d078277c5195bf"
+  },
+  {
+    "id": "MCP-008",
+    "title": "Exposed Remote MCP HTTP/SSE Endpoint Without Auth or Permissive CORS",
+    "category": "mcp",
+    "severity": "high",
+    "cwe": "CWE-306",
+    "standards": [
+      "OWASP-ASI02",
+      "OWASP-ASI07"
+    ],
+    "languages": [
+      "dockerfile",
+      "go",
+      "javascript",
+      "json",
+      "python",
+      "shell",
+      "typescript",
+      "yaml"
+    ],
+    "description": "Detects remote Streamable HTTP / SSE MCP servers binding directly to 0.0.0.0 (in code, Dockerfile/compose/startup arguments, or an env-var default) or listening with no host specified, without visible authentication/origin checks, or enabling wildcard CORS (`*`) alongside `credentials: true`. Escalates to critical when the same file also exposes a code-execution tool surface (the CVE-2026-155815 pattern: unauthenticated run_python_code reachable by anyone who can reach the port).",
+    "remediation": "Bind local MCP servers strictly to `127.0.0.1` (including Dockerfile/compose defaults and env-var fallbacks), enforce OAuth/Bearer authentication and Origin/Host validation (anti-DNS-rebinding) for remote transports, and never pair wildcard CORS with `credentials: true`.",
+    "evaluateHash": "2e4a4ccc8768bd323db5bc97c067278846ffddc423b014d9cac1fc4fd93f36a6"
+  },
+  {
+    "id": "TAINT-001",
+    "title": "Intra-File Taint Flow to Shell Execution (AST Dataflow)",
+    "category": "mcp",
+    "severity": "critical",
+    "cwe": "CWE-78",
+    "standards": [
+      "OWASP-ASI02",
+      "OWASP-ASI05"
+    ],
+    "languages": [
+      "javascript",
+      "typescript"
+    ],
+    "description": "Tracks tainted function parameters through local variable assignments and template strings into shell execution sinks (exec, execSync, spawn with shell: true).",
+    "remediation": "Break shell command injection by using `execFile` / `spawn` with `shell: false` and explicit argument arrays, validating every tainted parameter against strict allowlists.",
+    "evaluateHash": "bdb3bfaae0c15fb620fc84b153140dd2db6c437a573b811f25e8f52ee4e9ab86"
+  },
+  {
+    "id": "TAINT-002",
+    "title": "Intra-File Taint Flow to Unbounded Filesystem Sink (AST Dataflow)",
+    "category": "mcp",
+    "severity": "high",
+    "cwe": "CWE-22",
+    "standards": [
+      "OWASP-ASI02",
+      "OWASP-ASI03"
+    ],
+    "languages": [
+      "javascript",
+      "typescript"
+    ],
+    "description": "Tracks tainted function parameters through path.join/path.resolve variable assignments into fs read/write/stream/delete sinks without visible root-directory containment.",
+    "remediation": "Normalize user-controlled filenames with `path.basename()` or canonicalize with `path.resolve()` and enforce `path.relative(rootDir, target)` containment before filesystem access.",
+    "evaluateHash": "967621c84adb75fa5a08f837aca015feebebcc7257a69f13403a8b6d014c184d"
+  },
+  {
+    "id": "TAURI-001",
+    "title": "Insecure Tauri IPC Remote Domain Access or Wildcard Shell Capability",
+    "category": "config",
+    "severity": "critical",
+    "cwe": "CWE-269",
+    "standards": [
+      "OWASP-ASI02",
+      "OWASP-ASI05"
+    ],
+    "languages": [
+      "json"
+    ],
+    "description": "Detects dangerous Tauri desktop AI client configurations: `dangerousRemoteDomainIpcAccess`, wildcard `shell:allow-execute` without command allowlists, or `shell.scope: true`.",
+    "remediation": "Remove `dangerousRemoteDomainIpcAccess` and restrict Tauri shell capabilities to explicit, non-wildcard binary allowlists.",
+    "evaluateHash": "07ce85876aed5e1dca8ffd2325fa7357c050d658559d8bba59c084a15f4cf3cf"
+  },
+  {
+    "id": "TAURI-002",
+    "title": "Overly Broad Tauri Filesystem Capability Scope",
+    "category": "config",
+    "severity": "high",
+    "cwe": "CWE-22",
+    "standards": [
+      "OWASP-ASI02",
+      "OWASP-ASI03"
+    ],
+    "languages": [
+      "json"
+    ],
+    "description": "Detects Tauri desktop client filesystem scopes granting wildcard access to the entire filesystem (`\"**\"`, `\"/**\"`, or `\"$HOME/**\"`).",
+    "remediation": "Scope Tauri filesystem capabilities strictly to `$APPDATA/**` or user-selected workspace directories rather than `**` or `$HOME/**`.",
+    "evaluateHash": "fa5873f80d4453aed5acd59f3391fc70f80fdbbf9583c809d45858dda981008e"
+  },
+  {
+    "id": "XL-001",
+    "title": "Overly Permissive Electron Preload Bridge Exposing Raw Node/IPC Primitives",
+    "category": "cross-layer",
+    "severity": "critical",
+    "cwe": "CWE-269",
+    "standards": [
+      "Electron-Checklist-20",
+      "Electron-Checklist-3",
+      "OWASP-ASI02"
+    ],
+    "languages": [
+      "javascript",
+      "typescript"
+    ],
+    "description": "Uses TypeScript AST inspection to detect preload scripts exposing raw ipcRenderer, child_process, or fs modules via contextBridge.exposeInMainWorld.",
+    "remediation": "Expose only task-specific, parameter-validated wrapper functions through `contextBridge.exposeInMainWorld` rather than forwarding raw `ipcRenderer` or Node modules.",
+    "evaluateHash": "65014650ef40e7f1447196bcef2cfd0d54b3e18a7572ce50ff1ff9a80dd051d2"
+  },
+  {
+    "id": "XL-002",
+    "title": "Electron IPC Handler Forwarding Renderer Input Directly to Shell Execution",
+    "category": "cross-layer",
+    "severity": "critical",
+    "cwe": "CWE-78",
+    "standards": [
+      "Electron-Checklist-17",
+      "OWASP-ASI02",
+      "OWASP-ASI05"
+    ],
+    "languages": [
+      "javascript",
+      "typescript"
+    ],
+    "description": "Uses TypeScript AST inspection to detect ipcMain.handle/on listeners whose callback body invokes shell execution (exec/execSync/spawn with shell: true).",
+    "remediation": "Validate `event.senderFrame.url`, restrict IPC handlers to an explicit allowlist of safe actions, and never pass renderer-controlled strings to a system shell.",
+    "evaluateHash": "2f8d1c7936ffa9601f4d1fc583e300929aff7b7a80087a7f26ece78f7b442ec3"
+  }
+]
