@@ -31,6 +31,7 @@ Options:
   --output <file>                         Write report to file instead of stdout
   --exclude <path>                        Exclude relative path or directory name (repeatable)
   --exclude-tests                         Exclude common test/fixture/script directories
+  --use-ignore-file                       Apply the target's own .mcp-guard-ignore.json (trusted targets only)
   --min-severity <low|medium|high|critical>
                                           Only report findings at or above severity
   --fail-on <low|medium|high|critical>    Exit with code 1 if any finding meets/exceeds severity
@@ -139,6 +140,7 @@ async function main(): Promise<void> {
   let fixDiffOut: string | undefined;
   let baselinePath: string | undefined;
   let customRulesPath: string | undefined;
+  let useIgnoreFile = false;
   const exclude: string[] = [];
 
   let positionalSet = false;
@@ -178,6 +180,8 @@ async function main(): Promise<void> {
         "*.spec.*",
         "*_test.go"
       );
+    } else if (arg === "--use-ignore-file") {
+      useIgnoreFile = true;
     } else if (arg === "--min-severity") {
       const val = args[++i];
       if (!val || !isSeverity(val)) {
@@ -228,7 +232,8 @@ async function main(): Promise<void> {
     targetDir,
     exclude,
     minSeverity,
-    customRules
+    customRules,
+    useIgnoreFile
   });
 
   if (baselinePath) {

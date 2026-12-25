@@ -19,21 +19,24 @@ import {
 export const TOOL_VERSION = "1.5.0";
 
 interface IgnoreConfig {
-  ignoreRules?: string[];
-  ignoreFiles?: string[];
+  ignoreRules: string[];
+  ignoreFiles: string[];
 }
 
-function loadIgnoreConfig(targetDir: string): IgnoreConfig {
+/** Returns undefined when the target has no ignore file; a malformed one suppresses nothing. */
+function loadIgnoreConfig(targetDir: string): IgnoreConfig | undefined {
   const ignorePath = path.join(targetDir, ".mcp-guard-ignore.json");
-  if (!fs.existsSync(ignorePath)) return {};
+  if (!fs.existsSync(ignorePath)) return undefined;
   try {
-    const parsed = JSON.parse(fs.readFileSync(ignorePath, "utf8")) as IgnoreConfig;
+    const parsed = JSON.parse(fs.readFileSync(ignorePath, "utf8")) as Partial<Record<keyof IgnoreConfig, unknown>> | null;
+    const strings = (value: unknown): string[] =>
+      Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
     return {
-      ignoreRules: Array.isArray(parsed.ignoreRules) ? parsed.ignoreRules : [],
-      ignoreFiles: Array.isArray(parsed.ignoreFiles) ? parsed.ignoreFiles : []
+      ignoreRules: strings(parsed?.ignoreRules),
+      ignoreFiles: strings(parsed?.ignoreFiles)
     };
   } catch {
-    return {};
+    return { ignoreRules: [], ignoreFiles: [] };
   }
 }
 
@@ -197,8 +200,9 @@ export function scanDirectory(options: ScanOptions): ScanResult {
   }
 
   const stat = fs.statSync(targetDir);
-  const ignoreCfg = stat.isDirectory() ? loadIgnoreConfig(targetDir) : {};
-  const extraExcludes = [...(options.exclude ?? []), ...(ignoreCfg.ignoreFiles ?? [])];
+  const foundIgnoreCfg = stat.isDirectory() ? loadIgnoreConfig(targetDir) : undefined;
+  const ignoreCfg = options.useIgnoreFile ? foundIgnoreCfg : undefined;
+  const extraExcludes = [...(options.exclude ?? []), ...(ignoreCfg?.ignoreFiles ?? [])];
   const files: string[] = [];
   if (stat.isFile()) {
     if (detectLanguage(targetDir) !== null) {
@@ -208,7 +212,7 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     collectFiles(targetDir, targetDir, extraExcludes, files);
   }
 
-  const ignoredRuleSet = new Set(ignoreCfg.ignoreRules ?? []);
+  const ignoredRuleSet = new Set(ignoreCfg?.ignoreRules ?? []);
   const combinedRules = [...ALL_RULES, ...(options.customRules ?? [])];
   const activeRules = (options.ruleIds && options.ruleIds.length > 0
     ? combinedRules.filter((r) => options.ruleIds!.includes(r.id))
@@ -282,6 +286,13 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     toolVersion: TOOL_VERSION,
     targetDir,
     timestamp: new Date().toISOString(),
+    ...(foundIgnoreCfg && {
+      ignoreFile: {
+        applied: ignoreCfg !== undefined,
+        ignoreRules: foundIgnoreCfg.ignoreRules.length,
+        ignoreFiles: foundIgnoreCfg.ignoreFiles.length
+      }
+    }),
     summary: recalculateSummary(files.length, findings),
     findings
   };

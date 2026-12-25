@@ -80,6 +80,19 @@ export interface ScanOptions {
   ruleIds?: string[];
   minSeverity?: Severity;
   customRules?: AuditRule[];
+  /**
+   * Apply the target's own `.mcp-guard-ignore.json`. Off by default: the file
+   * ships with the code being audited, so an untrusted target must not be able
+   * to switch rules off or hide files from the scan.
+   */
+  useIgnoreFile?: boolean;
+}
+
+/** Present on a result whenever the target ships a `.mcp-guard-ignore.json`. */
+export interface IgnoreFileStatus {
+  applied: boolean;
+  ignoreRules: number;
+  ignoreFiles: number;
 }
 
 export interface ScanSummary {
@@ -95,6 +108,7 @@ export interface ScanResult {
   toolVersion: string;
   targetDir: string;
   timestamp: string;
+  ignoreFile?: IgnoreFileStatus;
   summary: ScanSummary;
   findings: Finding[];
 }

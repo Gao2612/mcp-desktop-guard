@@ -13,6 +13,15 @@ function severityToSarifLevel(severity: Severity): "error" | "warning" | "note" 
   }
 }
 
+function describeIgnoreFile(result: ScanResult): string | undefined {
+  const status = result.ignoreFile;
+  if (!status) return undefined;
+  const entries = `${status.ignoreRules} rule entry(ies), ${status.ignoreFiles} file pattern(s)`;
+  return status.applied
+    ? `.mcp-guard-ignore.json applied (${entries}); suppressed findings are not in this score`
+    : `.mcp-guard-ignore.json found in target but NOT applied (${entries}); pass --use-ignore-file if you trust it`;
+}
+
 export function formatConsole(result: ScanResult): string {
   const lines: string[] = [];
   lines.push(`mcp-desktop-guard v${result.toolVersion}`);
@@ -22,6 +31,8 @@ export function formatConsole(result: ScanResult): string {
       `(critical: ${result.summary.bySeverity.critical}, high: ${result.summary.bySeverity.high}, ` +
       `medium: ${result.summary.bySeverity.medium}, low: ${result.summary.bySeverity.low})`
   );
+  const ignoreNote = describeIgnoreFile(result);
+  if (ignoreNote) lines.push(`Ignore file: ${ignoreNote}`);
   lines.push("");
 
   if (result.findings.length === 0) {
@@ -60,6 +71,8 @@ export function formatMarkdown(result: ScanResult): string {
   lines.push(`- **Files Scanned**: ${result.summary.totalFilesScanned}`);
   lines.push(`- **Security Score**: **${result.summary.securityScore}/100 (Grade ${result.summary.grade})**`);
   lines.push(`- **Total Findings**: ${result.summary.totalFindings}`);
+  const ignoreNote = describeIgnoreFile(result);
+  if (ignoreNote) lines.push(`- **Ignore File**: ${ignoreNote}`);
   lines.push("");
   lines.push("## Summary");
   lines.push("");
@@ -151,6 +164,7 @@ export function formatSarif(result: ScanResult): string {
     version: "2.1.0",
     runs: [
       {
+        properties: result.ignoreFile ? { ignoreFile: result.ignoreFile } : undefined,
         tool: {
           driver: {
             name: "mcp-desktop-guard",
