@@ -230,6 +230,18 @@ export const mcpRules: AuditRule[] = [
               /this\.#?url\s*=\s*options\.url\b/.test(context.content))
           )
             return false;
+          // Integrity-pinned download manifest in the same file: entries pair
+          // a literal https URL with a pinned SHA-256 that the fetched bytes
+          // are verified against, so the host is fixed by the repository,
+          // not chosen by tool input (build-time spec/asset downloaders).
+          if (
+            bareUrlArg &&
+            (/\burl\s*:\s*[`'"]https:\/\//.test(context.content) ||
+              /\bconst\s+\w+_ROOT\s*=\s*[`'"]https:\/\//.test(context.content)) &&
+            /\bsha256\s*:\s*["'][0-9a-f]{64}["']/.test(context.content) &&
+            /createHash\(\s*["']sha256["']\s*\)/.test(context.content)
+          )
+            return false;
           return true;
         }
       );

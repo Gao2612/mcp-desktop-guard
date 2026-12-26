@@ -199,6 +199,29 @@ test("MCP-003 ignores operator-configured API bases; fires on tool-arg URLs", ()
   assert.deepEqual(hits, ["MCP-003:client.ts:7", "MCP-003:plain.ts:1"]);
 });
 
+test("MCP-003 ignores SHA-256-pinned download manifests; fires without the pin", () => {
+  const hits = scan(
+    {
+      "download.mjs": [
+        "import { createHash } from 'crypto';",
+        "const SPEC_ROOT = 'https://example.dev/specs/abc123';",
+        "export const SPECS = { v1: { url: `${SPEC_ROOT}/v1.yaml`, sha256: '" +
+          "a".repeat(64) +
+          "' } };",
+        "export async function download({ url, sha256 }) {",
+        "  const response = await fetch(url);",
+        "  const body = Buffer.from(await response.arrayBuffer());",
+        "  if (createHash('sha256').update(body).digest('hex') !== sha256) throw new Error('mismatch');",
+        "  return body;",
+        "}"
+      ].join("\n"),
+      "unpinned.mjs": "export async function go(url) { return fetch(url); }"
+    },
+    ["MCP-003"]
+  );
+  assert.deepEqual(hits, ["MCP-003:unpinned.mjs:1"]);
+});
+
 test("--exclude-tests patterns skip harness/tester packages and python tests", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mdg-excl-"));
   try {
