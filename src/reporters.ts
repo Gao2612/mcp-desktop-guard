@@ -22,21 +22,51 @@ function describeIgnoreFile(result: ScanResult): string | undefined {
     : `.mcp-guard-ignore.json found in target but NOT applied (${entries}); pass --use-ignore-file if you trust it`;
 }
 
+/** Why a result carries no grade, or undefined when it is graded. */
+export function describeUngraded(result: ScanResult): string | undefined {
+  if (result.summary.grade !== "N/A") return undefined;
+  if (result.summary.totalFilesScanned === 0) return "no files were scanned";
+  const skipped = result.skippedFiles.filter((f) => f.sourceCode).map((f) => `${f.file} (${f.reason})`);
+  return `source files were skipped: ${listSome(skipped)}; use --exclude for files you have reviewed another way`;
+}
+
+function listSome(items: string[], max = 5): string {
+  return items.slice(0, max).join(", ") + (items.length > max ? ` and ${items.length - max} more` : "");
+}
+
+function formatScore(result: ScanResult): string {
+  const { securityScore, grade } = result.summary;
+  return securityScore === null ? "Not graded" : `${securityScore}/100 (Grade ${grade})`;
+}
+
+function coverageNotes(result: ScanResult): string[] {
+  const notes: string[] = [];
+  const ungraded = describeUngraded(result);
+  if (ungraded) notes.push(`Not graded: ${ungraded}`);
+  const data = result.skippedFiles.filter((f) => !f.sourceCode).map((f) => `${f.file} (${f.reason})`);
+  if (data.length > 0) notes.push(`Skipped data files: ${listSome(data)}`);
+  if (result.skippedBuildDirs.length > 0) {
+    notes.push(`Skipped build output: ${listSome(result.skippedBuildDirs)}; scan a directory directly to include it`);
+  }
+  return notes;
+}
+
 export function formatConsole(result: ScanResult): string {
   const lines: string[] = [];
   lines.push(`mcp-desktop-guard v${result.toolVersion}`);
   lines.push(`Target: ${result.targetDir}`);
   lines.push(
-    `Scanned ${result.summary.totalFilesScanned} file(s) | Score: ${result.summary.securityScore}/100 (Grade ${result.summary.grade}) | Findings: ${result.summary.totalFindings} ` +
+    `Scanned ${result.summary.totalFilesScanned} file(s) | Score: ${formatScore(result)} | Findings: ${result.summary.totalFindings} ` +
       `(critical: ${result.summary.bySeverity.critical}, high: ${result.summary.bySeverity.high}, ` +
       `medium: ${result.summary.bySeverity.medium}, low: ${result.summary.bySeverity.low})`
   );
   const ignoreNote = describeIgnoreFile(result);
   if (ignoreNote) lines.push(`Ignore file: ${ignoreNote}`);
+  lines.push(...coverageNotes(result));
   lines.push("");
 
   if (result.findings.length === 0) {
-    lines.push("No findings detected.");
+    lines.push(result.summary.grade === "N/A" ? "No findings in the files that were read." : "No findings detected.");
     return lines.join("\n");
   }
 
@@ -69,10 +99,11 @@ export function formatMarkdown(result: ScanResult): string {
   lines.push(`- **Target**: \`${result.targetDir}\``);
   lines.push(`- **Timestamp**: ${result.timestamp}`);
   lines.push(`- **Files Scanned**: ${result.summary.totalFilesScanned}`);
-  lines.push(`- **Security Score**: **${result.summary.securityScore}/100 (Grade ${result.summary.grade})**`);
+  lines.push(`- **Security Score**: **${formatScore(result)}**`);
   lines.push(`- **Total Findings**: ${result.summary.totalFindings}`);
   const ignoreNote = describeIgnoreFile(result);
   if (ignoreNote) lines.push(`- **Ignore File**: ${ignoreNote}`);
+  lines.push(...coverageNotes(result).map((note) => `- **Coverage**: ${note}`));
   lines.push("");
   lines.push("## Summary");
   lines.push("");
@@ -85,7 +116,11 @@ export function formatMarkdown(result: ScanResult): string {
   lines.push("");
 
   if (result.findings.length === 0) {
-    lines.push("No static security findings detected.");
+    lines.push(
+      result.summary.grade === "N/A"
+        ? "No static security findings in the files that were read."
+        : "No static security findings detected."
+    );
     return lines.join("\n");
   }
 
@@ -164,7 +199,13 @@ export function formatSarif(result: ScanResult): string {
     version: "2.1.0",
     runs: [
       {
-        properties: result.ignoreFile ? { ignoreFile: result.ignoreFile } : undefined,
+        properties: {
+          filesScanned: result.summary.totalFilesScanned,
+          grade: result.summary.grade,
+          skippedFiles: result.skippedFiles,
+          skippedBuildDirs: result.skippedBuildDirs,
+          ignoreFile: result.ignoreFile
+        },
         tool: {
           driver: {
             name: "mcp-desktop-guard",

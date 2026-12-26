@@ -5,7 +5,8 @@ export type Severity = "critical" | "high" | "medium" | "low";
 
 export type Confidence = "high" | "medium" | "low";
 
-export type SecurityGrade = "A" | "B" | "C" | "D" | "F";
+/** "N/A" when source code was left unread, so there is nothing honest to grade. */
+export type SecurityGrade = "A" | "B" | "C" | "D" | "F" | "N/A";
 
 export type RuleCategory = "electron" | "mcp" | "cross-layer" | "config" | "agent-supply-chain";
 
@@ -98,10 +99,19 @@ export interface IgnoreFileStatus {
 export interface ScanSummary {
   totalFilesScanned: number;
   totalFindings: number;
-  securityScore: number;
+  /** null exactly when `grade` is "N/A". */
+  securityScore: number | null;
   grade: SecurityGrade;
   bySeverity: Record<Severity, number>;
   byCategory: Record<RuleCategory, number>;
+}
+
+/** A file in a supported language that was found but not read. */
+export interface SkippedFile {
+  file: string;
+  reason: "too-large" | "unreadable";
+  /** Source code (as opposed to data or docs) withholds the grade when skipped. */
+  sourceCode: boolean;
 }
 
 export interface ScanResult {
@@ -109,6 +119,9 @@ export interface ScanResult {
   targetDir: string;
   timestamp: string;
   ignoreFile?: IgnoreFileStatus;
+  skippedFiles: SkippedFile[];
+  /** Build-output directories left out by default, relative to the target. */
+  skippedBuildDirs: string[];
   summary: ScanSummary;
   findings: Finding[];
 }

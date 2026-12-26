@@ -95,7 +95,7 @@ export function filterBaselineFindings(
     result: {
       ...current,
       findings: remaining,
-      summary: recalculateSummary(current.summary.totalFilesScanned, remaining)
+      summary: recalculateSummary(current.summary.totalFilesScanned, remaining, current.summary.grade !== "N/A")
     },
     suppressedCount
   };
