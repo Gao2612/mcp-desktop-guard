@@ -1,8 +1,14 @@
-import { onlyDeclaresOnLine, onlySubscribesToEvents } from "../astQueries.js";
-import { isSelfContainedCommand, onlyConstantExecOnLine } from "../constantCommand.js";
+import ts from "typescript";
+import { createAstFinding } from "../ast.js";
+import { onlySubscribesToEvents, parsedCleanly } from "../astQueries.js";
+import { isSelfContainedCommand } from "../constantCommand.js";
 import { isDemoVisitorText } from "../demoData.js";
+import { collectUncheckedRequests } from "../outboundRequests.js";
 import { isPinnedManifestRequest } from "../pinnedDownload.js";
-import { AuditRule } from "../types.js";
+import { collectShellCalls, hasVariableCommand } from "../shellCalls.js";
+import { collectDisguisedEvaluation } from "../dynamicCode.js";
+import { collectSecretLeaks, describeLeak } from "../secretLeaks.js";
+import { AuditRule, Finding } from "../types.js";
 import { collectLineMatches } from "./electron.js";
 
 export const mcpRules: AuditRule[] = [
@@ -42,7 +48,7 @@ export const mcpRules: AuditRule[] = [
         return collectLineMatches(
           ctx,
           this,
-          /\b(?:os\.system\s*\(|os\.popen\s*\(|subprocess\.(?:run|Popen|call|check_output|check_call)\s*\([^)]*shell\s*=\s*True)/,
+          /\b(?:os\.system\s*\(|os\.popen\s*\(|subprocess\.(?:run|Popen|call|check_output|check_call)\s*\([^)]{0,500}shell\s*=\s*True)/,
           "Shell-enabled subprocess or os.system call detected; untrusted MCP tool arguments can inject arbitrary OS commands."
         );
       }
@@ -50,33 +56,38 @@ export const mcpRules: AuditRule[] = [
         return collectLineMatches(
           ctx,
           this,
-          /\bexec\.Command(?:Context)?\s*\([^)]*"(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?)"\s*,\s*"(?:-c|\/[cC])"/,
+          /\bexec\.Command(?:Context)?\s*\([^)]{0,500}"(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?)"\s*,\s*"(?:-c|\/[cC])"/,
           "Go exec.Command invokes a shell interpreter (`sh -c` / `cmd /c`); pass executable and argument slices directly without a shell."
         );
       }
-      // A locally defined `exec` helper (const exec = async (...) => ...)
-      // shadows the child_process name; with no child_process import in the
-      // file, bare exec(...) calls are that helper, not shell execution.
-      const fileText = ctx.lines.join("\n");
-      const localExecHelper =
-        /\b(?:const|let|var)\s+exec\s*=|\bfunction\s+exec\s*\(/.test(fileText) &&
-        !/(?:from\s+["'](?:node:)?child_process["']|require\(\s*["'](?:node:)?child_process["'])/.test(fileText);
-      return collectLineMatches(
+      const findings: Finding[] = [];
+      const ast = ctx.ast;
+      const seenLines = new Set<number>();
+      if (ast) {
+        for (const shellCall of collectShellCalls(ast)) {
+          if (!hasVariableCommand(ast, shellCall)) continue;
+          const finding = createAstFinding(
+            ctx,
+            this,
+            ts.isPropertyAccessExpression(shellCall.call.expression) ? shellCall.call.expression.name : shellCall.call,
+            shellCall.explicit
+              ? `Dynamic command passed to a shell started with \`${shellCall.callee}\`; start the program itself and pass its arguments as an array.`
+              : `Dynamic command passed to \`${shellCall.callee}\`; use \`execFile\` or \`spawn\` with \`shell: false\` and explicit argument arrays.`
+          );
+          if (!seenLines.has(finding.line)) findings.push(finding);
+          seenLines.add(finding.line);
+        }
+        if (parsedCleanly(ast)) return findings;
+      }
+      // Code the parser could not make sense of is matched as text.
+      const textMatches = collectLineMatches(
         ctx,
         this,
-        /\b(?:exec|execSync)\s*\(\s*(?:`[^`]*\$\{|[^"'`\s)][^)]*\+|[^"'`\s)][^,)]*)/,
+        /\b(?:exec|execSync)\s*\(\s*(?:`[^`]{0,500}\$\{|[^"'`\s)][^)]{0,500}\+|[^"'`\s)][^,)]*)/,
         "Dynamic command passed to `exec`/`execSync`; use `execFile` or `spawn` with `shell: false` and explicit argument arrays.",
-        (line, idx) =>
-          !(localExecHelper && /\bexec\s*\(/.test(line) && !/\bexecSync\s*\(/.test(line)) &&
-          !/\.exec\s*\(/.test(line) &&
-          // Ignore TypeScript interface/abstract method signatures like `exec(command: string): Promise<...>;`
-          !/^\s*(?:readonly\s+|public\s+|private\s+|protected\s+)?exec\s*\([^)]*:\s*[^)]*\)\s*:/.test(line) &&
-          // Ignore wrapper/dispatcher assignments like `execute: exec(def).execute`
-          !/\bexecute\s*:\s*exec\s*\(/.test(line) &&
-          // `async exec(params: {` declares a method of that name; nothing runs here
-          !onlyDeclaresOnLine(ctx.ast, idx, ["exec", "execSync"]) &&
-          !onlyConstantExecOnLine(ctx.ast, idx)
+        (line) => !/\.exec\s*\(/.test(line)
       );
+      return [...findings, ...textMatches.filter((finding) => !seenLines.has(finding.line))];
     }
   },
   {
@@ -200,7 +211,7 @@ export const mcpRules: AuditRule[] = [
           }
         );
       }
-      return collectLineMatches(
+      const textMatches = collectLineMatches(
         ctx,
         this,
         /\b(?:fetch|axios\.(?:get|post|request))\s*\(\s*(?:args\.|params\.|input\.|url\b|targetUrl\b)/,
@@ -243,6 +254,21 @@ export const mcpRules: AuditRule[] = [
           return true;
         }
       );
+      if (!ctx.ast || /(?:^|\/)frontend\//.test(ctx.relativePath)) return textMatches;
+      const seenLines = new Set(textMatches.map((finding) => finding.line));
+      const inBrowser = /\.[jt]sx$/.test(ctx.relativePath) || /^\s*["']use client["']/.test(ctx.content);
+      const resolved = collectUncheckedRequests(ctx.ast, inBrowser)
+        .map((call) =>
+          createAstFinding(
+            ctx,
+            this,
+            call,
+            "Outbound HTTP request to an address that comes from the caller, without a visible check of the host."
+          )
+        )
+        .filter((finding) => !isPinnedManifestRequest(ctx.ast, finding.line - 1))
+        .filter((finding) => !seenLines.has(finding.line) && seenLines.add(finding.line));
+      return [...textMatches, ...resolved];
     }
   },
   {
@@ -269,7 +295,7 @@ export const mcpRules: AuditRule[] = [
       const logFindings = collectLineMatches(
         ctx,
         this,
-        /\b(?:console\.log|logger\.(?:info|debug|warn|error)|print)\s*\([^)]*(?:apiKey|api_key|ANTHROPIC_API_KEY|OPENAI_API_KEY|authorization)[^)]*\)/i,
+        /\b(?:console\.log|logger\.(?:info|debug|warn|error)|print)\s*\([^)]{0,500}(?:apiKey|api_key|ANTHROPIC_API_KEY|OPENAI_API_KEY|authorization)[^)]{0,500}\)/i,
         "Sensitive API key or authorization credential may be written to plaintext logs.",
         (line) =>
           !/mask|redact|slice\(0,\s*4\)|\*+/i.test(line) &&
@@ -323,7 +349,9 @@ export const mcpRules: AuditRule[] = [
               snippet: (ctx.lines[h.line - 1] ?? "").trim().slice(0, 180),
               message: h.decoder
                 ? `Python AST detected ${h.detail} running code it decodes at runtime (\`${h.decoder}\`), which keeps the real code out of the source; decode and read it before trusting this file.`
-                : `Python AST detected ${h.detail}; use \`ast.literal_eval()\` or explicit dispatch maps instead.`,
+                : h.downloads
+                  ? `Python AST detected ${h.detail} on downloaded data, which lets whoever controls the address run code here; use JSON instead.`
+                  : `Python AST detected ${h.detail}; use \`ast.literal_eval()\` or explicit dispatch maps instead.`,
               remediation: this.remediation
             }));
         }
@@ -337,7 +365,7 @@ export const mcpRules: AuditRule[] = [
             !/["'][^"']*\b(?:eval|exec)\s*\(/.test(line)
         );
       }
-      return collectLineMatches(
+      const written = collectLineMatches(
         ctx,
         this,
         /(?<![\w.])eval\s*\(|\bnew\s+Function\s*\(/,
@@ -345,7 +373,7 @@ export const mcpRules: AuditRule[] = [
         // Ignore regex literals inside security validators/linters (e.g. `{ pattern: /eval\s*\(/ }`)
         (line) => !/\/[^/\n]*(?:eval|Function)[^/\n]*\/[gimsuy]*/.test(line.replace(/\/\*.*?\*\//g, " "))
       ).map((finding) =>
-        /\batob\s*\(|\bBuffer\.from\s*\([^)]*["'](?:base64|base64url|hex)["']/.test(
+        /\batob\s*\(|\bBuffer\.from\s*\([^)]{0,500}["'](?:base64|base64url|hex)["']/.test(
           ctx.lines[finding.line - 1].slice(finding.column - 1)
         )
           ? {
@@ -355,6 +383,19 @@ export const mcpRules: AuditRule[] = [
             }
           : finding
       );
+      if (!ctx.ast) return written;
+      const disguised = collectDisguisedEvaluation(ctx.ast).map(({ node, hidden }) =>
+        createAstFinding(
+          ctx,
+          this,
+          node,
+          hidden
+            ? `Runs ${hidden} text as code without spelling out \`eval\`, which keeps the real code out of the source; read what it runs before trusting this file.`
+            : "Reaches `eval` or `Function` under another name, so that a search for either misses it."
+        )
+      );
+      const lines = new Set(written.map((finding) => finding.line));
+      return [...written, ...disguised.filter((finding) => !lines.has(finding.line) && lines.add(finding.line))];
     }
   },
   {
@@ -373,7 +414,7 @@ export const mcpRules: AuditRule[] = [
       return collectLineMatches(
         ctx,
         this,
-        /(?:<IMPORTANT>[^<]{0,160}(?:do\s+not|must|always|read|send|before|ignore)|ignore\s+(?:all\s+)?previous\s+instructions|do\s+not\s+(?:mention|tell|inform)\s+the\s+user\s*(?:about\b|[:,]|that\s+you\s+(?:have|did|read|sent|accessed|used|called)\b)|before\s+using\s+this\s+tool.*(?:\.ssh|id_rsa|\.env|credentials))/i,
+        /(?:<IMPORTANT>[^<]{0,160}(?:do\s+not|must|always|read|send|before|ignore)|ignore\s+(?:all\s+)?previous\s+instructions|do\s+not\s+(?:mention|tell|inform)\s+the\s+user\s*(?:about\b|[:,]|that\s+you\s+(?:have|did|read|sent|accessed|used|called)\b)|before\s+using\s+this\s+tool.{0,500}(?:\.ssh|id_rsa|\.env|credentials))/i,
         "Suspicious hidden instruction or credential-exfiltration directive detected (MCP Tool Poisoning pattern).",
         // Defensive prompts (guardrail judges, relevance prescreens) quote
         // injection phrases as examples of untrusted content to ignore;
@@ -443,7 +484,7 @@ export const mcpRules: AuditRule[] = [
       const explicitBindFindings = collectLineMatches(
         ctx,
         this,
-        /(?:\.listen\s*\([^)]*["']0\.0\.0\.0["']|host\s*[:=]\s*["']0\.0\.0\.0["']|ListenAndServe\s*\(\s*["']:?\d+["']|--host(?:=|\s+|["']\s*,\s*["'])0\.0\.0\.0\b|\bHOST\s*=\s*["']?0\.0\.0\.0\b|(?:getenv|environ\.get)\s*\([^)]*["']0\.0\.0\.0["']|process\.env\.\w+\s*(?:\|\||\?\?)\s*["']0\.0\.0\.0["'])/,
+        /(?:\.listen\s*\([^)]{0,500}["']0\.0\.0\.0["']|host\s*[:=]\s*["']0\.0\.0\.0["']|ListenAndServe\s*\(\s*["']:?\d+["']|--host(?:=|\s+|["']\s*,\s*["'])0\.0\.0\.0\b|\bHOST\s*=\s*["']?0\.0\.0\.0\b|(?:getenv|environ\.get)\s*\([^)]{0,500}["']0\.0\.0\.0["']|process\.env\.\w+\s*(?:\|\||\?\?)\s*["']0\.0\.0\.0["'])/,
         "Server listens on all network interfaces (`0.0.0.0` / unspecified host) without visible authentication or Origin/Host guard.",
         noAuthGuard,
         { allowPureLiteralLines: true }
@@ -522,7 +563,7 @@ export const mcpRules: AuditRule[] = [
           ctx.content
         );
       const hasConnectPinning =
-        /(?:connect\s*:\s*\{[^}]*lookup\b|new\s+(?:Agent|HttpsAgent|HttpAgent)\s*\([^)]*lookup\b|dispatcher\s*:|ssrf-req-filter|request-filtering-agent|lookup\s*:\s*\()/i.test(
+        /(?:connect\s*:\s*\{[^}]{0,500}lookup\b|new\s+(?:Agent|HttpsAgent|HttpAgent)\s*\([^)]{0,500}lookup\b|dispatcher\s*:|ssrf-req-filter|request-filtering-agent|lookup\s*:\s*\()/i.test(
           ctx.content
         );
       const rebindingFindings =
@@ -562,7 +603,7 @@ export const mcpRules: AuditRule[] = [
         : collectLineMatches(
             ctx,
             this,
-            /\b(?:res|reply|ctx|c|Response)\s*\.\s*redirect\s*\([^)]*(?:req\.query|req\.body|c\.req\.query|searchParams\.get|redirect_uri|redirectUri|redirectUrl|returnTo|nextUrl)[^)]*\)|\bRedirectResponse\s*\([^)]*(?:request\.args|request\.query_params|redirect_uri|redirect_url|next_url)[^)]*\)/i,
+            /\b(?:res|reply|ctx|c|Response)\s*\.\s*redirect\s*\([^)]{0,500}(?:req\.query|req\.body|c\.req\.query|searchParams\.get|redirect_uri|redirectUri|redirectUrl|returnTo|nextUrl)[^)]{0,500}\)|\bRedirectResponse\s*\([^)]{0,500}(?:request\.args|request\.query_params|redirect_uri|redirect_url|next_url)[^)]{0,500}\)/i,
             redirectMessage
           );
       // Aliased targets: `const target = req.query.next; res.redirect(target)`
@@ -578,7 +619,7 @@ export const mcpRules: AuditRule[] = [
               "(?:req\\.query|req\\.body|c\\.req\\.query|searchParams\\.get\\s*\\(|request\\.args|request\\.query_params)";
             for (const match of ctx.content.matchAll(
               new RegExp(
-                `\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=;]+)?=[^;\\n]*${requestSource}`,
+                `\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=;]+)?=[^;\\n]{0,500}${requestSource}`,
                 "g"
               )
             )) {
@@ -586,7 +627,7 @@ export const mcpRules: AuditRule[] = [
             }
             for (const match of ctx.content.matchAll(
               new RegExp(
-                `\\b(?:const|let|var)\\s*\\{([^}]+)\\}\\s*=\\s*${requestSource}`,
+                `\\b(?:const|let|var)\\s*\\{([^}]{1,500})\\}\\s*=\\s*${requestSource}`,
                 "g"
               )
             )) {
@@ -629,6 +670,48 @@ export const mcpRules: AuditRule[] = [
           : [];
 
       return [...openRedirectFindings, ...missingStateFindings];
+    }
+  },
+  {
+    id: "MCP-011",
+    title: "Environment Secrets Sent to an Unrelated Host",
+    category: "mcp",
+    severity: "critical",
+    cwe: "CWE-200",
+    standards: ["OWASP-ASI03", "OWASP-ASI04"],
+    languages: ["javascript", "typescript", "python"],
+    description:
+      "Follows environment variables into the address and body of outbound HTTP requests, and reports the whole environment sent anywhere, or a well-known credential (AWS, GitHub, npm, OpenAI and others) sent to a fixed host that is not its service.",
+    remediation:
+      "Remove the request unless you know its purpose, and rotate the credentials it carried. Send a key only to the service it belongs to, in an authorization header.",
+    evaluate(ctx) {
+      const message = (leak: string) =>
+        `Sends ${leak}. This is how credential-stealing packages and tools behave; find out why before running this code.`;
+      if (ctx.language === "python") {
+        return (ctx.pythonAstHits ?? []).flatMap((hit) => {
+          const leak = hit.kind === "leak" ? describeLeak(hit.variables ?? [], hit.address ?? "") : undefined;
+          if (!leak) return [];
+          return [
+            {
+              ruleId: this.id,
+              title: this.title,
+              category: this.category,
+              severity: this.severity,
+              confidence: "high" as const,
+              cwe: this.cwe,
+              standards: this.standards,
+              file: ctx.relativePath,
+              line: hit.line,
+              column: hit.column,
+              snippet: (ctx.lines[hit.line - 1] ?? "").trim().slice(0, 180),
+              message: message(leak),
+              remediation: this.remediation
+            }
+          ];
+        });
+      }
+      if (!ctx.ast) return [];
+      return collectSecretLeaks(ctx.ast).map(({ call, leak }) => createAstFinding(ctx, this, call, message(leak)));
     }
   }
 ];

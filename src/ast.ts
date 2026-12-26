@@ -17,8 +17,14 @@ export function parseJsTsAst(filePath: string, content: string): ts.SourceFile |
 }
 
 export function visitAst(node: ts.Node, visitor: (n: ts.Node) => void): void {
-  visitor(node);
-  ts.forEachChild(node, (child) => visitAst(child, visitor));
+  // An explicit stack: a long expression nests deeper than the call stack allows.
+  const pending: ts.Node[] = [node];
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    visitor(next);
+    const children: ts.Node[] = [];
+    ts.forEachChild(next, (child) => void children.push(child));
+    for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]);
+  }
 }
 
 export function getPropertyName(nameNode: ts.PropertyName): string | undefined {

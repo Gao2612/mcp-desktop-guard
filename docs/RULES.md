@@ -17,14 +17,15 @@
 
 | Rule ID | Severity | CWE | Standards | Risk Summary |
 | :--- | :--- | :--- | :--- | :--- |
-| `MCP-001` | Critical | CWE-78 | OWASP-ASI02, ASI05 | Unsafe shell execution (`exec`/`execSync`, `os.system`, `subprocess(..., shell=True)`). Commands written out in full, with nothing that could steer them, are skipped. |
+| `MCP-001` | Critical | CWE-78 | OWASP-ASI02, ASI05 | Unsafe shell execution (`exec`/`execSync` under any import name or alias, `spawn` with `shell: true` or `bash -c`, `os.system`, `subprocess(..., shell=True)`). Commands written out in full, with nothing that could steer them, are skipped. |
 | `MCP-002` | High | CWE-22 | OWASP-ASI02, ASI03 | Local file read/write without canonical root directory containment. |
-| `MCP-003` | High | CWE-918 | OWASP-ASI02, ASI07 | Outbound HTTP request without private-IP/localhost SSRF protection. |
+| `MCP-003` | High | CWE-918 | OWASP-ASI02, ASI07 | Outbound HTTP request to an address a caller controls (Node `http`/`https`, `fetch`, axios, got, node-fetch and others; Python `requests`/`httpx`), without a visible check of the host. |
 | `MCP-004` | High | CWE-798 | OWASP-ASI03 | Hardcoded AI provider keys or plaintext logging of API keys/tokens. |
-| `MCP-005` | Critical | CWE-95 | OWASP-ASI05 | Dynamic code evaluation (`eval`, `new Function`, Python `exec`); the message says when the code is decoded at runtime (`b64decode`, `atob`, …). |
+| `MCP-005` | Critical | CWE-95 | OWASP-ASI05 | Dynamic code evaluation (`eval`, `new Function`, Python `exec`); the message says when the code is decoded at runtime (`b64decode`, `atob`, …) Also finds both under other names, and decoded or downloaded text run through timers, `vm`, `import("data:...")` or `pickle`. |
 | `MCP-006` | Critical | CWE-74 | OWASP-ASI01, ASI04 | **MCP Tool Poisoning**: hidden prompt-injection directives (`<IMPORTANT>`, concealing actions, `.ssh`/`.env` exfiltration) inside tool metadata. Low for sample visitor questions in demo data. |
 | `MCP-007` | High | CWE-250 | OWASP-ASI02, ASI03 | Unrestricted wildcard auto-approval (`autoApprove: ["*"]`) or full-system root directory exposure. |
 | `MCP-008` | High (Critical with code-execution tool in same file) | CWE-306 | OWASP-ASI02, ASI07 | Remote HTTP/SSE MCP server bound to `0.0.0.0` in code, Dockerfile/compose/startup args, or env-var default, or listening with no host specified, without auth/Origin check; or wildcard CORS `*` paired with `credentials: true`. |
+| `MCP-011` | Critical | CWE-200 | OWASP-ASI03, ASI04 | The whole environment sent in an HTTP request, or a well-known credential sent to a fixed host that is not its service, or a private key file sent (JS/TS and Python). A key in a header is not reported. |
 
 ## 3. Cross-Layer Electron ↔ MCP Risks (`XL-*`, TypeScript AST)
 
@@ -50,7 +51,9 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `AG-001` | Critical | CWE-116 | OWASP-ASI01, ASI04 | Hidden zero-width Unicode, Bidi Trojan Source overrides, or Unicode Tag-block smuggling in rules/skills/code. |
 | `AG-002` | High | CWE-74 | OWASP-ASI01, ASI04 | Hidden prompt-injection or exfiltration directives inside Markdown HTML comments of `CLAUDE.md`/`AGENTS.md`/`SKILL.md`/`.cursorrules`. |
-| `AG-003` | Critical | CWE-78 | OWASP-ASI04, ASI05 | Unsafe remote pipe-to-shell (`curl \| sh`, `wget \| bash`, encoded PowerShell) inside agent hooks or settings. |
+| `AG-003` | Critical | CWE-78 | OWASP-ASI04, ASI05 | Unsafe remote pipe-to-shell (`curl \| sh`, `wget \| bash`, encoded PowerShell) inside agent hooks or settings, MCP server commands and package install scripts. |
+| `AG-004` | Critical | CWE-506 | OWASP-ASI04, ASI05 | Reverse shells, decoded commands run unseen (`base64 -d \| sh`), and keys or environment variables piped to the network. Reads scripts, Dockerfiles, workflows, JSON configuration and what code hands to a shell. |
+| `AG-005` | Medium | CWE-494 | OWASP-ASI04 | Downloaded script run without a check (`curl \| sh`, `eval "$(curl ...)"`, `bash <(curl ...)`) in scripts, Dockerfiles, workflows and code. |
 
 ## 6. Intra-File & Cross-File AST Taint Tracking (`TAINT-*`, TypeScript AST Call Graph)
 

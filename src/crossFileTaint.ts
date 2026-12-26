@@ -1,6 +1,7 @@
 import path from "node:path";
 import ts from "typescript";
 import { createAstFinding, visitAst } from "./ast.js";
+import { isFileSystemSink, shellCallAt } from "./shellCalls.js";
 import { AuditRule, FileContext, Finding } from "./types.js";
 
 interface ExportedSinkSummary {
@@ -34,6 +35,14 @@ const CROSS_FILE_RULE: Omit<AuditRule, "evaluate"> = {
 
 const CALLER_TAINT_HINT =
   /^(?:args|params|input|req|request|payload|body|query|cmd|command|file|filePath|filepath|target|path|userInput|toolArgs|message|data)$/i;
+
+/** Whether a source text uses a name; names may hold `$`, which is not a word character. */
+function mentions(text: string, name: string): boolean {
+  for (let at = text.indexOf(name); at !== -1; at = text.indexOf(name, at + 1)) {
+    if (!/[\w$]/.test(text[at - 1] ?? "") && !/[\w$]/.test(text[at + name.length] ?? "")) return true;
+  }
+  return false;
+}
 
 function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
   if (!ts.canHaveModifiers(node)) return false;
@@ -220,29 +229,24 @@ function analyzeDirectExportedSinks(ctx: FileContext): ExportedSinkSummary[] {
     visitAst(body, (node) => {
       if (!ts.isCallExpression(node) || node.arguments.length === 0) return;
       const callee = node.expression.getText(sf);
-      const arg0Text = node.arguments[0].getText(sf);
+      const arg0Text = (shellCallAt(sf, node)?.command ?? [node.arguments[0]]).map((part) => part.getText(sf)).join(" ");
 
       const matchedParamIndexes: number[] = [];
       for (const [pName, idx] of paramIndexByName.entries()) {
-        if (new RegExp(`\\b${pName}\\b`).test(arg0Text)) {
+        if (mentions(arg0Text, pName)) {
           matchedParamIndexes.push(idx);
         }
       }
       if (matchedParamIndexes.length === 0) return;
 
-      const isShell =
-        /^(?:child_process\.)?(?:exec|execSync)$/.test(callee) ||
-        (/^(?:child_process\.)?spawn(?:Sync)?$/.test(callee) && /shell\s*:\s*true/.test(node.getText(sf)));
+      const isShell = shellCallAt(sf, node) !== undefined;
       if (isShell) {
         for (const i of matchedParamIndexes) shellParams.add(i);
         shellSink = callee;
         return;
       }
 
-      const isFs =
-        /^(?:fs|fsPromises)\.(?:readFile|readFileSync|writeFile|writeFileSync|createWriteStream|createReadStream|unlink|unlinkSync|rm|rmSync)$/.test(
-          callee
-        );
+      const isFs = isFileSystemSink(sf, node);
       if (isFs && !hasPathGuard) {
         for (const i of matchedParamIndexes) fsParams.add(i);
         fsSink = callee;
@@ -327,7 +331,7 @@ export function runCrossFileTaintAnalysis(contexts: FileContext[]): Finding[] {
             if (!arg) continue;
             const argText = arg.getText(sf);
             for (const [pName, idx] of paramIndexByName.entries()) {
-              if (new RegExp(`\\b${pName}\\b`).test(argText)) {
+              if (mentions(argText, pName)) {
                 matchedParams.add(idx);
               }
             }
@@ -390,7 +394,7 @@ export function runCrossFileTaintAnalysis(contexts: FileContext[]): Finding[] {
         if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
           const initText = node.initializer.getText(sf);
           for (const tv of taintedVars) {
-            if (new RegExp(`\\b${tv}\\b`).test(initText)) {
+            if (mentions(initText, tv)) {
               taintedVars.add(node.name.text);
               break;
             }
@@ -406,7 +410,7 @@ export function runCrossFileTaintAnalysis(contexts: FileContext[]): Finding[] {
           const arg = node.arguments[idx];
           if (!arg) continue;
           const argText = arg.getText(sf);
-          const matchedVar = [...taintedVars].find((tv) => new RegExp(`\\b${tv}\\b`).test(argText));
+          const matchedVar = [...taintedVars].find((tv) => mentions(argText, tv));
           if (!matchedVar) continue;
 
           const callText = node.expression.getText(sf);

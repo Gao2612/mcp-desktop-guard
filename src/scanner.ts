@@ -4,6 +4,7 @@ import { parseJsTsAst } from "./ast.js";
 import { runCrossFileTaintAnalysis } from "./crossFileTaint.js";
 import { discloseHiddenCode } from "./hiddenCode.js";
 import { inspectPythonAst } from "./pythonAst.js";
+import { readSource, readStart, splitLines } from "./readSource.js";
 import { ALL_RULES } from "./rules/index.js";
 import {
   FileContext,
@@ -88,7 +89,9 @@ const EXTENSION_MAP: Record<string, SupportedLanguage> = {
   ".yml": "yaml",
   ".yaml": "yaml",
   ".sh": "shell",
-  ".bash": "shell"
+  ".bash": "shell",
+  ".zsh": "shell",
+  ".ksh": "shell"
 };
 
 function detectLanguage(filePath: string): SupportedLanguage | null {
@@ -106,6 +109,18 @@ function detectLanguage(filePath: string): SupportedLanguage | null {
   }
   const ext = path.extname(filePath).toLowerCase();
   return EXTENSION_MAP[ext] ?? null;
+}
+
+/** Language by name, or by the `#!` line of a script that has no extension, such as a Git hook or `bin/run`. */
+function languageOf(filePath: string): SupportedLanguage | null {
+  const language = detectLanguage(filePath);
+  if (language !== null || path.extname(filePath) !== "") return language;
+  const words = /^#!([^\r\n]*)/.exec(readStart(filePath))?.[1].trim().split(/\s+/) ?? [];
+  const [program = "", ...rest] = words.map((word) => word.split("/").pop() ?? "");
+  const interpreter = program === "env" ? (rest.find((word) => !word.startsWith("-") && !word.includes("=")) ?? "") : program;
+  if (/^(?:ba|z|da|k)?sh$/.test(interpreter)) return "shell";
+  if (/^python[\d.]*$/.test(interpreter)) return "python";
+  return /^(?:node|bun|deno)$/.test(interpreter) ? "javascript" : null;
 }
 
 function isExcludedByCaller(relativePosixPath: string, entryName: string, extraExcludes: string[]): boolean {
@@ -142,15 +157,46 @@ function isExcludedByDefault(entryName: string): boolean {
   return DEFAULT_EXCLUDES.has(entryName) || /\.min\.(?:js|mjs|cjs)$/i.test(entryName);
 }
 
+/**
+ * What a symbolic link means for coverage. Links are not followed out of the
+ * target; one that leads to a directory or source file the scan does not visit
+ * is reported as unread. A link that gives a file inside the target a source
+ * extension its own name lacks is scanned under the link's name.
+ */
+function inspectLink(rootDir: string, linkPath: string): "covered" | "scan" | "unread" {
+  let real: string;
+  let isDirectory: boolean;
+  try {
+    real = fs.realpathSync(linkPath);
+    isDirectory = fs.statSync(real).isDirectory();
+  } catch {
+    return "covered"; // Dangling: there is nothing to read.
+  }
+  const language = languageOf(linkPath);
+  if (!isDirectory && language === null && languageOf(real) === null) return "covered";
+  const relative = path.relative(fs.realpathSync(rootDir), real);
+  const segments = relative.split(path.sep);
+  if (segments[0] === ".." || path.isAbsolute(relative) || segments.some(isExcludedByDefault)) return "unread";
+  return !isDirectory && language !== null && languageOf(real) === null ? "scan" : "covered";
+}
+
 function collectFiles(
   rootDir: string,
   currentDir: string,
   extraExcludes: string[],
   acc: string[],
   skippedBuildDirs: string[],
-  unread: UnreadLanguageCounter
+  unread: UnreadLanguageCounter,
+  skippedFiles: SkippedFile[]
 ): void {
-  const entries = fs.readdirSync(currentDir, { withFileTypes: true });
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(currentDir, { withFileTypes: true });
+  } catch {
+    const directory = path.relative(rootDir, currentDir).replace(/\\/g, "/");
+    skippedFiles.push({ file: `${directory || "."}/`, reason: "unreadable", sourceCode: true });
+    return;
+  }
   for (const entry of entries) {
     const fullPath = path.join(currentDir, entry.name);
     const relativePosix = path.relative(rootDir, fullPath).replace(/\\/g, "/");
@@ -161,13 +207,17 @@ function collectFiles(
     }
 
     if (entry.isDirectory()) {
-      collectFiles(rootDir, fullPath, extraExcludes, acc, skippedBuildDirs, unread);
+      collectFiles(rootDir, fullPath, extraExcludes, acc, skippedBuildDirs, unread, skippedFiles);
     } else if (entry.isFile()) {
-      if (detectLanguage(fullPath) !== null) {
+      if (languageOf(fullPath) !== null) {
         acc.push(fullPath);
       } else {
         unread.add(fullPath, relativePosix);
       }
+    } else if (entry.isSymbolicLink()) {
+      const link = inspectLink(rootDir, fullPath);
+      if (link === "scan") acc.push(fullPath);
+      else if (link === "unread") skippedFiles.push({ file: relativePosix, reason: "symlink", sourceCode: true });
     }
   }
 }
@@ -238,13 +288,13 @@ export function scanDirectory(options: ScanOptions): ScanResult {
   const skippedBuildDirs: string[] = [];
   const unread = new UnreadLanguageCounter();
   if (stat.isFile()) {
-    if (detectLanguage(targetDir) !== null) {
+    if (languageOf(targetDir) !== null) {
       files.push(targetDir);
     } else {
       unread.add(targetDir, path.basename(targetDir));
     }
   } else {
-    collectFiles(targetDir, targetDir, extraExcludes, files, skippedBuildDirs, unread);
+    collectFiles(targetDir, targetDir, extraExcludes, files, skippedBuildDirs, unread, skippedFiles);
   }
 
   const ignoredRuleSet = new Set(ignoreCfg?.ignoreRules ?? []);
@@ -259,7 +309,7 @@ export function scanDirectory(options: ScanOptions): ScanResult {
   const fileContexts: FileContext[] = [];
 
   for (const filePath of files) {
-    const language = detectLanguage(filePath);
+    const language = languageOf(filePath);
     if (!language) continue;
 
     const relativePath = stat.isFile()
@@ -274,7 +324,7 @@ export function scanDirectory(options: ScanOptions): ScanResult {
         skip("too-large");
         continue;
       }
-      content = fs.readFileSync(filePath, "utf8");
+      content = readSource(filePath);
     } catch {
       skip("unreadable");
       continue;
@@ -284,6 +334,7 @@ export function scanDirectory(options: ScanOptions): ScanResult {
       language === "javascript" || language === "typescript"
         ? parseJsTsAst(filePath, content)
         : undefined;
+    let tooComplex = ast === undefined && (language === "javascript" || language === "typescript");
     const pythonAstHits = language === "python" ? inspectPythonAst(content) : undefined;
 
     const ctx: FileContext = {
@@ -291,7 +342,7 @@ export function scanDirectory(options: ScanOptions): ScanResult {
       relativePath,
       language,
       content,
-      lines: content.split(/\r?\n/),
+      lines: splitLines(content, language),
       ast,
       pythonAstHits
     };
@@ -300,13 +351,21 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     for (const rule of activeRules) {
       if (!rule.languages.includes(language)) continue;
       if (SEVERITY_RANK[rule.severity] < minRank) continue;
+      let matches: Finding[];
+      try {
+        matches = rule.evaluate(ctx);
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        tooComplex = true;
+        continue;
+      }
       findings.push(
-        ...rule
-          .evaluate(ctx)
+        ...matches
           .filter((f) => SEVERITY_RANK[f.severity] >= minRank)
           .map((f) => discloseHiddenCode(f, ctx.lines[f.line - 1]))
       );
     }
+    if (tooComplex) skippedFiles.push({ file: relativePath, reason: "too-complex", sourceCode: true });
   }
 
   // Project-wide cross-file taint pass (TAINT-003)

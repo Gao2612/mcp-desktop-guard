@@ -10,19 +10,19 @@
 
 ## 核心特性（v1.6.0）
 
-- **30 条高信号防御规则**，全面映射到 **CWE**、**OWASP Agentic Top 10** 与 **Electron 官方安全清单**：
+- **33 条高信号防御规则**，全面映射到 **CWE**、**OWASP Agentic Top 10** 与 **Electron 官方安全清单**：
   - **Electron 桌面壳层（`EL-001` – `EL-006`）**：基于 TS AST（含文件内布尔常量追踪）精准检测 `nodeIntegration` / `contextIsolation`、`webSecurity` / `sandbox`、TLS 绕过、未校验协议的 `shell.openExternal`、未净化 HTML 渲染以及 `setWindowOpenHandler`。
-  - **MCP / AI 插件执行层（`MCP-001` – `MCP-010`）**：Node.js、Python 标准库 AST 与 Go（`exec.Command`）命令注入、路径穿越、SSRF、硬编码/明文日志泄露 API Key、`eval`/`exec`、**MCP 工具描述投毒（`MCP-006`）**、通配符免确认（`MCP-007`）、**无鉴权 `0.0.0.0`/Dockerfile/Compose 暴露（含代码执行面自动升 Critical）与宽泛 CORS 远程 MCP 端点（`MCP-008`）**、**不完整 IPv6 校验与未固定解析 IP 的 DNS Rebinding SSRF 绕过（`MCP-009`）**，以及 **OAuth 回调开放重定向与缺失 CSRF `state` 校验（`MCP-010`）**。
+  - **MCP / AI 插件执行层（`MCP-001` – `MCP-011`）**：Node.js、Python 标准库 AST 与 Go（`exec.Command`）命令注入、路径穿越、SSRF、硬编码/明文日志泄露 API Key、`eval`/`exec`、**MCP 工具描述投毒（`MCP-006`）**、通配符免确认（`MCP-007`）、**无鉴权 `0.0.0.0`/Dockerfile/Compose 暴露（含代码执行面自动升 Critical）与宽泛 CORS 远程 MCP 端点（`MCP-008`）**、**不完整 IPv6 校验与未固定解析 IP 的 DNS Rebinding SSRF 绕过（`MCP-009`）**，以及 **OAuth 回调开放重定向与缺失 CSRF `state` 校验（`MCP-010`）**。
   - **跨层联动风险（`XL-001` – `XL-002`）**：基于 TS AST 检测 `contextBridge` 暴露原始 `ipcRenderer`/Node 模块、`ipcMain` 回调直接转发至 Shell 执行。
   - **Electron 与 Tauri 配置文件审计（`CFG-001` – `CFG-004`、`TAURI-001` – `TAURI-002`）**：检测 `mcp.json`/`claude_desktop_config.json` 明文密钥、未锁版本 `npx`/`uvx`、危险 Electron 启动参数、EOL 版本 / 缺失 `@electron/fuses`，以及 **Tauri `dangerousRemoteDomainIpcAccess`、通配 `shell:allow-execute` 与 `**` 宽泛文件系统权限**。
-  - **AI Agent Rules/Skills/Hooks 供应链（`AG-001` – `AG-003`）**：规则与技能文件中的隐藏零宽/Bidi/Unicode Tag 块走私、Markdown HTML 注释中隐藏的提示注入指令（`CLAUDE.md`/`AGENTS.md`/`SKILL.md`/`.cursorrules`）、以及 Agent hooks 与设置中的远程管道执行（`curl | sh`）。
+  - **AI Agent Rules/Skills/Hooks 供应链（`AG-001` – `AG-005`）**：规则与技能文件中的隐藏零宽/Bidi/Unicode Tag 块走私、Markdown HTML 注释中隐藏的提示注入指令（`CLAUDE.md`/`AGENTS.md`/`SKILL.md`/`.cursorrules`）、Agent hooks、设置、MCP 服务器命令与安装脚本中的远程管道执行（`curl | sh`），以及脚本、Dockerfile、工作流和 Shell 调用中的反弹 Shell、解码后执行的命令与密钥外传。
   - **文件内与多跳跨文件 AST 污点追踪（`TAINT-001` – `TAINT-003`）**：追踪不可信输入经局部变量传递（`TAINT-001` Shell、`TAINT-002` 路径穿越）以及**跨越 ES Module（具名/默认/命名空间）与 CommonJS `require()` 的多跳调用链**（`TAINT-003`：调用方 → 中间封装层 → Shell/文件系统 Sink）。
 - **实时与离线 MCP `tools/list` SHA-256 哈希锁（`--pin-mcp` / `--pin-mcp-cmd` / `--pin-mcp-url` / `--lockfile`）**：支持直接探活本地 stdio 或 Streamable HTTP MCP Server（或离线 JSON），对规范化后的工具名、描述与 `inputSchema` 生成 `mcp-lock.json`，自动识别 Rug Pull 静默篡改、未授权影子工具新增、工具删除及内嵌投毒指令。
 - **内置只读 MCP Server 自审模式（`--mcp-server`）**：通过 stdio JSON-RPC 2.0 暴露 `scan_repository`、`generate_autofix_diff`、`verify_mcp_lockfile` 三个只读防御工具，供 Claude Desktop、Cursor 及各类 Coding Agent 直接调用自检。
 - **只读 Unified Diff 自动修复补丁（`--fix-diff` / `--fix-diff-out`）**：针对高确定性规则（`EL-001`、`EL-002`、`EL-003`、`MCP-007`）生成可直接 `git apply` 的标准补丁，不修改本地磁盘源码。
 - **可选双引擎 LLM 语义去误报（`--llm-triage` / `--llm-filter-fp`）**：支持用户自带 `ANTHROPIC_API_KEY` 或 `OPENAI_API_KEY` 对 High/Critical 告警进行二次语义复核。
 - **企业级增量基线 Diff（`--baseline`）与自定义规则包（`--rules`）**：支持基于历史 **JSON 或 SARIF 2.1.0** 基线仅对新增告警触发 CI 门禁，支持免改源码加载团队自定义 JSON 规则包；IDE 与 Agent 接入指南见 [docs/IDE_INTEGRATION.md](docs/IDE_INTEGRATION.md)。
-- **规则完整性快照与埋错自检**：内置规则定义 SHA-256 快照（`npm run snapshot:rules`）防止规则被静默弱化或降级，配合逐规则最小种子埋错自检与 **124 项单元测试** 保障零回归。
+- **规则完整性快照与埋错自检**：内置规则定义 SHA-256 快照（`npm run snapshot:rules`）防止规则被静默弱化或降级，配合逐规则最小种子埋错自检与 **155 项单元测试** 保障零回归。
 - **屏幕外代码提示**：告警代码被一长串空白（100 列以上）推到屏幕外时，报告会折叠空白、直接显示那段代码，并注明它原本看不见。
 - **未读源码提示**：规则覆盖 JavaScript/TypeScript、Python、Go，以及 HTML/Vue、shell、Dockerfile 和配置文件。其他语言的源码（Rust、Swift、Java、Kotlin、C/C++、PowerShell 等）会在每种报告里按语言写明文件数，且不给评分。Tauri 应用都含 Rust，因此同样适用：用其他方式检查过这部分代码后，加 `--exclude "*.rs"` 即可。
 - **基线抑制与安全评分**：支持 `.mcp-guard-ignore.json` 渐进式接入（需显式加 `--use-ignore-file`，Action 中为 `use-ignore-file: "true"`；否则只提示被扫仓库自带忽略文件，不会应用）、0–100 安全评分（A–F 等级；一个文件都没扫到或有源码文件没读到时不评分，`--fail-on` 会判失败）、Console/Markdown/JSON/**SARIF 2.1.0** 及 5 行 YAML GitHub Action（`action.yml`）。
