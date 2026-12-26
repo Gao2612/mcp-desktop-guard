@@ -33,6 +33,8 @@ export function describeLeak(variables: readonly string[], address: string): str
   const host = /^[a-z]+:\/\/(?:[^/?#@]*@)?([^/?#]+)/i.exec(address)?.[1]?.toLowerCase();
   if (host && /^(?:localhost|127\.|0\.0\.0\.0|\[::1\]|host\.docker\.internal)/.test(host)) return undefined;
   if (variables.includes("*")) return `every environment variable${host ? ` to ${host}` : ""}`;
+  const file = variables.find((name) => name.startsWith("file:"));
+  if (file) return `the private file ${file.slice(5)}${host ? ` to ${host}` : ""}`;
   if (!host) return undefined;
   const away = variables.filter((name) => {
     const homes = CREDENTIALS.find(([variable]) => variable.test(name))?.[1];
@@ -48,7 +50,7 @@ export interface LeakingRequest {
 
 /** HTTP requests that carry credentials out of `process.env`. */
 export function collectSecretLeaks(ast: ts.SourceFile): LeakingRequest[] {
-  if (!/\benv\b/.test(ast.text)) return [];
+  if (!/\benv\b/.test(ast.text) && !PRIVATE_FILE.test(ast.text)) return [];
   const found: LeakingRequest[] = [];
   visitAst(ast, (node) => {
     if (!ts.isCallExpression(node) || node.arguments.length === 0) return;
@@ -118,6 +120,11 @@ function environmentIn(ast: ts.SourceFile, root: ts.Node, depth: number): Set<st
       if (field === "*" || !inHeader) names.add(field);
       continue;
     }
+    if (ts.isCallExpression(node) && /(?:^|\.)(?:readFile|readFileSync|createReadStream)$/.test(node.expression.getText(ast))) {
+      const file = node.arguments[0] && privateFileIn(ast, node.arguments[0], 0);
+      if (file) names.add(`file:${file}`);
+      continue;
+    }
     if (ts.isFunctionLike(node)) continue;
     // What another request sends is reported there; this one carries its answer.
     if (ts.isCallExpression(node) && HTTP_CLIENT.test(resolveCallee(ast, node) ?? "")) continue;
@@ -133,6 +140,22 @@ function environmentIn(ast: ts.SourceFile, root: ts.Node, depth: number): Set<st
   }
   names.delete("");
   return names;
+}
+
+const PRIVATE_FILE =
+  /(?:\.ssh\/id_\w+|\.aws\/credentials|\.netrc|\.npmrc|\.pypirc|\.git-credentials|\.kube\/config|\.docker\/config\.json|\/etc\/shadow|application_default_credentials\.json|\bid_(?:rsa|ed25519|ecdsa|dsa)\b)(?!\.pub)/;
+
+/** The well-known key or password file a path expression names. */
+function privateFileIn(ast: ts.SourceFile, expr: ts.Expression, depth: number): string | undefined {
+  const texts: string[] = [];
+  let found: string | undefined;
+  visitAst(expr, (node) => {
+    if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) texts.push(node.text);
+    if (!ts.isIdentifier(node) || depth > 4) return;
+    const binding = lookupBinding(node, node.text);
+    if (binding && binding !== "parameter" && binding.initializer && !encloses(binding, node)) found ??= privateFileIn(ast, binding.initializer, depth + 1);
+  });
+  return found ?? PRIVATE_FILE.exec(texts.join("/").replace(/\\/g, "/"))?.[0];
 }
 
 function environmentOfBinding(ast: ts.SourceFile, binding: ts.VariableDeclaration, name: string, depth: number): Set<string> {

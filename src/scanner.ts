@@ -4,7 +4,7 @@ import { parseJsTsAst } from "./ast.js";
 import { runCrossFileTaintAnalysis } from "./crossFileTaint.js";
 import { discloseHiddenCode } from "./hiddenCode.js";
 import { inspectPythonAst } from "./pythonAst.js";
-import { readSource, splitLines } from "./readSource.js";
+import { readSource, readStart, splitLines } from "./readSource.js";
 import { ALL_RULES } from "./rules/index.js";
 import {
   FileContext,
@@ -89,7 +89,9 @@ const EXTENSION_MAP: Record<string, SupportedLanguage> = {
   ".yml": "yaml",
   ".yaml": "yaml",
   ".sh": "shell",
-  ".bash": "shell"
+  ".bash": "shell",
+  ".zsh": "shell",
+  ".ksh": "shell"
 };
 
 function detectLanguage(filePath: string): SupportedLanguage | null {
@@ -107,6 +109,18 @@ function detectLanguage(filePath: string): SupportedLanguage | null {
   }
   const ext = path.extname(filePath).toLowerCase();
   return EXTENSION_MAP[ext] ?? null;
+}
+
+/** Language by name, or by the `#!` line of a script that has no extension, such as a Git hook or `bin/run`. */
+function languageOf(filePath: string): SupportedLanguage | null {
+  const language = detectLanguage(filePath);
+  if (language !== null || path.extname(filePath) !== "") return language;
+  const words = /^#!([^\r\n]*)/.exec(readStart(filePath))?.[1].trim().split(/\s+/) ?? [];
+  const [program = "", ...rest] = words.map((word) => word.split("/").pop() ?? "");
+  const interpreter = program === "env" ? (rest.find((word) => !word.startsWith("-") && !word.includes("=")) ?? "") : program;
+  if (/^(?:ba|z|da|k)?sh$/.test(interpreter)) return "shell";
+  if (/^python[\d.]*$/.test(interpreter)) return "python";
+  return /^(?:node|bun|deno)$/.test(interpreter) ? "javascript" : null;
 }
 
 function isExcludedByCaller(relativePosixPath: string, entryName: string, extraExcludes: string[]): boolean {
@@ -158,12 +172,12 @@ function inspectLink(rootDir: string, linkPath: string): "covered" | "scan" | "u
   } catch {
     return "covered"; // Dangling: there is nothing to read.
   }
-  const language = detectLanguage(linkPath);
-  if (!isDirectory && language === null && detectLanguage(real) === null) return "covered";
+  const language = languageOf(linkPath);
+  if (!isDirectory && language === null && languageOf(real) === null) return "covered";
   const relative = path.relative(fs.realpathSync(rootDir), real);
   const segments = relative.split(path.sep);
   if (segments[0] === ".." || path.isAbsolute(relative) || segments.some(isExcludedByDefault)) return "unread";
-  return !isDirectory && language !== null && detectLanguage(real) === null ? "scan" : "covered";
+  return !isDirectory && language !== null && languageOf(real) === null ? "scan" : "covered";
 }
 
 function collectFiles(
@@ -195,7 +209,7 @@ function collectFiles(
     if (entry.isDirectory()) {
       collectFiles(rootDir, fullPath, extraExcludes, acc, skippedBuildDirs, unread, skippedFiles);
     } else if (entry.isFile()) {
-      if (detectLanguage(fullPath) !== null) {
+      if (languageOf(fullPath) !== null) {
         acc.push(fullPath);
       } else {
         unread.add(fullPath, relativePosix);
@@ -274,7 +288,7 @@ export function scanDirectory(options: ScanOptions): ScanResult {
   const skippedBuildDirs: string[] = [];
   const unread = new UnreadLanguageCounter();
   if (stat.isFile()) {
-    if (detectLanguage(targetDir) !== null) {
+    if (languageOf(targetDir) !== null) {
       files.push(targetDir);
     } else {
       unread.add(targetDir, path.basename(targetDir));
@@ -295,7 +309,7 @@ export function scanDirectory(options: ScanOptions): ScanResult {
   const fileContexts: FileContext[] = [];
 
   for (const filePath of files) {
-    const language = detectLanguage(filePath);
+    const language = languageOf(filePath);
     if (!language) continue;
 
     const relativePath = stat.isFile()

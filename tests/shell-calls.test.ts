@@ -104,4 +104,8 @@ test("taint reaches the shell and the file system through casts, methods and rea
     assert.deepEqual(lines(shell(body), "TAINT-001"), [], body);
   const read = 'import fs from "node:fs";\nexport const f = (filePath: string) => fs.readFileSync(filePath.trim() as string, "utf8");';
   assert.deepEqual(lines(read, "TAINT-002"), [2]);
+  const serve = (rest: string) => `app.get("/f", (req, res) =>\n  res.sendFile(${rest}));`;
+  assert.deepEqual(lines(serve("path.join(__dirname, req.params.name)"), "TAINT-002"), [2]);
+  assert.deepEqual(lines(serve("req.params.name, { root: PUBLIC }"), "TAINT-002"), []);
+  assert.deepEqual(lines(serve('path.join(__dirname, "index.html")'), "TAINT-002"), []);
 });

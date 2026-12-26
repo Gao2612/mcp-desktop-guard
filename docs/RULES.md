@@ -51,7 +51,9 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `AG-001` | Critical | CWE-116 | OWASP-ASI01, ASI04 | Hidden zero-width Unicode, Bidi Trojan Source overrides, or Unicode Tag-block smuggling in rules/skills/code. |
 | `AG-002` | High | CWE-74 | OWASP-ASI01, ASI04 | Hidden prompt-injection or exfiltration directives inside Markdown HTML comments of `CLAUDE.md`/`AGENTS.md`/`SKILL.md`/`.cursorrules`. |
-| `AG-003` | Critical | CWE-78 | OWASP-ASI04, ASI05 | Unsafe remote pipe-to-shell (`curl \| sh`, `wget \| bash`, encoded PowerShell) inside agent hooks or settings. |
+| `AG-003` | Critical | CWE-78 | OWASP-ASI04, ASI05 | Unsafe remote pipe-to-shell (`curl \| sh`, `wget \| bash`, encoded PowerShell) inside agent hooks or settings, MCP server commands and package install scripts. |
+| `AG-004` | Critical | CWE-506 | OWASP-ASI04, ASI05 | Reverse shells, decoded commands run unseen (`base64 -d \| sh`), and keys or environment variables piped to the network. Reads scripts, Dockerfiles, workflows, JSON configuration and what code hands to a shell. |
+| `AG-005` | Medium | CWE-494 | OWASP-ASI04 | Downloaded script run without a check (`curl \| sh`, `eval "$(curl ...)"`, `bash <(curl ...)`) in scripts, Dockerfiles, workflows and code. |
 
 ## 6. Intra-File & Cross-File AST Taint Tracking (`TAINT-*`, TypeScript AST Call Graph)
 

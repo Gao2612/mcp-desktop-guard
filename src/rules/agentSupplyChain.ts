@@ -1,4 +1,11 @@
 import path from "node:path";
+import {
+  collectSocketShells,
+  commandTexts,
+  describeHostileCommand,
+  installHookCommands,
+  runsDownloadedCode
+} from "../hostileCommands.js";
 import { AuditRule, FileContext, Finding } from "../types.js";
 
 function isAgentRuleOrSkillFile(relativePath: string): boolean {
@@ -162,37 +169,109 @@ export const agentSupplyChainRules: AuditRule[] = [
     remediation:
       "Never pipe remote scripts directly into a shell inside agent hooks; vendor audited local scripts with pinned checksums instead.",
     evaluate(ctx: FileContext): Finding[] {
-      const lower = ctx.relativePath.toLowerCase();
-      const isHookOrAgent =
-        isAgentRuleOrSkillFile(ctx.relativePath) ||
-        lower.includes("hook") ||
-        lower.endsWith("settings.json");
-      if (!isHookOrAgent) return [];
-
+      if (!isAgentConfiguration(ctx.relativePath)) return [];
+      const isPackage = path.basename(ctx.relativePath).toLowerCase() === "package.json";
+      const commands = isPackage
+        ? installHookCommands(ctx)
+        : ctx.language === "json"
+          ? commandTexts(ctx)
+          : ctx.lines.map((text, line) => ({ line, text }));
       const findings: Finding[] = [];
-      const pattern =
-        /(?:curl\s+[^|\n]{0,500}\|\s*(?:ba)?sh\b|wget\s+[^|\n]{0,500}\|\s*(?:ba)?sh\b|powershell(?:\.exe)?\s+[^"\n]{0,500}-(?:enc|encodedcommand)\b)/i;
-      for (let i = 0; i < ctx.lines.length; i++) {
-        const line = ctx.lines[i];
-        const match = pattern.exec(line);
-        if (!match) continue;
-        findings.push({
-          ruleId: this.id,
-          title: this.title,
-          category: this.category,
-          severity: this.severity,
-          cwe: this.cwe,
-          standards: this.standards,
-          file: ctx.relativePath,
-          line: i + 1,
-          column: match.index + 1,
-          snippet: line.trim().slice(0, 180),
-          message:
-            "Remote pipe-to-shell or encoded PowerShell command detected in agent hook/skill configuration.",
-          remediation: this.remediation
-        });
+      for (const { line, text } of commands) {
+        if (!runsDownloadedCode(text) && !/powershell(?:\.exe)?\s+[^"\n]{0,500}-(?:enc|encodedcommand)\b/i.test(text)) continue;
+        if (findings.some((finding) => finding.line === line + 1)) continue;
+        findings.push(
+          commandFinding(ctx, this, line, "Remote pipe-to-shell or encoded PowerShell command detected in agent hook/skill configuration.")
+        );
+      }
+      return findings;
+    }
+  },
+  {
+    id: "AG-004",
+    title: "Reverse Shell, Hidden Command or Credential Upload",
+    category: "agent-supply-chain",
+    severity: "critical",
+    cwe: "CWE-506",
+    standards: ["OWASP-ASI04", "OWASP-ASI05"],
+    languages: ["shell", "dockerfile", "yaml", "json", "markdown", "javascript", "typescript", "python", "go"],
+    description:
+      "Finds commands that only an attack needs: a shell connected to a remote machine, a decoded command run unseen, or keys and environment variables piped to the network. Covers scripts, Dockerfiles, workflows, package and MCP configuration, and what code hands to a shell.",
+    remediation:
+      "Do not run this project. If it already ran, treat the machine as compromised: disconnect it, and replace every key and password it held.",
+    evaluate(ctx: FileContext): Finding[] {
+      const message = (reason: string) => `This command ${reason}. Do not run this project until you know why it is here.`;
+      const commands =
+        ctx.language === "markdown"
+          ? isAgentRuleOrSkillFile(ctx.relativePath)
+            ? ctx.lines.map((text, line) => ({ line, text }))
+            : []
+          : commandTexts(ctx);
+      const reasons = new Map<number, string>();
+      for (const { line, text } of commands) {
+        const reason = describeHostileCommand(text);
+        if (reason && !reasons.has(line)) reasons.set(line, reason);
+      }
+      const remoteShell = "gives a remote machine a shell on this one";
+      for (const hit of ctx.pythonAstHits ?? []) if (hit.kind === "remote-shell") reasons.set(hit.line - 1, remoteShell);
+      if (ctx.ast) {
+        for (const call of collectSocketShells(ctx.ast))
+          reasons.set(ctx.ast.getLineAndCharacterOfPosition(call.getStart(ctx.ast)).line, remoteShell);
+      }
+      return [...reasons].map(([line, reason]) => commandFinding(ctx, this, line, message(reason)));
+    }
+  },
+  {
+    id: "AG-005",
+    title: "Downloaded Script Run Without a Check",
+    category: "agent-supply-chain",
+    severity: "medium",
+    cwe: "CWE-494",
+    standards: ["OWASP-ASI04"],
+    languages: ["shell", "dockerfile", "yaml", "json", "javascript", "typescript", "python", "go"],
+    description:
+      "Finds scripts, Dockerfiles, workflows and code that run a script straight from the network (`curl | sh`, `eval \"$(curl ...)\"`, `bash <(curl ...)`), so that whoever controls the address controls the machine.",
+    remediation: "Download a pinned version to a file, compare its checksum, and only then run it.",
+    evaluate(ctx: FileContext): Finding[] {
+      // Install hooks and agent configuration run without anyone asking for it: AG-003.
+      const reported = new Set(ctx.language === "json" ? agentSupplyChainRules[2].evaluate(ctx).map((finding) => finding.line - 1) : []);
+      const findings: Finding[] = [];
+      for (const { line, text } of commandTexts(ctx)) {
+        if (reported.has(line) || !runsDownloadedCode(text)) continue;
+        reported.add(line);
+        findings.push(commandFinding(ctx, this, line, "Runs a script straight from the network without checking what was downloaded."));
       }
       return findings;
     }
   }
 ];
+
+function commandFinding(ctx: FileContext, rule: Omit<AuditRule, "evaluate">, line: number, message: string): Finding {
+  const source = ctx.lines[line] ?? "";
+  return {
+    ruleId: rule.id,
+    title: rule.title,
+    category: rule.category,
+    severity: rule.severity,
+    cwe: rule.cwe,
+    standards: rule.standards,
+    file: ctx.relativePath,
+    line: line + 1,
+    column: source.search(/\S|$/) + 1,
+    snippet: source.trim().slice(0, 180),
+    message,
+    remediation: rule.remediation
+  };
+}
+
+/** Files whose commands run on their own: agent rules, hooks, settings, MCP servers and package install hooks. */
+function isAgentConfiguration(relativePath: string): boolean {
+  const lower = relativePath.toLowerCase();
+  return (
+    isAgentRuleOrSkillFile(relativePath) ||
+    lower.includes("hook") ||
+    lower.endsWith("settings.json") ||
+    /(?:^|\/)(?:package|[^/]*mcp[^/]*|claude_desktop_config)\.json$/.test(lower)
+  );
+}
+

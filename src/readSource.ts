@@ -11,6 +11,21 @@ export function readSource(location: string): string {
   return bytes.toString("utf8").replace(/^\uFEFF/, "");
 }
 
+/** The first bytes of a regular file as text, or "" when it cannot be opened. */
+export function readStart(location: string): string {
+  let handle: number | undefined;
+  try {
+    if (!fs.statSync(location).isFile()) return "";
+    handle = fs.openSync(location, "r");
+    const bytes = Buffer.alloc(128);
+    return bytes.toString("latin1", 0, fs.readSync(handle, bytes, 0, bytes.length, 0));
+  } catch {
+    return "";
+  } finally {
+    if (handle !== undefined) fs.closeSync(handle);
+  }
+}
+
 /** JavaScript also ends a line, and so a `//` comment, at U+2028 and U+2029. */
 export function splitLines(content: string, language: SupportedLanguage): string[] {
   return content.split(language === "javascript" || language === "typescript" ? /\r\n|[\n\r\u2028\u2029]/ : /\r\n|\n|\r/);

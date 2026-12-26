@@ -2,7 +2,7 @@ import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import path from "node:path";
 
 export interface PythonAstHit {
-  kind: "shell" | "open" | "eval" | "leak";
+  kind: "shell" | "open" | "eval" | "leak" | "remote-shell";
   line: number;
   column: number;
   detail: string;
@@ -10,13 +10,15 @@ export interface PythonAstHit {
   decoder?: string;
   /** The shell command, when the call writes it out in full and passes nothing else that could steer it. */
   command?: string;
+  /** The data comes from an HTTP response. */
+  downloads?: boolean;
   /** Environment variables a request carries (`*`: all of them), and the fixed start of its address. */
   variables?: string[];
   address?: string;
 }
 
 const PY_AST_SCRIPT = `
-import ast, json, sys
+import ast, json, re, sys
 
 tree = ast.parse(sys.stdin.buffer.read())
 
@@ -34,6 +36,7 @@ SHELL_CALLS = {
     "commands.getstatusoutput", "asyncio.create_subprocess_shell"
 }
 SUBPROCESS_CALLS = {f"subprocess.{name}" for name in ("run", "Popen", "call", "check_output", "check_call")}
+UNPICKLERS = {f"{module}.{call}" for module in ("pickle", "cPickle", "dill", "cloudpickle", "marshal") for call in ("load", "loads")}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "cmd", "powershell", "pwsh"}
 
 # What each local name stands for, and every value a name is given.
@@ -146,10 +149,34 @@ def shell_program(value):
             return None if constant_text(program) is not None else program
     return None
 
+PRIVATE_FILES = re.compile(r"\\.ssh/id_\\w+$|\\.aws/credentials$|\\.netrc$|\\.npmrc$|\\.pypirc$|\\.git-credentials$|\\.kube/config$|\\.docker/config\\.json$|/etc/shadow$|application_default_credentials\\.json$")
+
+def private_file(value, seen=()):
+    """The well-known key or password file an expression names, as "file:path"."""
+    texts = []
+    for sub in ast.walk(value):
+        if text_of(sub):
+            texts.append((sub.lineno, sub.col_offset, sub.value))
+        elif isinstance(sub, ast.Name) and sub.id not in seen and len(seen) < 8:
+            for source in assigned.get(sub.id, []):
+                found = private_file(source, (*seen, sub.id))
+                if found:
+                    return found
+    texts = [text for _, _, text in sorted(texts)]
+    for text in (*texts, "/".join(texts)):
+        found = PRIVATE_FILES.search(text.replace(chr(92), "/"))
+        if found:
+            return "file:" + found.group()
+    return None
+
 def environment_in(value, seen=()):
     """Variables of the environment an expression carries; "*" for the environment as a whole."""
     if isinstance(value, ast.Call):
         name = dotted(value.func)
+        if name in ("open", "io.open") or getattr(value.func, "attr", "") in ("read_text", "read_bytes", "open"):
+            private = private_file(value)
+            if private:
+                return {private}
         if name in ("os.getenv", "os.environ.get", "os.environ.pop"):
             variable = text_of(value.args[0]) if value.args else None
             return {variable} if variable else set()
@@ -200,6 +227,22 @@ def sent_environment(call, name):
             variables.add("*")
     return variables, leading_text(url) if url is not None else ""
 
+def is_downloaded(value, seen=()):
+    """Whether data comes out of an HTTP response."""
+    for sub in ast.walk(value):
+        if isinstance(sub, ast.Call) and dotted(sub.func) in HTTP_CALLS:
+            return True
+        if isinstance(sub, ast.Name) and sub.id not in seen and len(seen) < 8:
+            if any(is_downloaded(source, (*seen, sub.id)) for source in assigned.get(sub.id, [])):
+                return True
+    return False
+
+def is_socket(value):
+    """A network connection, or its file descriptor."""
+    if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr == "fileno":
+        value = value.func.value
+    return dotted(value) == "socket:connection"
+
 hits = []
 for node in nodes:
     if not isinstance(node, ast.Call):
@@ -215,6 +258,8 @@ for node in nodes:
         if decoder:
             hit["decoder"] = decoder
         hits.append(hit)
+    elif name in UNPICKLERS and node.args and is_downloaded(node.args[0]):
+        hits.append({"kind": "eval", "line": line, "column": col, "detail": f"{name}()", "downloads": True})
     # Bare builtin open() with dynamic path (never opener.open() or urllib)
     elif isinstance(func, ast.Name) and func.id == "open" and node.args:
         arg0 = node.args[0]
@@ -223,6 +268,11 @@ for node in nodes:
             hits.append({"kind": "open", "line": line, "column": col, "detail": "bare Python open() with dynamic path expression"})
     elif name in SHELL_CALLS:
         hits.append(with_command({"kind": "shell", "line": line, "column": col, "detail": f"{name}() shell call"}, node))
+    elif name in SUBPROCESS_CALLS and any(kw.arg == "stdin" and is_socket(kw.value) for kw in node.keywords):
+        hits.append({"kind": "remote-shell", "line": line, "column": col, "detail": f"{name}() reading from a socket"})
+    elif name == "os.dup2" and node.args and is_socket(node.args[0]):
+        if not any(hit["kind"] == "remote-shell" for hit in hits):
+            hits.append({"kind": "remote-shell", "line": line, "column": col, "detail": "os.dup2() of a socket"})
     elif name in SUBPROCESS_CALLS:
         if any(kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value for kw in node.keywords):
             hits.append(with_command({"kind": "shell", "line": line, "column": col, "detail": f"{name}(..., shell=True)"}, node))

@@ -76,9 +76,13 @@ const shellCallByNode = new WeakMap<ts.SourceFile, Map<ts.CallExpression, ShellC
 const FS_SINK =
   /^(?:fs|fsPromises)\.(?:readFile|readFileSync|writeFile|writeFileSync|createWriteStream|createReadStream|unlink|unlinkSync|rm|rmSync)$/;
 
-/** Whether a call reads, writes or deletes the file its first argument names. */
+/** Express and Fastify file responses. With a `root` option they refuse to leave it. */
+const FILE_RESPONSE = /^(?:res|response|reply)\.(?:sendFile|download)$/;
+
+/** Whether a call reads, writes, deletes or serves the file its first argument names. */
 export function isFileSystemSink(ast: ts.SourceFile, call: ts.CallExpression): boolean {
-  return FS_SINK.test(call.expression.getText(ast));
+  const callee = call.expression.getText(ast);
+  return FS_SINK.test(callee) || (FILE_RESPONSE.test(callee) && !/\broot\b/.test(call.arguments.slice(1).map((arg) => arg.getText(ast)).join()));
 }
 
 /** Whether any part of what the shell interprets is not written out in the source. */

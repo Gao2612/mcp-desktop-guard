@@ -53,7 +53,55 @@
     ],
     "description": "Detects remote script pipe-to-shell commands (`curl | sh`, `wget | bash`, encoded PowerShell) inside AI agent hook configurations or skill instructions.",
     "remediation": "Never pipe remote scripts directly into a shell inside agent hooks; vendor audited local scripts with pinned checksums instead.",
-    "evaluateHash": "b581f76aaeb2c0b8a1aa48af5888782fa04a3d19f493a81e35f43c212dca51db"
+    "evaluateHash": "948f4a4321b8b6e43bd1941326559eab47c7ab2ab7f0224fd86a2cd862b71717"
+  },
+  {
+    "id": "AG-004",
+    "title": "Reverse Shell, Hidden Command or Credential Upload",
+    "category": "agent-supply-chain",
+    "severity": "critical",
+    "cwe": "CWE-506",
+    "standards": [
+      "OWASP-ASI04",
+      "OWASP-ASI05"
+    ],
+    "languages": [
+      "dockerfile",
+      "go",
+      "javascript",
+      "json",
+      "markdown",
+      "python",
+      "shell",
+      "typescript",
+      "yaml"
+    ],
+    "description": "Finds commands that only an attack needs: a shell connected to a remote machine, a decoded command run unseen, or keys and environment variables piped to the network. Covers scripts, Dockerfiles, workflows, package and MCP configuration, and what code hands to a shell.",
+    "remediation": "Do not run this project. If it already ran, treat the machine as compromised: disconnect it, and replace every key and password it held.",
+    "evaluateHash": "15f0757904f3a45c5fb48b78a0126a6dc0297fcdf38eb6f83543f44e4901debe"
+  },
+  {
+    "id": "AG-005",
+    "title": "Downloaded Script Run Without a Check",
+    "category": "agent-supply-chain",
+    "severity": "medium",
+    "cwe": "CWE-494",
+    "standards": [
+      "OWASP-ASI04"
+    ],
+    "languages": [
+      "dockerfile",
+      "go",
+      "javascript",
+      "json",
+      "python",
+      "shell",
+      "typescript",
+      "yaml"
+    ],
+    "description": "Finds scripts, Dockerfiles, workflows and code that run a script straight from the network (`curl | sh`, `eval \"$(curl ...)\"`, `bash <(curl ...)`), so that whoever controls the address controls the machine.",
+    "remediation": "Download a pinned version to a file, compare its checksum, and only then run it.",
+    "evaluateHash": "b071d6a1a4ddd97b827ce265483f8530bb4e4b40d07f5ff83cd1322b19b292a0"
   },
   {
     "id": "CFG-001",
@@ -326,7 +374,7 @@
     ],
     "description": "Detects eval(), new Function(), or Python exec() calls that allow prompt-injected or untrusted payloads to execute arbitrary code.",
     "remediation": "Replace `eval`/`exec`/`new Function` with safe parsers (e.g., `JSON.parse`, `ast.literal_eval`) or an isolated sandbox runtime.",
-    "evaluateHash": "56a888aa1dd1bd00396cbe46eef10d6159deee7672e5977090fcda6207e1c367"
+    "evaluateHash": "5bb1f00f1669ad67619a8a5465e31f99b3c7cb47c122262856c0eabbceefc771"
   },
   {
     "id": "MCP-006",

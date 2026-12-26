@@ -6,6 +6,7 @@ import { isDemoVisitorText } from "../demoData.js";
 import { collectUncheckedRequests } from "../outboundRequests.js";
 import { isPinnedManifestRequest } from "../pinnedDownload.js";
 import { collectShellCalls, hasVariableCommand } from "../shellCalls.js";
+import { collectDisguisedEvaluation } from "../dynamicCode.js";
 import { collectSecretLeaks, describeLeak } from "../secretLeaks.js";
 import { AuditRule, Finding } from "../types.js";
 import { collectLineMatches } from "./electron.js";
@@ -348,7 +349,9 @@ export const mcpRules: AuditRule[] = [
               snippet: (ctx.lines[h.line - 1] ?? "").trim().slice(0, 180),
               message: h.decoder
                 ? `Python AST detected ${h.detail} running code it decodes at runtime (\`${h.decoder}\`), which keeps the real code out of the source; decode and read it before trusting this file.`
-                : `Python AST detected ${h.detail}; use \`ast.literal_eval()\` or explicit dispatch maps instead.`,
+                : h.downloads
+                  ? `Python AST detected ${h.detail} on downloaded data, which lets whoever controls the address run code here; use JSON instead.`
+                  : `Python AST detected ${h.detail}; use \`ast.literal_eval()\` or explicit dispatch maps instead.`,
               remediation: this.remediation
             }));
         }
@@ -362,7 +365,7 @@ export const mcpRules: AuditRule[] = [
             !/["'][^"']*\b(?:eval|exec)\s*\(/.test(line)
         );
       }
-      return collectLineMatches(
+      const written = collectLineMatches(
         ctx,
         this,
         /(?<![\w.])eval\s*\(|\bnew\s+Function\s*\(/,
@@ -380,6 +383,19 @@ export const mcpRules: AuditRule[] = [
             }
           : finding
       );
+      if (!ctx.ast) return written;
+      const disguised = collectDisguisedEvaluation(ctx.ast).map(({ node, hidden }) =>
+        createAstFinding(
+          ctx,
+          this,
+          node,
+          hidden
+            ? `Runs ${hidden} text as code without spelling out \`eval\`, which keeps the real code out of the source; read what it runs before trusting this file.`
+            : "Reaches `eval` or `Function` under another name, so that a search for either misses it."
+        )
+      );
+      const lines = new Set(written.map((finding) => finding.line));
+      return [...written, ...disguised.filter((finding) => !lines.has(finding.line) && lines.add(finding.line))];
     }
   },
   {
