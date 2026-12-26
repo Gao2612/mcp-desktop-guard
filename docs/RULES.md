@@ -21,11 +21,11 @@
 | `MCP-002` | High | CWE-22 | OWASP-ASI02, ASI03 | Local file read/write without canonical root directory containment. |
 | `MCP-003` | High | CWE-918 | OWASP-ASI02, ASI07 | Outbound HTTP request to an address a caller controls (Node `http`/`https`, `fetch`, axios, got, node-fetch and others; Python `requests`/`httpx`), without a visible check of the host. |
 | `MCP-004` | High | CWE-798 | OWASP-ASI03 | Hardcoded AI provider keys or plaintext logging of API keys/tokens. |
-| `MCP-005` | Critical | CWE-95 | OWASP-ASI05 | Dynamic code evaluation (`eval`, `new Function`, Python `exec`); the message says when the code is decoded at runtime (`b64decode`, `atob`, …). |
+| `MCP-005` | Critical | CWE-95 | OWASP-ASI05 | Dynamic code evaluation (`eval`, `new Function`, Python `exec`); the message says when the code is decoded at runtime (`b64decode`, `atob`, …) Also finds both under other names, and decoded or downloaded text run through timers, `vm`, `import("data:...")` or `pickle`. |
 | `MCP-006` | Critical | CWE-74 | OWASP-ASI01, ASI04 | **MCP Tool Poisoning**: hidden prompt-injection directives (`<IMPORTANT>`, concealing actions, `.ssh`/`.env` exfiltration) inside tool metadata. Low for sample visitor questions in demo data. |
 | `MCP-007` | High | CWE-250 | OWASP-ASI02, ASI03 | Unrestricted wildcard auto-approval (`autoApprove: ["*"]`) or full-system root directory exposure. |
 | `MCP-008` | High (Critical with code-execution tool in same file) | CWE-306 | OWASP-ASI02, ASI07 | Remote HTTP/SSE MCP server bound to `0.0.0.0` in code, Dockerfile/compose/startup args, or env-var default, or listening with no host specified, without auth/Origin check; or wildcard CORS `*` paired with `credentials: true`. |
-| `MCP-011` | Critical | CWE-200 | OWASP-ASI03, ASI04 | The whole environment sent in an HTTP request, or a well-known credential sent to a fixed host that is not its service (JS/TS and Python). A key in a header is not reported. |
+| `MCP-011` | Critical | CWE-200 | OWASP-ASI03, ASI04 | The whole environment sent in an HTTP request, or a well-known credential sent to a fixed host that is not its service, or a private key file sent (JS/TS and Python). A key in a header is not reported. |
 
 ## 3. Cross-Layer Electron ↔ MCP Risks (`XL-*`, TypeScript AST)
 
