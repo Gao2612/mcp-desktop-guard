@@ -15,6 +15,8 @@ const RUNS_STDIN = String.raw`(?:${SHELL}(?![\w.-])(?!\s+-\w*c\b)|(?:sudo\s+)?(?
 const PIPES = String.raw`(?:[^\n|]{0,200}\|){0,3}`;
 const PRIVATE_FILE = String.raw`(?:\.ssh\/id_\w+(?!\w*\.pub)|\.aws\/credentials|\.netrc|\.npmrc|\.pypirc|\.git-credentials|\.kube\/config|\.docker\/config\.json|\/etc\/shadow|application_default_credentials)`;
 
+const NAMES_PRIVATE_FILE = new RegExp(PRIVATE_FILE);
+
 const HOSTILE: Array<[pattern: RegExp, reason: string]> = [
   [
     new RegExp(String.raw`(?:sh|bash|zsh|ksh)\s+-i\b[^\n]{0,80}\/dev\/(?:tcp|udp)\/|\/dev\/(?:tcp|udp)\/[^\n]{0,120}(?:0?<&\d?|0>&1)[^\n]{0,20}(?:$|sh\b|["'])`, "i"),
@@ -85,7 +87,8 @@ export interface CommandText {
 
 /** Why a command is one that only an attack needs, or undefined. */
 export function describeHostileCommand(text: string): string | undefined {
-  return HOSTILE.find(([pattern]) => pattern.test(text))?.[1];
+  const namesPrivateFile = NAMES_PRIVATE_FILE.test(text);
+  return HOSTILE.find(([pattern]) => (namesPrivateFile || !pattern.source.includes(PRIVATE_FILE)) && pattern.test(text))?.[1];
 }
 
 /** Whether a command runs code straight from the network, with nothing to compare it against. */
@@ -125,9 +128,10 @@ function scriptCommands(lines: string[]): CommandText[] {
   for (let i = 0; i < lines.length; i++) {
     const line = i;
     if (/^\s*#/.test(lines[i])) continue;
-    let text = lines[i];
+    const pieces = [lines[i]];
     // A backslash at the end of a line continues the command.
-    while (/\\\s*$/.test(text) && i + 1 < lines.length && text.length < 20_000) text = `${text.replace(/\\\s*$/, " ")}${lines[++i]}`;
+    while (lines[i].trimEnd().endsWith("\\") && i + 1 < lines.length && pieces.length < 500) pieces.push(lines[++i]);
+    let text = pieces.map((piece, at) => (at < pieces.length - 1 ? `${piece.trimEnd().slice(0, -1)} ` : piece)).join("");
     if (/^\s*(?:-\s+(?:run:\s*)?|RUN\s+)?(?:echo|printf|print|log\w*|info|warn\w*|die|error|usage|fail)\s/.test(text))
       text = text.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '""');
     commands.push({ line, text });

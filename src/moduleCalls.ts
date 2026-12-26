@@ -120,6 +120,27 @@ function declaredNames(scope: ts.Node): Declared {
   return declared;
 }
 
+/** The nearest function, block or file around a node. Remembered for every node on the way, because expressions nest deeply. */
+function scopeAround(node: ts.Node): ts.Node | undefined {
+  const passed: ts.Node[] = [];
+  let scope: ts.Node | undefined;
+  for (let at = node; ; at = at.parent) {
+    if (scopeByNode.has(at)) {
+      scope = scopeByNode.get(at);
+      break;
+    }
+    passed.push(at);
+    if (!at.parent) break;
+    if (ts.isFunctionLike(at.parent) || ts.isBlock(at.parent) || ts.isSourceFile(at.parent)) {
+      scope = at.parent;
+      break;
+    }
+  }
+  for (const at of passed) scopeByNode.set(at, scope);
+  return scope;
+}
+const scopeByNode = new WeakMap<ts.Node, ts.Node | undefined>();
+
 /** Leftmost name of `a.b.c`, whose scope decides what the whole expression means. */
 function rootName(expr: ts.Expression): string | undefined {
   let inner = unwrap(expr);
@@ -129,7 +150,7 @@ function rootName(expr: ts.Expression): string | undefined {
 
 /** Whether the nearest declaration of a name is a parameter, function or variable of the file's own. */
 function isShadowed(call: ts.Node, name: string, names: ReadonlyMap<string, string>): boolean {
-  for (let scope: ts.Node | undefined = call.parent; scope; scope = scope.parent) {
+  for (let scope = scopeAround(call); scope; scope = scopeAround(scope)) {
     const declared = declaredNames(scope);
     if (!declared.has(name)) continue;
     const declaration = declared.get(name);
@@ -161,7 +182,7 @@ export function resolveCallee(ast: ts.SourceFile, call: ts.CallExpression): stri
 
 /** The nearest declaration of a name: a parameter, a variable, or undefined for anything else. */
 export function lookupBinding(at: ts.Node, name: string): "parameter" | ts.VariableDeclaration | undefined {
-  for (let scope: ts.Node | undefined = at.parent; scope; scope = scope.parent) {
+  for (let scope = scopeAround(at); scope; scope = scopeAround(scope)) {
     const declared = declaredNames(scope);
     if (declared.has(name)) return declared.get(name) ?? (ts.isFunctionLike(scope) ? "parameter" : undefined);
   }
