@@ -3,8 +3,8 @@ import ts from "typescript";
 import type { SupportedLanguage } from "./types.js";
 
 /** Reads a text file in the encodings editors write: UTF-8, or UTF-16 with a byte order mark. */
-export function readSource(filePath: string): string {
-  const bytes = fs.readFileSync(filePath);
+export function readSource(location: string): string {
+  const bytes = fs.readFileSync(location);
   if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString("utf16le");
   if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff)
     return Buffer.from(bytes.subarray(2, bytes.length - (bytes.length % 2))).swap16().toString("utf16le");

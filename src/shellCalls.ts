@@ -1,0 +1,87 @@
+import ts from "typescript";
+import { visitAst } from "./ast.js";
+import { constantTexts } from "./constantCommand.js";
+import { resolveCallee } from "./moduleCalls.js";
+
+/** A call that hands text to a command interpreter. */
+export interface ShellCall {
+  call: ts.CallExpression;
+  /** As written in the source, for messages. */
+  callee: string;
+  /** What the shell interprets: the command string, or the command and its arguments. */
+  command: ts.Expression[];
+  /** The interpreter is started by name (`spawn("bash", ["-c", ...])`), not by the API. */
+  explicit: boolean;
+}
+
+const EXEC = /^(?:(?:child_process|child-process-promise|shelljs)\.exec(?:Sync)?|unresolved\.(?:(?:child_process|childProcess|cp)\.)?exec|unresolved\.(?:.*\.)?execSync)$/;
+const SPAWN = /^(?:(?:child_process|child-process-promise|cross-spawn|unresolved)\.(?:.*\.)?(?:spawn|execFile)(?:Sync)?|cross-spawn)$/;
+const INTERPRETER = /^(?:.*[\\/])?(?:(?:ba|z|da|k|a)?sh|cmd|powershell|pwsh)(?:\.exe)?$/i;
+/** The next argument is a program for the interpreter, as in `-c`, `-lc`, `/c` and `-Command`. */
+const PROGRAM_FLAG = /^(?:-\w*c|\/[ck]|-command)$/i;
+
+const callsByFile = new WeakMap<ts.SourceFile, ShellCall[]>();
+
+export function collectShellCalls(ast: ts.SourceFile): ShellCall[] {
+  const known = callsByFile.get(ast);
+  if (known) return known;
+  const found: ShellCall[] = [];
+  visitAst(ast, (node) => {
+    if (!ts.isCallExpression(node) || node.arguments.length === 0) return;
+    const target = resolveCallee(ast, node);
+    if (target === undefined) return;
+    const callee = node.expression.getText(ast);
+    const [first, second] = node.arguments;
+    // An unknown `exec(definition).execute` builds something to run later; it is not a shell.
+    if (target === "unresolved.exec" && ts.isPropertyAccessExpression(node.parent) && node.parent.name.text === "execute") return;
+    if (EXEC.test(target)) found.push({ call: node, callee, command: [first], explicit: false });
+    if (!SPAWN.test(target)) return;
+    const args = second && ts.isArrayLiteralExpression(second) ? [...second.elements] : [];
+    if (node.arguments.some(turnsShellOn)) {
+      const rest = second && !ts.isObjectLiteralExpression(second) && args.length === 0 ? [second] : args;
+      found.push({ call: node, callee, command: [first, ...rest], explicit: false });
+    } else if (constantTexts(ast, first)?.some((name) => INTERPRETER.test(name))) {
+      const flag = args.findIndex((arg) => constantTexts(ast, arg)?.some((text) => PROGRAM_FLAG.test(text)));
+      if (flag !== -1 && flag + 1 < args.length) found.push({ call: node, callee, command: args.slice(flag + 1), explicit: true });
+    }
+  });
+  callsByFile.set(ast, found);
+  return found;
+}
+
+function turnsShellOn(arg: ts.Expression): boolean {
+  return (
+    ts.isObjectLiteralExpression(arg) &&
+    arg.properties.some(
+      (p) =>
+        ts.isPropertyAssignment(p) &&
+        (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
+        p.name.text === "shell" &&
+        (p.initializer.kind === ts.SyntaxKind.TrueKeyword || ts.isStringLiteralLike(p.initializer))
+    )
+  );
+}
+
+/** The shell call a call expression makes, if it makes one. */
+export function shellCallAt(ast: ts.SourceFile, call: ts.CallExpression): ShellCall | undefined {
+  let byNode = shellCallByNode.get(ast);
+  if (!byNode) {
+    byNode = new Map(collectShellCalls(ast).map((shellCall) => [shellCall.call, shellCall]));
+    shellCallByNode.set(ast, byNode);
+  }
+  return byNode.get(call);
+}
+const shellCallByNode = new WeakMap<ts.SourceFile, Map<ts.CallExpression, ShellCall>>();
+
+const FS_SINK =
+  /^(?:fs|fsPromises)\.(?:readFile|readFileSync|writeFile|writeFileSync|createWriteStream|createReadStream|unlink|unlinkSync|rm|rmSync)$/;
+
+/** Whether a call reads, writes or deletes the file its first argument names. */
+export function isFileSystemSink(ast: ts.SourceFile, call: ts.CallExpression): boolean {
+  return FS_SINK.test(call.expression.getText(ast));
+}
+
+/** Whether any part of what the shell interprets is not written out in the source. */
+export function hasVariableCommand(ast: ts.SourceFile, { command }: ShellCall): boolean {
+  return command.some((part) => constantTexts(ast, part) === undefined);
+}

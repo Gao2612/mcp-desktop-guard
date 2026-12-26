@@ -248,7 +248,7 @@
     ],
     "description": "Detects shell-invoking command execution APIs (child_process.exec, execSync, subprocess with shell=True, os.system) prone to command injection from LLM tool arguments.",
     "remediation": "Use argument arrays without a shell (`execFile` / `spawn` with `shell: false` in Node.js, or `subprocess.run([...], shell=False)` in Python) and validate all tool parameters against strict allowlists.",
-    "evaluateHash": "d60cb10eaf8aa4b77f9a529d41ecef5b689e905f7f81aa27510b432b20922079"
+    "evaluateHash": "fc575fc29301953e4230123f7d470fc4c0056824bb105a1f6ce09c3ba9974683"
   },
   {
     "id": "MCP-002",

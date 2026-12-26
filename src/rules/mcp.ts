@@ -1,8 +1,11 @@
-import { onlyDeclaresOnLine, onlySubscribesToEvents } from "../astQueries.js";
-import { isSelfContainedCommand, onlyConstantExecOnLine } from "../constantCommand.js";
+import ts from "typescript";
+import { createAstFinding } from "../ast.js";
+import { onlySubscribesToEvents, parsedCleanly } from "../astQueries.js";
+import { isSelfContainedCommand } from "../constantCommand.js";
 import { isDemoVisitorText } from "../demoData.js";
 import { isPinnedManifestRequest } from "../pinnedDownload.js";
-import { AuditRule } from "../types.js";
+import { collectShellCalls, hasVariableCommand } from "../shellCalls.js";
+import { AuditRule, Finding } from "../types.js";
 import { collectLineMatches } from "./electron.js";
 
 export const mcpRules: AuditRule[] = [
@@ -54,29 +57,34 @@ export const mcpRules: AuditRule[] = [
           "Go exec.Command invokes a shell interpreter (`sh -c` / `cmd /c`); pass executable and argument slices directly without a shell."
         );
       }
-      // A locally defined `exec` helper (const exec = async (...) => ...)
-      // shadows the child_process name; with no child_process import in the
-      // file, bare exec(...) calls are that helper, not shell execution.
-      const fileText = ctx.lines.join("\n");
-      const localExecHelper =
-        /\b(?:const|let|var)\s+exec\s*=|\bfunction\s+exec\s*\(/.test(fileText) &&
-        !/(?:from\s+["'](?:node:)?child_process["']|require\(\s*["'](?:node:)?child_process["'])/.test(fileText);
-      return collectLineMatches(
+      const findings: Finding[] = [];
+      const ast = ctx.ast;
+      const seenLines = new Set<number>();
+      if (ast) {
+        for (const shellCall of collectShellCalls(ast)) {
+          if (!hasVariableCommand(ast, shellCall)) continue;
+          const finding = createAstFinding(
+            ctx,
+            this,
+            ts.isPropertyAccessExpression(shellCall.call.expression) ? shellCall.call.expression.name : shellCall.call,
+            shellCall.explicit
+              ? `Dynamic command passed to a shell started with \`${shellCall.callee}\`; start the program itself and pass its arguments as an array.`
+              : `Dynamic command passed to \`${shellCall.callee}\`; use \`execFile\` or \`spawn\` with \`shell: false\` and explicit argument arrays.`
+          );
+          if (!seenLines.has(finding.line)) findings.push(finding);
+          seenLines.add(finding.line);
+        }
+        if (parsedCleanly(ast)) return findings;
+      }
+      // Code the parser could not make sense of is matched as text.
+      const textMatches = collectLineMatches(
         ctx,
         this,
         /\b(?:exec|execSync)\s*\(\s*(?:`[^`]{0,500}\$\{|[^"'`\s)][^)]{0,500}\+|[^"'`\s)][^,)]*)/,
         "Dynamic command passed to `exec`/`execSync`; use `execFile` or `spawn` with `shell: false` and explicit argument arrays.",
-        (line, idx) =>
-          !(localExecHelper && /\bexec\s*\(/.test(line) && !/\bexecSync\s*\(/.test(line)) &&
-          !/\.exec\s*\(/.test(line) &&
-          // Ignore TypeScript interface/abstract method signatures like `exec(command: string): Promise<...>;`
-          !/^\s*(?:readonly\s+|public\s+|private\s+|protected\s+)?exec\s*\([^)]{0,500}:\s*[^)]{0,500}\)\s*:/.test(line) &&
-          // Ignore wrapper/dispatcher assignments like `execute: exec(def).execute`
-          !/\bexecute\s*:\s*exec\s*\(/.test(line) &&
-          // `async exec(params: {` declares a method of that name; nothing runs here
-          !onlyDeclaresOnLine(ctx.ast, idx, ["exec", "execSync"]) &&
-          !onlyConstantExecOnLine(ctx.ast, idx)
+        (line) => !/\.exec\s*\(/.test(line)
       );
+      return [...findings, ...textMatches.filter((finding) => !seenLines.has(finding.line))];
     }
   },
   {

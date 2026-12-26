@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { visitAst } from "./ast.js";
-import { lineOf, parsedCleanly } from "./astQueries.js";
+import { parsedCleanly } from "./astQueries.js";
 
 /**
  * Whether a command written out in full in the source takes nothing from
@@ -52,21 +52,46 @@ function collectBindings(ast: ts.SourceFile): Bindings {
   return bindings;
 }
 
-/** The text of a string literal, a concatenation of them, or a `const` bound once to either. */
-function constantString(ast: ts.SourceFile, expr: ts.Expression, follow = true): string | undefined {
-  if (ts.isStringLiteralLike(expr)) return expr.text;
-  if (ts.isParenthesizedExpression(expr)) return constantString(ast, expr.expression, follow);
+/**
+ * Every text an expression can have when it is built from literals alone:
+ * strings, numbers in templates, concatenation, a choice between literals, or
+ * a `const` bound once to one of these. Undefined when any part can vary.
+ */
+export function constantTexts(ast: ts.SourceFile, expr: ts.Expression, follow = true): string[] | undefined {
+  if (ts.isStringLiteralLike(expr) || ts.isNumericLiteral(expr)) return [expr.text];
+  if (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr)) return constantTexts(ast, expr.expression, follow);
+  if (ts.isConditionalExpression(expr)) {
+    const yes = constantTexts(ast, expr.whenTrue, follow);
+    const no = yes && constantTexts(ast, expr.whenFalse, follow);
+    return no && [...yes, ...no].slice(0, MAX_VARIANTS);
+  }
+  if (ts.isTemplateExpression(expr)) {
+    let texts: string[] | undefined = [expr.head.text];
+    for (const span of expr.templateSpans) texts = joined(joined(texts, constantTexts(ast, span.expression, follow)), [span.literal.text]);
+    return texts;
+  }
   if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-    const left = constantString(ast, expr.left, follow);
-    const right = left === undefined ? undefined : constantString(ast, expr.right, follow);
-    return right === undefined ? undefined : `${left}${right}`;
+    // Walk down the left side by hand: a long concatenation nests one level per piece.
+    const pieces: ts.Expression[] = [];
+    let left: ts.Expression = expr;
+    for (; ts.isBinaryExpression(left) && left.operatorToken.kind === ts.SyntaxKind.PlusToken; left = left.left) pieces.push(left.right);
+    let texts = constantTexts(ast, left, follow);
+    for (const piece of pieces.reverse()) texts = joined(texts, texts && constantTexts(ast, piece, follow));
+    return texts;
   }
   if (follow && ts.isIdentifier(expr)) {
     const { count, consts } = collectBindings(ast);
     const initializer = consts.get(expr.text);
-    if (initializer && count.get(expr.text) === 1) return constantString(ast, initializer, false);
+    if (initializer && count.get(expr.text) === 1) return constantTexts(ast, initializer, false);
   }
   return undefined;
+}
+
+const MAX_VARIANTS = 64;
+
+function joined(starts: string[] | undefined, ends: string[] | undefined): string[] | undefined {
+  if (!starts || !ends || starts.length * ends.length > MAX_VARIANTS) return undefined;
+  return starts.flatMap((start) => ends.map((end) => `${start}${end}`));
 }
 
 function isLiteral(expr: ts.Expression): boolean {
@@ -90,33 +115,16 @@ function areFixedOptions(expr: ts.Expression): boolean {
 }
 
 /** Whether an exec/execSync/spawn/spawnSync call runs a command that is fixed in the source. */
-export function runsConstantCommand(ast: ts.SourceFile | undefined, call: ts.CallExpression): boolean {
-  if (!ast || !parsedCleanly(ast)) return false;
+export function runsConstantCommand(ast: ts.SourceFile, call: ts.CallExpression): boolean {
+  if (!parsedCleanly(ast)) return false;
   const [first, ...rest] = call.arguments;
-  let command = first && constantString(ast, first);
-  if (command === undefined) return false;
+  let commands = first && constantTexts(ast, first);
   for (const arg of rest) {
     if (ts.isArrayLiteralExpression(arg)) {
-      const words = arg.elements.map((element) => constantString(ast, element));
-      if (words.includes(undefined)) return false;
-      command = [command, ...words].join(" ");
+      for (const element of arg.elements) commands = joined(joined(commands, [" "]), constantTexts(ast, element));
     } else if (!areFixedOptions(arg) && !ts.isArrowFunction(arg) && !ts.isFunctionExpression(arg)) {
       return false;
     }
   }
-  return isSelfContainedCommand(command);
-}
-
-const EXEC_NAMES = new Set(["exec", "execSync"]);
-
-/** Whether every exec/execSync call on a (0-based) line, of which there is one or more, is constant. */
-export function onlyConstantExecOnLine(ast: ts.SourceFile | undefined, line: number): boolean {
-  if (!ast || !parsedCleanly(ast)) return false;
-  const calls: ts.CallExpression[] = [];
-  visitAst(ast, (node) => {
-    if (!ts.isCallExpression(node)) return;
-    const callee = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression;
-    if (ts.isIdentifier(callee) && EXEC_NAMES.has(callee.text) && lineOf(ast, callee) === line) calls.push(node);
-  });
-  return calls.length > 0 && calls.every((call) => runsConstantCommand(ast, call));
+  return commands !== undefined && commands.every(isSelfContainedCommand);
 }

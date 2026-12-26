@@ -1,6 +1,7 @@
 import ts from "typescript";
 import { AuditRule, FileContext, Finding } from "./types.js";
 import { createAstFinding, visitAst } from "./ast.js";
+import { isFileSystemSink, shellCallAt } from "./shellCalls.js";
 
 const SANITIZER_NAMES = new Set([
   "basename",
@@ -11,7 +12,10 @@ const SANITIZER_NAMES = new Set([
   "sanitize",
   "sanitizeHtml",
   "encodeURIComponent",
-  "escapeShellArg"
+  "escapeShellArg",
+  "Number",
+  "parseInt",
+  "parseFloat"
 ]);
 
 const TAINT_PARAM_HINT =
@@ -55,8 +59,26 @@ function findTaintedReference(expr: ts.Expression, tainted: Map<string, string[]
       const hit = findTaintedReference(arg, tainted, sf);
       if (hit) return hit;
     }
+    // `input.trim()` and `[input].join(" ")` still carry the input.
+    if (ts.isPropertyAccessExpression(expr.expression)) return findTaintedReference(expr.expression.expression, tainted, sf);
   }
-  if (ts.isParenthesizedExpression(expr) || ts.isAwaitExpression(expr)) {
+  if (ts.isConditionalExpression(expr)) {
+    return findTaintedReference(expr.whenTrue, tainted, sf) ?? findTaintedReference(expr.whenFalse, tainted, sf);
+  }
+  if (ts.isArrayLiteralExpression(expr)) {
+    for (const element of expr.elements) {
+      const hit = findTaintedReference(ts.isSpreadElement(element) ? element.expression : element, tainted, sf);
+      if (hit) return hit;
+    }
+  }
+  if (
+    ts.isParenthesizedExpression(expr) ||
+    ts.isAwaitExpression(expr) ||
+    ts.isAsExpression(expr) ||
+    ts.isNonNullExpression(expr) ||
+    ts.isTypeAssertionExpression(expr) ||
+    ts.isElementAccessExpression(expr)
+  ) {
     return findTaintedReference(expr.expression, tainted, sf);
   }
   return null;
@@ -116,16 +138,25 @@ function collectFunctionTaintFindings(
       return;
     }
 
+    if (
+      ts.isBinaryExpression(node) &&
+      [ts.SyntaxKind.EqualsToken, ts.SyntaxKind.PlusEqualsToken].includes(node.operatorToken.kind) &&
+      ts.isIdentifier(node.left)
+    ) {
+      const hit = findTaintedReference(node.right, tainted, sf);
+      if (hit) tainted.set(node.left.text, [...hit, node.left.text]);
+      return;
+    }
+
     if (!ts.isCallExpression(node) || node.arguments.length === 0) return;
     const callee = node.expression.getText(sf);
 
     // Sink 1: Shell command execution with tainted argument
-    const isShellExec =
-      /^(?:child_process\.)?(?:exec|execSync)$/.test(callee) ||
-      (/^(?:child_process\.)?spawn(?:Sync)?$/.test(callee) && /shell\s*:\s*true/.test(node.getText(sf)));
-
-    if (isShellExec) {
-      const trace = findTaintedReference(node.arguments[0], tainted, sf);
+    const shellCall = shellCallAt(sf, node);
+    if (shellCall) {
+      const trace = shellCall.command
+        .map((part) => findTaintedReference(part, tainted, sf))
+        .find((hit) => hit !== null);
       if (trace) {
         const taintPath = [...trace, `${callee}(...)`];
         const f = createAstFinding(
@@ -142,10 +173,7 @@ function collectFunctionTaintFindings(
     }
 
     // Sink 2: Filesystem write/read/stream with tainted path variable and no containment guard
-    const isFsSink =
-      /^(?:fs|fsPromises)\.(?:readFile|readFileSync|writeFile|writeFileSync|createWriteStream|createReadStream|unlink|unlinkSync|rm|rmSync)$/.test(
-        callee
-      );
+    const isFsSink = isFileSystemSink(sf, node);
 
     if (isFsSink && !hasPathContainmentGuard) {
       const trace = findTaintedReference(node.arguments[0], tainted, sf);
