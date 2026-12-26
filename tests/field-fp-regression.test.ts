@@ -78,3 +78,29 @@ test("MCP-008 still fires on servers, whatever they are called", () => {
   ])
     assert.equal(scan({ "a.ts": server }, "MCP-008").length, 1, server);
 });
+
+test("TAURI-001 accepts shell:allow-execute with an empty allow list", () => {
+  const empty = { identifier: "default", permissions: ["core:default", { identifier: "shell:allow-execute", allow: [] }] };
+  assert.deepEqual(scan({ "capabilities/a.json": JSON.stringify(empty, null, 2) }, "TAURI-001"), []);
+});
+
+test("TAURI-001 still fires on every other shell:allow-execute grant, on the right line", () => {
+  const empty = { identifier: "shell:allow-execute", allow: [] };
+  const grants: unknown[] = [
+    "shell:allow-execute",
+    { identifier: "shell:allow-execute" },
+    { identifier: "shell:allow-execute", allow: null },
+    { identifier: "shell:allow-execute", deny: [] },
+    { identifier: "shell:allow-execute", allow: [{ name: "sh", cmd: "sh", args: true }] }
+  ];
+  for (const grant of grants) {
+    const text = JSON.stringify({ permissions: [empty, grant] }, null, 2);
+    const wanted = text.split("\n").flatMap((l, i) => (l.includes('"shell:allow-execute"') ? [i + 1] : []))[1];
+    assert.deepEqual(lines(scan({ "capabilities/a.json": text }, "TAURI-001")), [wanted], text);
+  }
+  // Inline capabilities, several capabilities in one file, and files that are not strict JSON.
+  const inline = { app: { security: { capabilities: [{ permissions: ["shell:allow-execute"] }] } } };
+  assert.equal(scan({ "tauri.conf.json": JSON.stringify(inline, null, 2) }, "TAURI-001").length, 1);
+  assert.equal(scan({ "capabilities/a.json": JSON.stringify([{ permissions: [empty] }, { permissions: ["shell:allow-execute"] }]) }, "TAURI-001").length, 1);
+  assert.equal(scan({ "capabilities/a.json": '{ // note\n "permissions": [{ "identifier": "shell:allow-execute", "allow": [] }] }' }, "TAURI-001").length, 1);
+});

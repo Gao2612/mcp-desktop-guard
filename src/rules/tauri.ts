@@ -19,6 +19,36 @@ function findLine(lines: string[], pattern: RegExp): number {
   return 1;
 }
 
+/**
+ * Line of the first `shell:allow-execute` grant that is not limited to an empty
+ * `allow` list, which permits no command at all. Without strict JSON to read
+ * the list from, any mention of the grant counts.
+ */
+function findShellExecuteGrant(ctx: FileContext): number | undefined {
+  const needle = '"shell:allow-execute"';
+  const mentions = ctx.lines.flatMap((line, i) => Array<number>(line.split(needle).length - 1).fill(i + 1));
+  let seen = 0;
+  const visit = (value: unknown, harmless: boolean): number | undefined => {
+    if (value === "shell:allow-execute") {
+      seen += 1;
+      return harmless ? undefined : (mentions[seen - 1] ?? 1);
+    }
+    if (typeof value !== "object" || value === null) return undefined;
+    const allow = Array.isArray(value) ? undefined : (value as Record<string, unknown>).allow;
+    const grantsNothing = Array.isArray(allow) && allow.length === 0;
+    for (const [key, child] of Object.entries(value)) {
+      const line = visit(child, key === "identifier" && grantsNothing);
+      if (line !== undefined) return line;
+    }
+    return undefined;
+  };
+  try {
+    return visit(JSON.parse(ctx.content), false);
+  } catch {
+    return /"shell:allow-execute"\s*(?:,|\])/.test(ctx.content) ? mentions[0] : undefined;
+  }
+}
+
 export const tauriRules: AuditRule[] = [
   {
     id: "TAURI-001",
@@ -54,11 +84,9 @@ export const tauriRules: AuditRule[] = [
         });
       }
 
-      if (
-        /"shell"\s*:\s*\{[^}]*"scope"\s*:\s*true/s.test(ctx.content) ||
-        /"shell:allow-execute"\s*(?:,|\])/.test(ctx.content)
-      ) {
-        const line = findLine(ctx.lines, /"shell:allow-execute"|"scope"\s*:\s*true/);
+      const executeGrant = findShellExecuteGrant(ctx);
+      if (executeGrant !== undefined || /"shell"\s*:\s*\{[^}]*"scope"\s*:\s*true/s.test(ctx.content)) {
+        const line = executeGrant ?? findLine(ctx.lines, /"scope"\s*:\s*true/);
         findings.push({
           ruleId: this.id,
           title: this.title,

@@ -480,7 +480,7 @@
     ],
     "description": "Detects dangerous Tauri desktop AI client configurations: `dangerousRemoteDomainIpcAccess`, wildcard `shell:allow-execute` without command allowlists, or `shell.scope: true`.",
     "remediation": "Remove `dangerousRemoteDomainIpcAccess` and restrict Tauri shell capabilities to explicit, non-wildcard binary allowlists.",
-    "evaluateHash": "07ce85876aed5e1dca8ffd2325fa7357c050d658559d8bba59c084a15f4cf3cf"
+    "evaluateHash": "04e6c185d416df450a721aec9a715eceaff56c9322b1a28b6cd11a009df980c7"
   },
   {
     "id": "TAURI-002",
