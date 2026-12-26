@@ -9,11 +9,11 @@ const REPO_ROOT = path.resolve(process.cwd());
 const VULNERABLE_DIR = path.join(REPO_ROOT, "fixtures", "vulnerable");
 const SAFE_DIR = path.join(REPO_ROOT, "fixtures", "safe");
 
-test("all 29 built-in rules fire on vulnerable fixtures", () => {
+test("all 30 built-in rules fire on vulnerable fixtures", () => {
   const result = scanDirectory({ targetDir: VULNERABLE_DIR });
   const firedRuleIds = new Set(result.findings.map((f) => f.ruleId));
 
-  assert.equal(ALL_RULES.length, 29);
+  assert.equal(ALL_RULES.length, 30);
   for (const rule of ALL_RULES) {
     assert.ok(
       firedRuleIds.has(rule.id),

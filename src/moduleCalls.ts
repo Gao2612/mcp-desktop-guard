@@ -102,7 +102,7 @@ type Declared = Map<string, ts.VariableDeclaration | undefined>;
 const declaredByScope = new WeakMap<ts.Node, Declared>();
 
 /** Names a function's parameters or a block's statements declare, with the variable declaration when there is one. */
-export function declaredNames(scope: ts.Node): Declared {
+function declaredNames(scope: ts.Node): Declared {
   const known = declaredByScope.get(scope);
   if (known) return known;
   const declared: Declared = new Map();
@@ -157,4 +157,23 @@ export function resolveCallee(ast: ts.SourceFile, call: ts.CallExpression): stri
   if (ts.isPropertyAccessExpression(callee) && root !== undefined && !names.has(root))
     return `unresolved.${callee.getText(ast)}`;
   return undefined;
+}
+
+/** The nearest declaration of a name: a parameter, a variable, or undefined for anything else. */
+export function lookupBinding(at: ts.Node, name: string): "parameter" | ts.VariableDeclaration | undefined {
+  for (let scope: ts.Node | undefined = at.parent; scope; scope = scope.parent) {
+    const declared = declaredNames(scope);
+    if (declared.has(name)) return declared.get(name) ?? (ts.isFunctionLike(scope) ? "parameter" : undefined);
+  }
+  return undefined;
+}
+
+/** What an expression refers to, as `module.member`; also for modules that are global, such as `process`. */
+export function resolveName(ast: ts.SourceFile, expr: ts.Expression): string | undefined {
+  const inner = unwrap(expr);
+  if (!ts.isIdentifier(inner) && !ts.isPropertyAccessExpression(inner) && !ts.isElementAccessExpression(inner)) return undefined;
+  const names = collectOrigins(ast);
+  const root = rootName(inner);
+  if (root === undefined || isShadowed(expr, root, names)) return undefined;
+  return originOf(inner, names) ?? (names.has(root) ? undefined : inner.getText(ast));
 }

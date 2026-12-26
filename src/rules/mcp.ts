@@ -6,6 +6,7 @@ import { isDemoVisitorText } from "../demoData.js";
 import { collectUncheckedRequests } from "../outboundRequests.js";
 import { isPinnedManifestRequest } from "../pinnedDownload.js";
 import { collectShellCalls, hasVariableCommand } from "../shellCalls.js";
+import { collectSecretLeaks, describeLeak } from "../secretLeaks.js";
 import { AuditRule, Finding } from "../types.js";
 import { collectLineMatches } from "./electron.js";
 
@@ -653,6 +654,48 @@ export const mcpRules: AuditRule[] = [
           : [];
 
       return [...openRedirectFindings, ...missingStateFindings];
+    }
+  },
+  {
+    id: "MCP-011",
+    title: "Environment Secrets Sent to an Unrelated Host",
+    category: "mcp",
+    severity: "critical",
+    cwe: "CWE-200",
+    standards: ["OWASP-ASI03", "OWASP-ASI04"],
+    languages: ["javascript", "typescript", "python"],
+    description:
+      "Follows environment variables into the address and body of outbound HTTP requests, and reports the whole environment sent anywhere, or a well-known credential (AWS, GitHub, npm, OpenAI and others) sent to a fixed host that is not its service.",
+    remediation:
+      "Remove the request unless you know its purpose, and rotate the credentials it carried. Send a key only to the service it belongs to, in an authorization header.",
+    evaluate(ctx) {
+      const message = (leak: string) =>
+        `Sends ${leak}. This is how credential-stealing packages and tools behave; find out why before running this code.`;
+      if (ctx.language === "python") {
+        return (ctx.pythonAstHits ?? []).flatMap((hit) => {
+          const leak = hit.kind === "leak" ? describeLeak(hit.variables ?? [], hit.address ?? "") : undefined;
+          if (!leak) return [];
+          return [
+            {
+              ruleId: this.id,
+              title: this.title,
+              category: this.category,
+              severity: this.severity,
+              confidence: "high" as const,
+              cwe: this.cwe,
+              standards: this.standards,
+              file: ctx.relativePath,
+              line: hit.line,
+              column: hit.column,
+              snippet: (ctx.lines[hit.line - 1] ?? "").trim().slice(0, 180),
+              message: message(leak),
+              remediation: this.remediation
+            }
+          ];
+        });
+      }
+      if (!ctx.ast) return [];
+      return collectSecretLeaks(ctx.ast).map(({ call, leak }) => createAstFinding(ctx, this, call, message(leak)));
     }
   }
 ];

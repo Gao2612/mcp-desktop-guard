@@ -1,9 +1,9 @@
 import ts from "typescript";
 import { visitAst } from "./ast.js";
-import { declaredNames, resolveCallee, unwrap } from "./moduleCalls.js";
+import { lookupBinding, resolveCallee, unwrap } from "./moduleCalls.js";
 
 const VERB = String.raw`(?:\.(?:get|post|put|patch|delete|del|head|options|request|stream|fetch))?`;
-const CLIENT = new RegExp(
+export const HTTP_CLIENT = new RegExp(
   String.raw`^(?:https?\.(?:get|request)|(?:axios|got|node-fetch|cross-fetch|undici|superagent|needle|request|ky)${VERB}|unresolved\.(?:fetch|globalThis\.fetch|(?:axios|got)${VERB}))$`
 );
 
@@ -25,7 +25,7 @@ export function collectUncheckedRequests(ast: ts.SourceFile, inBrowser: boolean)
   visitAst(ast, (node) => {
     if (!ts.isCallExpression(node) || node.arguments.length === 0) return;
     const target = resolveCallee(ast, node);
-    if (target === undefined || !CLIENT.test(target)) return;
+    if (target === undefined || !HTTP_CLIENT.test(target)) return;
     if (inBrowser && target.startsWith("unresolved.")) return;
     const controls = destinations(node.arguments[0]).map((expr) => callerControl(expr, 0));
     // Browser and desktop code passes addresses to plain fetch() between its own helpers all the time.
@@ -127,26 +127,17 @@ function isInputObject(expr: ts.Expression, depth: number): boolean {
     return isInputObject(inner.expression, depth + 1);
   }
   if (!ts.isIdentifier(inner)) return false;
-  const binding = lookup(inner, inner.text);
+  const binding = lookupBinding(inner, inner.text);
   if (binding === "parameter") return INPUT_OBJECT.test(inner.text);
   return binding?.initializer !== undefined && ts.isIdentifier(binding.name) && isInputObject(binding.initializer, depth + 1);
 }
 
 function controlOfName(at: ts.Node, name: string, depth: number): Control {
-  const binding = lookup(at, name);
+  const binding = lookupBinding(at, name);
   if (binding === "parameter") return URL_NAME.test(name) && !CONFIGURED_URL.test(name) ? "name" : undefined;
   if (!binding?.initializer) return undefined;
   if (ts.isIdentifier(binding.name)) return callerControl(binding.initializer, depth + 1);
   return isInputObject(binding.initializer, depth + 1) ? "input" : undefined;
-}
-
-/** The nearest declaration of a name: a parameter, a variable, or undefined for anything else. */
-function lookup(at: ts.Node, name: string): "parameter" | ts.VariableDeclaration | undefined {
-  for (let scope: ts.Node | undefined = at.parent; scope; scope = scope.parent) {
-    const declared = declaredNames(scope);
-    if (declared.has(name)) return declared.get(name) ?? (ts.isFunctionLike(scope) ? "parameter" : undefined);
-  }
-  return undefined;
 }
 
 function outermostFunction(node: ts.Node): ts.Node {
