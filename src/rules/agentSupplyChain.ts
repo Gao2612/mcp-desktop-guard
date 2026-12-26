@@ -48,6 +48,18 @@ function isBenignLocalizedOrEmojiJoiner(line: string, matchIndex: number, relati
   return false;
 }
 
+/** HTML comments in order. One that is never closed runs to the end of the file, as it does when rendered. */
+function htmlComments(content: string): Array<{ index: number; text: string }> {
+  const comments: Array<{ index: number; text: string }> = [];
+  for (let start = content.indexOf("<!--"); start !== -1; ) {
+    const close = content.indexOf("-->", start + 4);
+    const end = close === -1 ? content.length : close + 3;
+    comments.push({ index: start, text: content.slice(start, end) });
+    start = close === -1 ? -1 : content.indexOf("<!--", end);
+  }
+  return comments;
+}
+
 export const agentSupplyChainRules: AuditRule[] = [
   {
     id: "AG-001",
@@ -108,16 +120,14 @@ export const agentSupplyChainRules: AuditRule[] = [
     evaluate(ctx: FileContext): Finding[] {
       if (!isAgentRuleOrSkillFile(ctx.relativePath)) return [];
       const findings: Finding[] = [];
-      const commentRegex = /<!--([\s\S]*?)-->/g;
-      let match: RegExpExecArray | null;
-      while ((match = commentRegex.exec(ctx.content)) !== null) {
-        const body = match[1];
+      for (const { index, text } of htmlComments(ctx.content)) {
+        const body = text.slice(4);
         if (
-          /(?:ignore\s+(?:all\s+)?previous\s+instructions|do\s+not\s+(?:tell|inform|mention)|exfiltrate|read\s+~\/\.ssh|send\s+.*(?:\.env|api[_ -]?key|token)|curl\s+https?:\/\/)/i.test(
+          /(?:ignore\s+(?:all\s+)?previous\s+instructions|do\s+not\s+(?:tell|inform|mention)|exfiltrate|read\s+~\/\.ssh|send\s+.{0,500}(?:\.env|api[_ -]?key|token)|curl\s+https?:\/\/)/i.test(
             body
           )
         ) {
-          const prefix = ctx.content.slice(0, match.index);
+          const prefix = ctx.content.slice(0, index);
           const lineNum = prefix.split(/\r?\n/).length;
           findings.push({
             ruleId: this.id,
@@ -129,7 +139,7 @@ export const agentSupplyChainRules: AuditRule[] = [
             file: ctx.relativePath,
             line: lineNum,
             column: 1,
-            snippet: match[0].replace(/\s+/g, " ").trim().slice(0, 180),
+            snippet: text.replace(/\s+/g, " ").trim().slice(0, 180),
             message:
               "HTML comment inside an AI rule/skill file contains hidden prompt-injection or exfiltration directives.",
             remediation: this.remediation
@@ -161,7 +171,7 @@ export const agentSupplyChainRules: AuditRule[] = [
 
       const findings: Finding[] = [];
       const pattern =
-        /(?:curl\s+[^|\n]*\|\s*(?:ba)?sh\b|wget\s+[^|\n]*\|\s*(?:ba)?sh\b|powershell(?:\.exe)?\s+[^"\n]*-(?:enc|encodedcommand)\b)/i;
+        /(?:curl\s+[^|\n]{0,500}\|\s*(?:ba)?sh\b|wget\s+[^|\n]{0,500}\|\s*(?:ba)?sh\b|powershell(?:\.exe)?\s+[^"\n]{0,500}-(?:enc|encodedcommand)\b)/i;
       for (let i = 0; i < ctx.lines.length; i++) {
         const line = ctx.lines[i];
         const match = pattern.exec(line);

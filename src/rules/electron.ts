@@ -220,7 +220,7 @@ export const electronRules: AuditRule[] = [
       const patterns = [
         /NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*["']0["']/,
         /appendSwitch\s*\(\s*["']ignore-certificate-errors["']/,
-        /setCertificateVerifyProc\s*\([^)]*=>\s*callback\s*\(\s*0\s*\)/
+        /setCertificateVerifyProc\s*\([^)]{0,500}=>\s*callback\s*\(\s*0\s*\)/
       ];
       for (const pattern of patterns) {
         findings.push(
@@ -251,7 +251,7 @@ export const electronRules: AuditRule[] = [
       return collectLineMatches(
         ctx,
         this,
-        /\bshell\.openExternal\s*\(\s*(?!["']https?:\/\/)[^)]+\)/,
+        /\bshell\.openExternal\s*\(\s*(?!["']https?:\/\/)[^)]{1,500}\)/,
         "Dynamic argument passed to `shell.openExternal()` without visible protocol allowlist validation.",
         (_line, idx, context) => {
           const windowStart = Math.max(0, idx - 6);

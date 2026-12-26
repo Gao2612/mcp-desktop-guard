@@ -143,6 +143,29 @@ function isExcludedByDefault(entryName: string): boolean {
   return DEFAULT_EXCLUDES.has(entryName) || /\.min\.(?:js|mjs|cjs)$/i.test(entryName);
 }
 
+/**
+ * What a symbolic link means for coverage. Links are not followed out of the
+ * target; one that leads to a directory or source file the scan does not visit
+ * is reported as unread. A link that gives a file inside the target a source
+ * extension its own name lacks is scanned under the link's name.
+ */
+function inspectLink(rootDir: string, linkPath: string): "covered" | "scan" | "unread" {
+  let real: string;
+  let isDirectory: boolean;
+  try {
+    real = fs.realpathSync(linkPath);
+    isDirectory = fs.statSync(real).isDirectory();
+  } catch {
+    return "covered"; // Dangling: there is nothing to read.
+  }
+  const language = detectLanguage(linkPath);
+  if (!isDirectory && language === null && detectLanguage(real) === null) return "covered";
+  const relative = path.relative(fs.realpathSync(rootDir), real);
+  const segments = relative.split(path.sep);
+  if (segments[0] === ".." || path.isAbsolute(relative) || segments.some(isExcludedByDefault)) return "unread";
+  return !isDirectory && language !== null && detectLanguage(real) === null ? "scan" : "covered";
+}
+
 function collectFiles(
   rootDir: string,
   currentDir: string,
@@ -177,6 +200,10 @@ function collectFiles(
       } else {
         unread.add(fullPath, relativePosix);
       }
+    } else if (entry.isSymbolicLink()) {
+      const link = inspectLink(rootDir, fullPath);
+      if (link === "scan") acc.push(fullPath);
+      else if (link === "unread") skippedFiles.push({ file: relativePosix, reason: "symlink", sourceCode: true });
     }
   }
 }

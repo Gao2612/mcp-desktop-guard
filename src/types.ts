@@ -109,8 +109,11 @@ export interface ScanSummary {
 /** A file in a supported language, or a directory, that was found but not (fully) read. */
 export interface SkippedFile {
   file: string;
-  /** `too-complex`: nested too deeply for some rules; the others did run. */
-  reason: "too-large" | "unreadable" | "too-complex";
+  /**
+   * `symlink`: points at code outside the target or in an excluded directory.
+   * `too-complex`: nested too deeply for some rules; the others did run.
+   */
+  reason: "symlink" | "too-large" | "unreadable" | "too-complex";
   /** Source code (as opposed to data or docs) withholds the grade when skipped. */
   sourceCode: boolean;
 }

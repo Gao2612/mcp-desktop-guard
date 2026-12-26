@@ -90,3 +90,43 @@ test("a directory that cannot be read is named and withholds the grade", { skip:
     }
   });
 });
+
+test("symbolic links to code outside the scan are named and withhold the grade", { skip: process.platform === "win32" }, () => {
+  withTarget({ "outside/tool.ts": SHELL_TOOL, "outside/notes.txt": "hi", "repo/ok.ts": "export const a = 1;\n", "repo/dist/x.js": SHELL_TOOL }, (dir) => {
+    const repo = path.join(dir, "repo");
+    const scan = () => scanDirectory({ targetDir: repo });
+    fs.symlinkSync(path.join(dir, "outside", "notes.txt"), path.join(repo, "notes.txt"));
+    fs.symlinkSync("ok.ts", path.join(repo, "same.ts"));
+    fs.symlinkSync("missing.ts", path.join(repo, "dangling.ts"));
+    fs.symlinkSync(".", path.join(repo, "loop"));
+    assert.deepEqual(scan().skippedFiles, []);
+    assert.equal(scan().summary.securityScore, 100);
+
+    for (const [name, target] of [["tool.ts", "../outside/tool.ts"], ["lib", "../outside"], ["built.js", "dist/x.js"]]) {
+      fs.symlinkSync(target, path.join(repo, name));
+      const result = scan();
+      assert.deepEqual(result.skippedFiles, [{ file: name, reason: "symlink", sourceCode: true }]);
+      assert.equal(result.summary.grade, "N/A");
+      assert.equal(result.summary.totalFilesScanned, 1);
+      fs.unlinkSync(path.join(repo, name));
+    }
+    assert.deepEqual(scanDirectory({ targetDir: repo, exclude: ["lib"] }).skippedFiles, []);
+
+    fs.writeFileSync(path.join(repo, "tool.txt"), SHELL_TOOL);
+    fs.symlinkSync("tool.txt", path.join(repo, "tool.ts"));
+    assert.ok(found(scan()).includes("MCP-001:tool.ts:2"));
+  });
+});
+
+test("a long hostile line does not stall the scan", () => {
+  const units = ["console.log(apiKey,", "before using this tool ", "<!--", ".listen(", "getenv(", "const {", "exec(a+"];
+  const files = Object.fromEntries(
+    units.flatMap((unit, i) => [["ts"], ["md"], ["py"]].map(([ext]) => [`${ext}${i}/CLAUDE.${ext}`, unit.repeat(300_000 / unit.length)]))
+  );
+  withTarget({ ...files, "tool.ts": SHELL_TOOL }, (dir) => {
+    const started = Date.now();
+    assert.ok(found(scanDirectory({ targetDir: dir })).includes("MCP-001:tool.ts:2"));
+    // Minutes before the patterns were bounded; a few seconds now, with room for slow machines.
+    assert.ok(Date.now() - started < 40_000, `took ${Date.now() - started} ms`);
+  });
+});

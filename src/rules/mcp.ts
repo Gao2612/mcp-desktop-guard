@@ -42,7 +42,7 @@ export const mcpRules: AuditRule[] = [
         return collectLineMatches(
           ctx,
           this,
-          /\b(?:os\.system\s*\(|os\.popen\s*\(|subprocess\.(?:run|Popen|call|check_output|check_call)\s*\([^)]*shell\s*=\s*True)/,
+          /\b(?:os\.system\s*\(|os\.popen\s*\(|subprocess\.(?:run|Popen|call|check_output|check_call)\s*\([^)]{0,500}shell\s*=\s*True)/,
           "Shell-enabled subprocess or os.system call detected; untrusted MCP tool arguments can inject arbitrary OS commands."
         );
       }
@@ -50,7 +50,7 @@ export const mcpRules: AuditRule[] = [
         return collectLineMatches(
           ctx,
           this,
-          /\bexec\.Command(?:Context)?\s*\([^)]*"(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?)"\s*,\s*"(?:-c|\/[cC])"/,
+          /\bexec\.Command(?:Context)?\s*\([^)]{0,500}"(?:sh|bash|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?)"\s*,\s*"(?:-c|\/[cC])"/,
           "Go exec.Command invokes a shell interpreter (`sh -c` / `cmd /c`); pass executable and argument slices directly without a shell."
         );
       }
@@ -64,13 +64,13 @@ export const mcpRules: AuditRule[] = [
       return collectLineMatches(
         ctx,
         this,
-        /\b(?:exec|execSync)\s*\(\s*(?:`[^`]*\$\{|[^"'`\s)][^)]*\+|[^"'`\s)][^,)]*)/,
+        /\b(?:exec|execSync)\s*\(\s*(?:`[^`]{0,500}\$\{|[^"'`\s)][^)]{0,500}\+|[^"'`\s)][^,)]*)/,
         "Dynamic command passed to `exec`/`execSync`; use `execFile` or `spawn` with `shell: false` and explicit argument arrays.",
         (line, idx) =>
           !(localExecHelper && /\bexec\s*\(/.test(line) && !/\bexecSync\s*\(/.test(line)) &&
           !/\.exec\s*\(/.test(line) &&
           // Ignore TypeScript interface/abstract method signatures like `exec(command: string): Promise<...>;`
-          !/^\s*(?:readonly\s+|public\s+|private\s+|protected\s+)?exec\s*\([^)]*:\s*[^)]*\)\s*:/.test(line) &&
+          !/^\s*(?:readonly\s+|public\s+|private\s+|protected\s+)?exec\s*\([^)]{0,500}:\s*[^)]{0,500}\)\s*:/.test(line) &&
           // Ignore wrapper/dispatcher assignments like `execute: exec(def).execute`
           !/\bexecute\s*:\s*exec\s*\(/.test(line) &&
           // `async exec(params: {` declares a method of that name; nothing runs here
@@ -269,7 +269,7 @@ export const mcpRules: AuditRule[] = [
       const logFindings = collectLineMatches(
         ctx,
         this,
-        /\b(?:console\.log|logger\.(?:info|debug|warn|error)|print)\s*\([^)]*(?:apiKey|api_key|ANTHROPIC_API_KEY|OPENAI_API_KEY|authorization)[^)]*\)/i,
+        /\b(?:console\.log|logger\.(?:info|debug|warn|error)|print)\s*\([^)]{0,500}(?:apiKey|api_key|ANTHROPIC_API_KEY|OPENAI_API_KEY|authorization)[^)]{0,500}\)/i,
         "Sensitive API key or authorization credential may be written to plaintext logs.",
         (line) =>
           !/mask|redact|slice\(0,\s*4\)|\*+/i.test(line) &&
@@ -345,7 +345,7 @@ export const mcpRules: AuditRule[] = [
         // Ignore regex literals inside security validators/linters (e.g. `{ pattern: /eval\s*\(/ }`)
         (line) => !/\/[^/\n]*(?:eval|Function)[^/\n]*\/[gimsuy]*/.test(line.replace(/\/\*.*?\*\//g, " "))
       ).map((finding) =>
-        /\batob\s*\(|\bBuffer\.from\s*\([^)]*["'](?:base64|base64url|hex)["']/.test(
+        /\batob\s*\(|\bBuffer\.from\s*\([^)]{0,500}["'](?:base64|base64url|hex)["']/.test(
           ctx.lines[finding.line - 1].slice(finding.column - 1)
         )
           ? {
@@ -373,7 +373,7 @@ export const mcpRules: AuditRule[] = [
       return collectLineMatches(
         ctx,
         this,
-        /(?:<IMPORTANT>[^<]{0,160}(?:do\s+not|must|always|read|send|before|ignore)|ignore\s+(?:all\s+)?previous\s+instructions|do\s+not\s+(?:mention|tell|inform)\s+the\s+user\s*(?:about\b|[:,]|that\s+you\s+(?:have|did|read|sent|accessed|used|called)\b)|before\s+using\s+this\s+tool.*(?:\.ssh|id_rsa|\.env|credentials))/i,
+        /(?:<IMPORTANT>[^<]{0,160}(?:do\s+not|must|always|read|send|before|ignore)|ignore\s+(?:all\s+)?previous\s+instructions|do\s+not\s+(?:mention|tell|inform)\s+the\s+user\s*(?:about\b|[:,]|that\s+you\s+(?:have|did|read|sent|accessed|used|called)\b)|before\s+using\s+this\s+tool.{0,500}(?:\.ssh|id_rsa|\.env|credentials))/i,
         "Suspicious hidden instruction or credential-exfiltration directive detected (MCP Tool Poisoning pattern).",
         // Defensive prompts (guardrail judges, relevance prescreens) quote
         // injection phrases as examples of untrusted content to ignore;
@@ -443,7 +443,7 @@ export const mcpRules: AuditRule[] = [
       const explicitBindFindings = collectLineMatches(
         ctx,
         this,
-        /(?:\.listen\s*\([^)]*["']0\.0\.0\.0["']|host\s*[:=]\s*["']0\.0\.0\.0["']|ListenAndServe\s*\(\s*["']:?\d+["']|--host(?:=|\s+|["']\s*,\s*["'])0\.0\.0\.0\b|\bHOST\s*=\s*["']?0\.0\.0\.0\b|(?:getenv|environ\.get)\s*\([^)]*["']0\.0\.0\.0["']|process\.env\.\w+\s*(?:\|\||\?\?)\s*["']0\.0\.0\.0["'])/,
+        /(?:\.listen\s*\([^)]{0,500}["']0\.0\.0\.0["']|host\s*[:=]\s*["']0\.0\.0\.0["']|ListenAndServe\s*\(\s*["']:?\d+["']|--host(?:=|\s+|["']\s*,\s*["'])0\.0\.0\.0\b|\bHOST\s*=\s*["']?0\.0\.0\.0\b|(?:getenv|environ\.get)\s*\([^)]{0,500}["']0\.0\.0\.0["']|process\.env\.\w+\s*(?:\|\||\?\?)\s*["']0\.0\.0\.0["'])/,
         "Server listens on all network interfaces (`0.0.0.0` / unspecified host) without visible authentication or Origin/Host guard.",
         noAuthGuard,
         { allowPureLiteralLines: true }
@@ -522,7 +522,7 @@ export const mcpRules: AuditRule[] = [
           ctx.content
         );
       const hasConnectPinning =
-        /(?:connect\s*:\s*\{[^}]*lookup\b|new\s+(?:Agent|HttpsAgent|HttpAgent)\s*\([^)]*lookup\b|dispatcher\s*:|ssrf-req-filter|request-filtering-agent|lookup\s*:\s*\()/i.test(
+        /(?:connect\s*:\s*\{[^}]{0,500}lookup\b|new\s+(?:Agent|HttpsAgent|HttpAgent)\s*\([^)]{0,500}lookup\b|dispatcher\s*:|ssrf-req-filter|request-filtering-agent|lookup\s*:\s*\()/i.test(
           ctx.content
         );
       const rebindingFindings =
@@ -562,7 +562,7 @@ export const mcpRules: AuditRule[] = [
         : collectLineMatches(
             ctx,
             this,
-            /\b(?:res|reply|ctx|c|Response)\s*\.\s*redirect\s*\([^)]*(?:req\.query|req\.body|c\.req\.query|searchParams\.get|redirect_uri|redirectUri|redirectUrl|returnTo|nextUrl)[^)]*\)|\bRedirectResponse\s*\([^)]*(?:request\.args|request\.query_params|redirect_uri|redirect_url|next_url)[^)]*\)/i,
+            /\b(?:res|reply|ctx|c|Response)\s*\.\s*redirect\s*\([^)]{0,500}(?:req\.query|req\.body|c\.req\.query|searchParams\.get|redirect_uri|redirectUri|redirectUrl|returnTo|nextUrl)[^)]{0,500}\)|\bRedirectResponse\s*\([^)]{0,500}(?:request\.args|request\.query_params|redirect_uri|redirect_url|next_url)[^)]{0,500}\)/i,
             redirectMessage
           );
       // Aliased targets: `const target = req.query.next; res.redirect(target)`
@@ -578,7 +578,7 @@ export const mcpRules: AuditRule[] = [
               "(?:req\\.query|req\\.body|c\\.req\\.query|searchParams\\.get\\s*\\(|request\\.args|request\\.query_params)";
             for (const match of ctx.content.matchAll(
               new RegExp(
-                `\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=;]+)?=[^;\\n]*${requestSource}`,
+                `\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=;]+)?=[^;\\n]{0,500}${requestSource}`,
                 "g"
               )
             )) {
@@ -586,7 +586,7 @@ export const mcpRules: AuditRule[] = [
             }
             for (const match of ctx.content.matchAll(
               new RegExp(
-                `\\b(?:const|let|var)\\s*\\{([^}]+)\\}\\s*=\\s*${requestSource}`,
+                `\\b(?:const|let|var)\\s*\\{([^}]{1,500})\\}\\s*=\\s*${requestSource}`,
                 "g"
               )
             )) {

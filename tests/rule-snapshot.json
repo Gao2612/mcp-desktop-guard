@@ -35,7 +35,7 @@
     ],
     "description": "Detects imperative prompt-injection or credential-exfiltration directives concealed inside HTML comments (`<!-- ... -->`) in AI agent rules or skill files.",
     "remediation": "Remove hidden HTML comments containing behavioral instructions from `CLAUDE.md`, `AGENTS.md`, `SKILL.md`, and `.cursorrules` files.",
-    "evaluateHash": "20d1e8838ec5e800cb48ea6cbe27a061cbd2d478b6dca0ba29605518c1a72dda"
+    "evaluateHash": "a4c73428169af58322b93a857f457c74909cda93d5ed99eb6b8d645aa482d48a"
   },
   {
     "id": "AG-003",
@@ -53,7 +53,7 @@
     ],
     "description": "Detects remote script pipe-to-shell commands (`curl | sh`, `wget | bash`, encoded PowerShell) inside AI agent hook configurations or skill instructions.",
     "remediation": "Never pipe remote scripts directly into a shell inside agent hooks; vendor audited local scripts with pinned checksums instead.",
-    "evaluateHash": "b43e1011567778c26fa295551759bb76b0310a041316888ee84c8af58eec5526"
+    "evaluateHash": "b581f76aaeb2c0b8a1aa48af5888782fa04a3d19f493a81e35f43c212dca51db"
   },
   {
     "id": "CFG-001",
@@ -173,7 +173,7 @@
     ],
     "description": "Detects disabling TLS certificate verification or permitting insecure HTTP content inside HTTPS Electron views, resolving intra-file boolean constants for `allowRunningInsecureContent` like EL-001/EL-002.",
     "remediation": "Never globally bypass TLS certificate errors or set NODE_TLS_REJECT_UNAUTHORIZED='0'. Pin or trust specific enterprise CA certificates instead.",
-    "evaluateHash": "91f0b92f31beeb4cca81adf56baf81c38e456b18475b1de4623541421647fe05"
+    "evaluateHash": "066bb0ad0443226564d6260d484dfe2f739613364b3d6a546d5b3430592d6c8d"
   },
   {
     "id": "EL-004",
@@ -191,7 +191,7 @@
     ],
     "description": "Detects calls to shell.openExternal() with dynamic arguments where no explicit http/https protocol allowlist is visible nearby.",
     "remediation": "Parse the URL with `new URL(input)` and strictly allow only `https:` (or `http:`) before calling `shell.openExternal()`, rejecting `file:`, `smb:`, `ms-msdt:`, etc.",
-    "evaluateHash": "9fc143c660906ebb687e5cd258e9a97ef457b0a2c8d10c4a07861379946fe81e"
+    "evaluateHash": "78eebab0a532c1071c934074df7a2b330611e6bd951796a78d287a7856b20994"
   },
   {
     "id": "EL-005",
@@ -248,7 +248,7 @@
     ],
     "description": "Detects shell-invoking command execution APIs (child_process.exec, execSync, subprocess with shell=True, os.system) prone to command injection from LLM tool arguments.",
     "remediation": "Use argument arrays without a shell (`execFile` / `spawn` with `shell: false` in Node.js, or `subprocess.run([...], shell=False)` in Python) and validate all tool parameters against strict allowlists.",
-    "evaluateHash": "7f76f73c0b166e0eaff3b81047e6f39a2cad1c2a1f9e6cc47b5da6b75f0ac04b"
+    "evaluateHash": "d60cb10eaf8aa4b77f9a529d41ecef5b689e905f7f81aa27510b432b20922079"
   },
   {
     "id": "MCP-002",
@@ -307,7 +307,7 @@
     ],
     "description": "Detects hardcoded API keys (Anthropic, OpenAI, GitHub tokens) or plaintext logging of API keys/authorization tokens.",
     "remediation": "Store secrets in OS keychains or environment variables, never commit provider keys to source, and mask tokens before logging or returning diagnostics to LLM context.",
-    "evaluateHash": "38d791cf59efffb8ec98ee33d9b1d7c954650f931f8bb4c04ca6e7278af2c572"
+    "evaluateHash": "79d42b535d17747c0ce6ccd613a93163a1ee040e22ff150df878e040e278b392"
   },
   {
     "id": "MCP-005",
@@ -326,7 +326,7 @@
     ],
     "description": "Detects eval(), new Function(), or Python exec() calls that allow prompt-injected or untrusted payloads to execute arbitrary code.",
     "remediation": "Replace `eval`/`exec`/`new Function` with safe parsers (e.g., `JSON.parse`, `ast.literal_eval`) or an isolated sandbox runtime.",
-    "evaluateHash": "73cccdb0f838a680427b40bc780a63275d3153fe07ae2062938455fe5c6f39f0"
+    "evaluateHash": "56a888aa1dd1bd00396cbe46eef10d6159deee7672e5977090fcda6207e1c367"
   },
   {
     "id": "MCP-006",
@@ -346,7 +346,7 @@
     ],
     "description": "Detects hidden prompt-injection patterns inside MCP tool metadata or descriptions (e.g., hidden imperative tag directives, concealing actions from users, or instructing agents to exfiltrate ~/.ssh or .env files).",
     "remediation": "Audit and strip imperative hidden instructions from MCP tool descriptions and pin trusted MCP server digests/versions before enabling them.",
-    "evaluateHash": "656b69d5f3cadc0f5d874f20d7dce5cc6cd0513ee0e1ad4a25dedf3773e6ac06"
+    "evaluateHash": "79a073b2bc809bca1ca6440726b567d63f049e4eb90ce75918c4d8e59407b43b"
   },
   {
     "id": "MCP-007",
@@ -390,7 +390,7 @@
     ],
     "description": "Detects remote Streamable HTTP / SSE MCP servers binding directly to 0.0.0.0 (in code, Dockerfile/compose/startup arguments, or an env-var default) or listening with no host specified, without visible authentication/origin checks, or enabling wildcard CORS (`*`) alongside `credentials: true`. Escalates to critical when the same file also exposes a code-execution tool surface (the CVE-2026-155815 pattern: unauthenticated run_python_code reachable by anyone who can reach the port).",
     "remediation": "Bind local MCP servers strictly to `127.0.0.1` (including Dockerfile/compose defaults and env-var fallbacks), enforce OAuth/Bearer authentication and Origin/Host validation (anti-DNS-rebinding) for remote transports, and never pair wildcard CORS with `credentials: true`.",
-    "evaluateHash": "b4cf932e8df1c30819807e83fc4da2bfa9be4b047a83d69a4b1e30c9db365389"
+    "evaluateHash": "345b9d108c2ef1b2887b5a655d791f893f5e659ad17c93afca0e1c1601bbf309"
   },
   {
     "id": "MCP-009",
@@ -408,7 +408,7 @@
     ],
     "description": "Detects MCP HTTP/OAuth proxy SSRF guards that rely on naive `::ffff:` string-prefix stripping without full IPv6 16-bit group parsing (bypassed by hex IPv4-mapped `::ffff:a9fe:a9fe`, SIIT, NAT64 `64:ff9b::`, or 6to4), or that validate `dns.lookup()` addresses and then issue an unpinned `fetch()` vulnerable to DNS rebinding (TOCTOU).",
     "remediation": "Parse IPv6 literals into 8 16-bit groups (checking IPv4-mapped, SIIT, IPv4-compatible, NAT64, and 6to4 embeddings) and pin the validated IP at socket connect time using a custom `lookup` callback (e.g., `undici` `Agent({ connect: { lookup } })` or `node:https` `lookup`).",
-    "evaluateHash": "cb6c29e8ca3631299b339e346943fe5fb7d14c01022c020718e67595e75a0c11"
+    "evaluateHash": "0a5c6d992b0889e0fe1cd698ab35f4d6d14a097e9809e7538631ad8a22aaaeea"
   },
   {
     "id": "MCP-010",
@@ -427,7 +427,7 @@
     ],
     "description": "Detects MCP OAuth/auth callback handlers that redirect directly to an unvalidated request-supplied `redirect_uri`/`returnTo` parameter (open redirect / token theft) or exchange an OAuth authorization `code` without visible CSRF `state` verification.",
     "remediation": "Validate `redirect_uri` against an exact pre-registered allowlist (or strict same-origin relative path) before redirecting, and bind every OAuth authorization flow to a single-use cryptographic `state` + PKCE `code_verifier`.",
-    "evaluateHash": "821fe04fdbcd21ba9473ba8063d7c2de89d22506e394de5b006ab354a69a73b1"
+    "evaluateHash": "74af4c1cf11b3462ef5e64b34bcf73e468da36d06f9e2b39ec0b92a1e4b399d9"
   },
   {
     "id": "TAINT-001",
@@ -480,7 +480,7 @@
     ],
     "description": "Detects dangerous Tauri desktop AI client configurations: `dangerousRemoteDomainIpcAccess`, wildcard `shell:allow-execute` without command allowlists, or `shell.scope: true`.",
     "remediation": "Remove `dangerousRemoteDomainIpcAccess` and restrict Tauri shell capabilities to explicit, non-wildcard binary allowlists.",
-    "evaluateHash": "04e6c185d416df450a721aec9a715eceaff56c9322b1a28b6cd11a009df980c7"
+    "evaluateHash": "04f5cc739294dbcd0a649c8cab3a0f1a66f062775ba2db634501a054bb299cd6"
   },
   {
     "id": "TAURI-002",
