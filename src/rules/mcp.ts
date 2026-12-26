@@ -1,3 +1,4 @@
+import { isPinnedManifestRequest } from "../pinnedDownload.js";
 import { AuditRule } from "../types.js";
 import { collectLineMatches } from "./electron.js";
 
@@ -230,18 +231,9 @@ export const mcpRules: AuditRule[] = [
               /this\.#?url\s*=\s*options\.url\b/.test(context.content))
           )
             return false;
-          // Integrity-pinned download manifest in the same file: entries pair
-          // a literal https URL with a pinned SHA-256 that the fetched bytes
-          // are verified against, so the host is fixed by the repository,
-          // not chosen by tool input (build-time spec/asset downloaders).
-          if (
-            bareUrlArg &&
-            (/\burl\s*:\s*[`'"]https:\/\//.test(context.content) ||
-              /\bconst\s+\w+_ROOT\s*=\s*[`'"]https:\/\//.test(context.content)) &&
-            /\bsha256\s*:\s*["'][0-9a-f]{64}["']/.test(context.content) &&
-            /createHash\(\s*["']sha256["']\s*\)/.test(context.content)
-          )
-            return false;
+          // Download from an in-repo manifest of literal https URLs with pinned
+          // SHA-256 digests: this request's host is fixed by the repository.
+          if (bareUrlArg && isPinnedManifestRequest(context.ast, idx)) return false;
           return true;
         }
       );
