@@ -6,7 +6,7 @@
 
 | Rule ID | Severity | CWE | Standards | Risk Summary |
 | :--- | :--- | :--- | :--- | :--- |
-| `EL-001` | Critical | CWE-94 | Electron-Checklist-2, 3 · OWASP-ASI05 | AST check for `nodeIntegration: true` or `contextIsolation: false`. |
+| `EL-001` | Critical | CWE-94 | Electron-Checklist-2, 3 · OWASP-ASI05 | AST check for `nodeIntegration: true` or `contextIsolation: false`. `nodeIntegration` alone is Medium when context isolation is certainly on (set in the same object, or Electron 12+ in the nearest `package.json`). |
 | `EL-002` | High | CWE-346 | Electron-Checklist-4, 5 | AST check for `webSecurity: false` or `sandbox: false`. |
 | `EL-003` | High | CWE-295 | Electron-Checklist-1, 8 | AST + pattern check for `allowRunningInsecureContent: true` or TLS verification bypass. |
 | `EL-004` | High | CWE-78 | Electron-Checklist-14 · OWASP-ASI02 | Unvalidated dynamic URL passed to `shell.openExternal()`. |

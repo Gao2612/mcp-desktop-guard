@@ -1,5 +1,6 @@
 import ts from "typescript";
 import { collectBooleanConstants, createAstFinding, getPropertyName, resolveBooleanExpr, visitAst } from "../ast.js";
+import { lowestElectronMajor } from "../electronVersion.js";
 import { AuditRule, FileContext, Finding } from "../types.js";
 
 function isCommentLine(line: string, language: FileContext["language"]): boolean {
@@ -80,6 +81,25 @@ export function collectLineMatches(
   return findings;
 }
 
+/** Electron turned contextIsolation on by default in version 12. */
+const ISOLATED_BY_DEFAULT_SINCE = 12;
+
+/**
+ * Whether the preferences object holding this property certainly keeps context
+ * isolation on: set to true in it, or left out with an Electron version that
+ * defaults to it. A spread, computed key or unresolved value means unknown.
+ */
+function isContextIsolated(ctx: FileContext, property: ts.PropertyAssignment, boolConsts: Map<string, boolean>): boolean {
+  let explicit = false;
+  for (const other of property.parent.properties) {
+    if (!other.name || ts.isComputedPropertyName(other.name)) return false;
+    if (getPropertyName(other.name) !== "contextIsolation") continue;
+    if (!ts.isPropertyAssignment(other) || resolveBooleanExpr(other.initializer, boolConsts) !== true) return false;
+    explicit = true;
+  }
+  return explicit || (lowestElectronMajor(ctx) ?? 0) >= ISOLATED_BY_DEFAULT_SINCE;
+}
+
 export const electronRules: AuditRule[] = [
   {
     id: "EL-001",
@@ -101,7 +121,17 @@ export const electronRules: AuditRule[] = [
         if (!ts.isPropertyAssignment(node)) return;
         const propName = getPropertyName(node.name);
         const resolved = resolveBooleanExpr(node.initializer, boolConsts);
-        if (
+        if (propName === "nodeIntegration" && resolved === true && isContextIsolated(ctx, node, boolConsts)) {
+          findings.push({
+            ...createAstFinding(
+              ctx,
+              this,
+              node,
+              "Electron renderer requests Node.js integration. Context isolation is on here, so page scripts do not get Node.js APIs, but the setting also turns off Chromium's renderer sandbox by default, and page scripts would get full Node.js access if isolation were ever switched off."
+            ),
+            severity: "medium"
+          });
+        } else if (
           (propName === "nodeIntegration" && resolved === true) ||
           (propName === "contextIsolation" && resolved === false)
         ) {

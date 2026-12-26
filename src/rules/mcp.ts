@@ -1,3 +1,4 @@
+import { onlyDeclaresOnLine, onlySubscribesToEvents } from "../astQueries.js";
 import { isPinnedManifestRequest } from "../pinnedDownload.js";
 import { AuditRule } from "../types.js";
 import { collectLineMatches } from "./electron.js";
@@ -63,13 +64,15 @@ export const mcpRules: AuditRule[] = [
         this,
         /\b(?:exec|execSync)\s*\(\s*(?:`[^`]*\$\{|[^"'`\s)][^)]*\+|[^"'`\s)][^,)]*)/,
         "Dynamic command passed to `exec`/`execSync`; use `execFile` or `spawn` with `shell: false` and explicit argument arrays.",
-        (line) =>
+        (line, idx) =>
           !(localExecHelper && /\bexec\s*\(/.test(line) && !/\bexecSync\s*\(/.test(line)) &&
           !/\.exec\s*\(/.test(line) &&
           // Ignore TypeScript interface/abstract method signatures like `exec(command: string): Promise<...>;`
           !/^\s*(?:readonly\s+|public\s+|private\s+|protected\s+)?exec\s*\([^)]*:\s*[^)]*\)\s*:/.test(line) &&
           // Ignore wrapper/dispatcher assignments like `execute: exec(def).execute`
-          !/\bexecute\s*:\s*exec\s*\(/.test(line)
+          !/\bexecute\s*:\s*exec\s*\(/.test(line) &&
+          // `async exec(params: {` declares a method of that name; nothing runs here
+          !onlyDeclaresOnLine(ctx.ast, idx, ["exec", "execSync"])
       );
     }
   },
@@ -440,7 +443,7 @@ export const mcpRules: AuditRule[] = [
               this,
               /\.listen\s*\(\s*(?:\d+|[\w$]+(?:\.[\w$]+)*)\s*(?:\)|,\s*(?:async\s*)?(?:\(|function\b))/,
               "HTTP server listens with no host specified, which binds all network interfaces (`0.0.0.0`), without visible authentication or Origin/Host guard.",
-              noAuthGuard
+              (line, idx, context) => noAuthGuard(line, idx, context) && !onlySubscribesToEvents(context.ast, idx)
             )
           : [];
       // Unauthenticated all-interfaces bind plus a code-execution tool in
