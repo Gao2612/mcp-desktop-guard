@@ -1,4 +1,4 @@
-import { onlyDeclaresOnLine } from "../astQueries.js";
+import { onlyDeclaresOnLine, onlySubscribesToEvents } from "../astQueries.js";
 import { isPinnedManifestRequest } from "../pinnedDownload.js";
 import { AuditRule } from "../types.js";
 import { collectLineMatches } from "./electron.js";
@@ -443,7 +443,7 @@ export const mcpRules: AuditRule[] = [
               this,
               /\.listen\s*\(\s*(?:\d+|[\w$]+(?:\.[\w$]+)*)\s*(?:\)|,\s*(?:async\s*)?(?:\(|function\b))/,
               "HTTP server listens with no host specified, which binds all network interfaces (`0.0.0.0`), without visible authentication or Origin/Host guard.",
-              noAuthGuard
+              (line, idx, context) => noAuthGuard(line, idx, context) && !onlySubscribesToEvents(context.ast, idx)
             )
           : [];
       // Unauthenticated all-interfaces bind plus a code-execution tool in

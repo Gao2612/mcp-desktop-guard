@@ -53,3 +53,28 @@ test("MCP-001 still fires on calls next to, inside, or shaped like an exec decla
   ])
     assert.deepEqual(lines(scan({ "a.ts": head + call }, "MCP-001")), [2], call);
 });
+
+test("MCP-008 ignores subscriptions on an event accessor", () => {
+  const source = [
+    "serviceHub.events().listen(LOG_EVENT_NAME, (event) => { show(event); });",
+    "getCurrentWindow().listen(names.resize, async (event) => show(event));",
+    "getCurrentWebviewWindow().listen(topic, function (event) { show(event); });"
+  ].join("\n");
+  assert.deepEqual(scan({ "a.ts": source }, "MCP-008"), []);
+});
+
+test("MCP-008 still fires on servers, whatever they are called", () => {
+  for (const server of [
+    "app.listen(PORT, () => log());",
+    "app.listen(PORT, (error) => log(error));",
+    "events.listen(PORT, (error) => log(error));",
+    "hub.events().listen(PORT, (event) => log(event));",
+    "hub.events().listen(config.httpPort, (event) => log(event));",
+    "hub.events().listen(8080, (event) => log(event));",
+    "const where = 8080; hub.events().listen(where, (event) => log(event));",
+    "hub.events().listen(topic, () => log());",
+    "createEvents().listen(topic, (event) => log(event));",
+    "hub.events().listen(topic, (event) => app.listen(PORT));"
+  ])
+    assert.equal(scan({ "a.ts": server }, "MCP-008").length, 1, server);
+});
