@@ -69,7 +69,7 @@
     ],
     "description": "Detects plaintext API keys, tokens, or secrets stored directly inside MCP client manifests (mcp.json, claude_desktop_config.json).",
     "remediation": "Reference secrets via OS keychain/secret manager or environment variable interpolation instead of committing plaintext credentials in MCP JSON configs.",
-    "evaluateHash": "513b1284727034ba5fc56d665cefe2fe1774b000e885082a394a8d3ae1a23ba0"
+    "evaluateHash": "b72c29d9e2e1390d995da3d8ba5ba03e138193a9aed64a68198dd302ed479e75"
   },
   {
     "id": "CFG-002",
@@ -85,7 +85,7 @@
     ],
     "description": "Detects MCP server configs invoking npx -y / uvx / bunx without pinning an exact package version, exposing users to silent upstream Rug Pull attacks.",
     "remediation": "Pin an exact audited version (e.g., `package@1.2.3`) and verify package integrity before running third-party MCP servers.",
-    "evaluateHash": "f674d7feeee29bbdbe1098c22dbd4772aa4cec9084c5bfd000deff3dff1b04f3"
+    "evaluateHash": "0a7872b1836efd53f412880cfb3b429c070196ed3bc6f93b793ec8ace5dbde4b"
   },
   {
     "id": "CFG-003",
@@ -101,7 +101,7 @@
     ],
     "description": "Detects dangerous Chromium/Electron CLI flags (--no-sandbox, --disable-web-security, --remote-debugging-port, --inspect-brk) in package.json scripts.",
     "remediation": "Remove `--no-sandbox`, `--disable-web-security`, and remote debugging flags from production Electron launch scripts and enable `@electron/fuses` hardening.",
-    "evaluateHash": "d9b36ba87a4842dc199e1cced8fb9f711f76ae5578e8f56b436b3752248f94c9"
+    "evaluateHash": "a2e7a803612f88e4de90b84ce0bc8b293a8de78070df6c54d295b12f7648ac59"
   },
   {
     "id": "CFG-004",
@@ -118,7 +118,7 @@
     ],
     "description": "Detects Electron applications pinned to known end-of-life Electron major versions (< 30) or shipping without @electron/fuses packaging hardening.",
     "remediation": "Upgrade Electron to an actively supported release line and configure `@electron/fuses` to disable `RunAsNode` and `EnableNodeCliInspectArguments` in packaged builds.",
-    "evaluateHash": "5efc929b1177468f7282c933c86a20c44126f56d66c16e459c9e1a2dae8c3661"
+    "evaluateHash": "d1b82a883b207e8045f3b85c51ef03ec4f87c7f2e2dcc2d6a0c1c66c5f88963b"
   },
   {
     "id": "EL-001",

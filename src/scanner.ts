@@ -4,6 +4,7 @@ import { parseJsTsAst } from "./ast.js";
 import { runCrossFileTaintAnalysis } from "./crossFileTaint.js";
 import { discloseHiddenCode } from "./hiddenCode.js";
 import { inspectPythonAst } from "./pythonAst.js";
+import { readSource, splitLines } from "./readSource.js";
 import { ALL_RULES } from "./rules/index.js";
 import {
   FileContext,
@@ -148,9 +149,17 @@ function collectFiles(
   extraExcludes: string[],
   acc: string[],
   skippedBuildDirs: string[],
-  unread: UnreadLanguageCounter
+  unread: UnreadLanguageCounter,
+  skippedFiles: SkippedFile[]
 ): void {
-  const entries = fs.readdirSync(currentDir, { withFileTypes: true });
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(currentDir, { withFileTypes: true });
+  } catch {
+    const directory = path.relative(rootDir, currentDir).replace(/\\/g, "/");
+    skippedFiles.push({ file: `${directory || "."}/`, reason: "unreadable", sourceCode: true });
+    return;
+  }
   for (const entry of entries) {
     const fullPath = path.join(currentDir, entry.name);
     const relativePosix = path.relative(rootDir, fullPath).replace(/\\/g, "/");
@@ -161,7 +170,7 @@ function collectFiles(
     }
 
     if (entry.isDirectory()) {
-      collectFiles(rootDir, fullPath, extraExcludes, acc, skippedBuildDirs, unread);
+      collectFiles(rootDir, fullPath, extraExcludes, acc, skippedBuildDirs, unread, skippedFiles);
     } else if (entry.isFile()) {
       if (detectLanguage(fullPath) !== null) {
         acc.push(fullPath);
@@ -244,7 +253,7 @@ export function scanDirectory(options: ScanOptions): ScanResult {
       unread.add(targetDir, path.basename(targetDir));
     }
   } else {
-    collectFiles(targetDir, targetDir, extraExcludes, files, skippedBuildDirs, unread);
+    collectFiles(targetDir, targetDir, extraExcludes, files, skippedBuildDirs, unread, skippedFiles);
   }
 
   const ignoredRuleSet = new Set(ignoreCfg?.ignoreRules ?? []);
@@ -274,7 +283,7 @@ export function scanDirectory(options: ScanOptions): ScanResult {
         skip("too-large");
         continue;
       }
-      content = fs.readFileSync(filePath, "utf8");
+      content = readSource(filePath);
     } catch {
       skip("unreadable");
       continue;
@@ -284,6 +293,7 @@ export function scanDirectory(options: ScanOptions): ScanResult {
       language === "javascript" || language === "typescript"
         ? parseJsTsAst(filePath, content)
         : undefined;
+    let tooComplex = ast === undefined && (language === "javascript" || language === "typescript");
     const pythonAstHits = language === "python" ? inspectPythonAst(content) : undefined;
 
     const ctx: FileContext = {
@@ -291,7 +301,7 @@ export function scanDirectory(options: ScanOptions): ScanResult {
       relativePath,
       language,
       content,
-      lines: content.split(/\r?\n/),
+      lines: splitLines(content, language),
       ast,
       pythonAstHits
     };
@@ -300,13 +310,21 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     for (const rule of activeRules) {
       if (!rule.languages.includes(language)) continue;
       if (SEVERITY_RANK[rule.severity] < minRank) continue;
+      let matches: Finding[];
+      try {
+        matches = rule.evaluate(ctx);
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        tooComplex = true;
+        continue;
+      }
       findings.push(
-        ...rule
-          .evaluate(ctx)
+        ...matches
           .filter((f) => SEVERITY_RANK[f.severity] >= minRank)
           .map((f) => discloseHiddenCode(f, ctx.lines[f.line - 1]))
       );
     }
+    if (tooComplex) skippedFiles.push({ file: relativePath, reason: "too-complex", sourceCode: true });
   }
 
   // Project-wide cross-file taint pass (TAINT-003)
