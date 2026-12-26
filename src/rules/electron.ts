@@ -19,15 +19,29 @@ function isRegexLiteralLine(line: string): boolean {
   return /^\/.*\/[gimsuy]*,?$/.test(line.trim());
 }
 
+const STRING_LITERAL = ["\"", "'", "`"].map((q) => `${q}[^${q}\\\\]*(?:\\\\.[^${q}\\\\]*)*${q}`).join("|");
+const PURE_LITERAL_LINE = new RegExp(`^(?:${STRING_LITERAL})(?:[\\s:+,]*(?:${STRING_LITERAL}))*[,;]*$`);
+
 function isPureStringLiteralLine(line: string, language: FileContext["language"]): boolean {
   let trimmed = line.trim();
   // Strip trailing inline comments (e.g. `'eval(', // Direct eval calls`)
   if (language === "python" || language === "dockerfile" || language === "yaml" || language === "shell") {
-    trimmed = trimmed.replace(/\s+#.*$/, "").trim();
+    trimmed = trimmed.replace(/(?<!\s)\s+#.*$/, "").trim();
   } else {
-    trimmed = trimmed.replace(/\s+\/\/.*$/, "").replace(/\s+\/\*.*\*\/$/, "").trim();
+    trimmed = trimmed.replace(/(?<!\s)\s+\/\/.*$/, "").replace(/(?<!\s)\s+\/\*(?:(?!\*\/).)*\*\/$/, "").trim();
   }
-  return /^["'`].*["'`],?;?$/.test(trimmed) && !/^\s*(?:const|let|var|return)\b/.test(trimmed);
+  // Every piece must be a literal: `"use strict"; eval(x); "done"` is code.
+  return PURE_LITERAL_LINE.test(trimmed);
+}
+
+/**
+ * Blanks block comments that open (or continue) at the start of a line and
+ * close on it, so code after them is still scanned. Columns stay the same.
+ */
+function blankLeadingComments(line: string, language: FileContext["language"]): string {
+  if (language === "python" || language === "dockerfile" || language === "yaml" || language === "shell") return line;
+  const comments = /^\s*(?:\*\/|(?:\/\*|\*).*?\*\/)(?:\s*\/\*.*?\*\/)*/.exec(line);
+  return comments ? " ".repeat(comments[0].length) + line.slice(comments[0].length) : line;
 }
 
 export function collectLineMatches(
@@ -41,12 +55,13 @@ export function collectLineMatches(
   const findings: Finding[] = [];
   for (let i = 0; i < ctx.lines.length; i++) {
     const rawLine = ctx.lines[i];
-    if (isCommentLine(rawLine, ctx.language)) continue;
-    if (isRegexLiteralLine(rawLine)) continue;
-    if (!options?.allowPureLiteralLines && isPureStringLiteralLine(rawLine, ctx.language)) continue;
-    const match = pattern.exec(rawLine);
+    const code = blankLeadingComments(rawLine, ctx.language);
+    if (isCommentLine(code, ctx.language)) continue;
+    if (isRegexLiteralLine(code)) continue;
+    if (!options?.allowPureLiteralLines && isPureStringLiteralLine(code, ctx.language)) continue;
+    const match = pattern.exec(code);
     if (!match) continue;
-    if (extraGuard && !extraGuard(rawLine, i, ctx)) continue;
+    if (extraGuard && !extraGuard(code, i, ctx)) continue;
     findings.push({
       ruleId: rule.id,
       title: rule.title,

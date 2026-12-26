@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseJsTsAst } from "./ast.js";
 import { runCrossFileTaintAnalysis } from "./crossFileTaint.js";
+import { discloseHiddenCode } from "./hiddenCode.js";
 import { inspectPythonAst } from "./pythonAst.js";
 import { ALL_RULES } from "./rules/index.js";
 import {
@@ -292,7 +293,7 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     for (const rule of activeRules) {
       if (!rule.languages.includes(language)) continue;
       if (SEVERITY_RANK[rule.severity] < minRank) continue;
-      findings.push(...rule.evaluate(ctx));
+      findings.push(...rule.evaluate(ctx).map((f) => discloseHiddenCode(f, ctx.lines[f.line - 1])));
     }
   }
 
@@ -301,9 +302,10 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     !ignoredRuleSet.has("TAINT-003") &&
     (!options.ruleIds || options.ruleIds.length === 0 || options.ruleIds.includes("TAINT-003"));
   if (allowTaint003) {
-    const crossFindings = runCrossFileTaintAnalysis(fileContexts).filter(
-      (f) => SEVERITY_RANK[f.severity] >= minRank
-    );
+    const linesByFile = new Map(fileContexts.map((ctx) => [ctx.relativePath, ctx.lines]));
+    const crossFindings = runCrossFileTaintAnalysis(fileContexts)
+      .filter((f) => SEVERITY_RANK[f.severity] >= minRank)
+      .map((f) => discloseHiddenCode(f, linesByFile.get(f.file)?.[f.line - 1]));
     findings.push(...crossFindings);
   }
 

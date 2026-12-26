@@ -326,7 +326,7 @@
     ],
     "description": "Detects eval(), new Function(), or Python exec() calls that allow prompt-injected or untrusted payloads to execute arbitrary code.",
     "remediation": "Replace `eval`/`exec`/`new Function` with safe parsers (e.g., `JSON.parse`, `ast.literal_eval`) or an isolated sandbox runtime.",
-    "evaluateHash": "28d38b8ef8b5110a618ce89c81ba517cf4918038bd13e39a334a1f56f457fc64"
+    "evaluateHash": "73cccdb0f838a680427b40bc780a63275d3153fe07ae2062938455fe5c6f39f0"
   },
   {
     "id": "MCP-006",
