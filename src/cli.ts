@@ -9,7 +9,7 @@ import { verifyOrPinLiveMcpCommand, verifyOrPinLiveMcpUrl } from "./mcpLivePin.j
 import { McpPinReport, verifyOrPinMcpTools } from "./mcpPin.js";
 import { startReadOnlyMcpServer } from "./mcpServer.js";
 import { ALL_RULES } from "./rules/index.js";
-import { formatConsole, formatJson, formatMarkdown, formatSarif } from "./reporters.js";
+import { describeUngraded, formatConsole, formatJson, formatMarkdown, formatSarif } from "./reporters.js";
 import { scanDirectory, TOOL_VERSION } from "./scanner.js";
 import { LlmProvider, Severity, SEVERITY_RANK } from "./types.js";
 
@@ -31,9 +31,11 @@ Options:
   --output <file>                         Write report to file instead of stdout
   --exclude <path>                        Exclude relative path or directory name (repeatable)
   --exclude-tests                         Exclude common test/fixture/script directories
+  --use-ignore-file                       Apply the target's own .mcp-guard-ignore.json (trusted targets only)
   --min-severity <low|medium|high|critical>
                                           Only report findings at or above severity
-  --fail-on <low|medium|high|critical>    Exit with code 1 if any finding meets/exceeds severity
+  --fail-on <low|medium|high|critical>    Exit with code 1 if any finding meets/exceeds severity,
+                                          or if source code was left unscanned
   --llm-triage                            Enable optional LLM semantic triage on High/Critical findings
   --llm-provider <anthropic|openai>       Explicitly choose LLM triage provider
   --llm-model <model-id>                  Override default LLM triage model
@@ -139,6 +141,7 @@ async function main(): Promise<void> {
   let fixDiffOut: string | undefined;
   let baselinePath: string | undefined;
   let customRulesPath: string | undefined;
+  let useIgnoreFile = false;
   const exclude: string[] = [];
 
   let positionalSet = false;
@@ -178,6 +181,8 @@ async function main(): Promise<void> {
         "*.spec.*",
         "*_test.go"
       );
+    } else if (arg === "--use-ignore-file") {
+      useIgnoreFile = true;
     } else if (arg === "--min-severity") {
       const val = args[++i];
       if (!val || !isSeverity(val)) {
@@ -228,7 +233,8 @@ async function main(): Promise<void> {
     targetDir,
     exclude,
     minSeverity,
-    customRules
+    customRules,
+    useIgnoreFile
   });
 
   if (baselinePath) {
@@ -292,6 +298,11 @@ async function main(): Promise<void> {
   }
 
   if (failOn) {
+    const ungraded = describeUngraded(result);
+    if (ungraded) {
+      console.error(`[fail-on] Failing because the result is not graded: ${ungraded}`);
+      process.exit(1);
+    }
     const threshold = SEVERITY_RANK[failOn];
     const breached = result.findings.some((f) => SEVERITY_RANK[f.severity] >= threshold);
     if (breached) {

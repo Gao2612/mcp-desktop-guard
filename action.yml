@@ -39,6 +39,10 @@ inputs:
     description: "Optional path to an external JSON custom rule pack"
     required: false
     default: ""
+  use-ignore-file:
+    description: "Apply the target's own .mcp-guard-ignore.json (true/false). Only enable for repositories you trust"
+    required: false
+    default: "false"
 
 runs:
   using: "composite"
@@ -61,6 +65,9 @@ runs:
         EXTRA_ARGS=""
         if [ "${{ inputs.exclude-tests }}" = "true" ]; then
           EXTRA_ARGS="$EXTRA_ARGS --exclude-tests"
+        fi
+        if [ "${{ inputs.use-ignore-file }}" = "true" ]; then
+          EXTRA_ARGS="$EXTRA_ARGS --use-ignore-file"
         fi
         if [ -n "${{ inputs.exclude }}" ]; then
           EXTRA_ARGS="$EXTRA_ARGS --exclude ${{ inputs.exclude }}"

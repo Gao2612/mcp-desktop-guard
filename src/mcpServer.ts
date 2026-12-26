@@ -43,6 +43,11 @@ const READ_ONLY_TOOLS = [
         customRulesPath: {
           type: "string",
           description: "Optional path to an external JSON custom rule pack."
+        },
+        useIgnoreFile: {
+          type: "boolean",
+          description:
+            "Apply the target's own .mcp-guard-ignore.json (default: false). Only set this when the user trusts the target repository."
         }
       },
       required: ["targetDir"]
@@ -146,7 +151,13 @@ export function handleMcpJsonRpcRequest(req: JsonRpcRequest): JsonRpcResponse | 
             ]
           : [];
         const customRules = customRulesPath ? loadCustomRules(customRulesPath) : undefined;
-        let result = scanDirectory({ targetDir, exclude, minSeverity, customRules });
+        let result = scanDirectory({
+          targetDir,
+          exclude,
+          minSeverity,
+          customRules,
+          useIgnoreFile: args.useIgnoreFile === true
+        });
         if (baselinePath) {
           result = filterBaselineFindings(result, baselinePath).result;
         }

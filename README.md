@@ -4,11 +4,11 @@
 
 Defensive static & supply-chain security auditor for **Electron-based AI desktop clients**, **Model Context Protocol (MCP) servers**, and **local AI plugins**.
 
-`mcp-desktop-guard` (`v1.5.0`) combines **TypeScript Compiler API AST + multi-hop cross-file taint analysis (ESM & CommonJS)**, **Python stdlib AST & Go MCP auditing**, **Electron, Tauri & Docker/Compose deployment auditing**, **live stdio/HTTP MCP `tools/list` SHA-256 hash pinning (anti-Rug-Pull)**, **incremental JSON & SARIF 2.1.0 CI baseline diffing (`--baseline`)**, **custom JSON rule packs (`--rules`)**, **read-only Unified Diff autofix patches**, a **built-in read-only MCP Server mode (`--mcp-server`)**, and **optional dual-engine LLM semantic triage** to catch both single-layer and cross-layer vulnerabilities across AI desktop shells and MCP tool runtimes.
+`mcp-desktop-guard` (`v1.6.0`) combines **TypeScript Compiler API AST + multi-hop cross-file taint analysis (ESM & CommonJS)**, **Python stdlib AST & Go MCP auditing**, **Electron, Tauri & Docker/Compose deployment auditing**, **live stdio/HTTP MCP `tools/list` SHA-256 hash pinning (anti-Rug-Pull)**, **incremental JSON & SARIF 2.1.0 CI baseline diffing (`--baseline`)**, **custom JSON rule packs (`--rules`)**, **read-only Unified Diff autofix patches**, a **built-in read-only MCP Server mode (`--mcp-server`)**, and **optional dual-engine LLM semantic triage** to catch both single-layer and cross-layer vulnerabilities across AI desktop shells and MCP tool runtimes.
 
 ---
 
-## Key Capabilities (v1.5.0)
+## Key Capabilities (v1.6.0)
 
 - **30 high-signal defensive rules** mapped to **CWE**, **OWASP Top 10 for Agentic Applications**, and the **Official Electron Security Checklist**:
   - **Electron Desktop Shell (`EL-001` – `EL-006`)**: TypeScript AST checks (with intra-file boolean constant tracking) for `nodeIntegration`/`contextIsolation`, `webSecurity`/`sandbox`, TLS bypasses, unvalidated `shell.openExternal`, unsanitized HTML rendering, and `setWindowOpenHandler`.
@@ -22,8 +22,8 @@ Defensive static & supply-chain security auditor for **Electron-based AI desktop
 - **Deterministic Read-Only Autofix Diff (`--fix-diff` / `--fix-diff-out`)**: generates `git apply`-ready Unified Diff patches for high-certainty rules (`EL-001`, `EL-002`, `EL-003`, `MCP-007`) without mutating workspace files.
 - **Optional Dual-Engine LLM Triage (`--llm-triage` / `--llm-filter-fp`)**: bring your own `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` for secondary semantic false-positive filtering on High/Critical findings.
 - **Enterprise CI Baseline Diffing (`--baseline`) & Custom Rule Packs (`--rules`)**: gate CI strictly on newly introduced findings vs a prior **JSON or SARIF 2.1.0** report, and plug in team-specific JSON rule packs without modifying source code. See [docs/IDE_INTEGRATION.md](docs/IDE_INTEGRATION.md) for Claude Desktop / Cursor / VS Code setup.
-- **Rule Integrity & Planted-Fault Verification**: committed rule-definition SHA-256 snapshot (`npm run snapshot:rules`) detects quiet rule weakening or severity downgrades, backed by a planted-fault self-test (one minimal seed violation per rule) and **83 unit tests**.
-- **Baseline Suppression & Scoring**: `.mcp-guard-ignore.json` incremental CI adoption, 0–100 security score (A–F grade), Console/Markdown/JSON/**SARIF 2.1.0**, and 5-line GitHub Action (`action.yml`).
+- **Rule Integrity & Planted-Fault Verification**: committed rule-definition SHA-256 snapshot (`npm run snapshot:rules`) detects quiet rule weakening or severity downgrades, backed by a planted-fault self-test (one minimal seed violation per rule) and **93 unit tests**.
+- **Baseline Suppression & Scoring**: `.mcp-guard-ignore.json` incremental CI adoption (opt-in with `--use-ignore-file`, or `use-ignore-file: "true"` in the Action; without it the scanned repository's own ignore file is reported but never applied), 0–100 security score (A–F grade; withheld, and `--fail-on` fails, when no file or not every source file could be read), Console/Markdown/JSON/**SARIF 2.1.0**, and 5-line GitHub Action (`action.yml`).
 
 See [docs/RULES.md](docs/RULES.md) for the complete rule reference and [ROADMAP.md](ROADMAP.md) for the roadmap.
 
@@ -60,6 +60,8 @@ npx github:Gao2612/mcp-desktop-guard /path/to/target-repo --exclude-tests
     output: "mcp-desktop-guard.sarif"
     fail-on: "high"
 ```
+
+`v1.5.0` always applies the scanned repository's own `.mcp-guard-ignore.json`, so review changes to that file. The `use-ignore-file` input arrives with the next release.
 
 ---
 

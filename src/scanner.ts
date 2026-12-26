@@ -10,30 +10,35 @@ import {
   RuleCategory,
   ScanOptions,
   ScanResult,
+  ScanSummary,
   SecurityGrade,
   Severity,
   SEVERITY_RANK,
+  SkippedFile,
   SupportedLanguage
 } from "./types.js";
 
-export const TOOL_VERSION = "1.5.0";
+export const TOOL_VERSION = "1.6.0";
 
 interface IgnoreConfig {
-  ignoreRules?: string[];
-  ignoreFiles?: string[];
+  ignoreRules: string[];
+  ignoreFiles: string[];
 }
 
-function loadIgnoreConfig(targetDir: string): IgnoreConfig {
+/** Returns undefined when the target has no ignore file; a malformed one suppresses nothing. */
+function loadIgnoreConfig(targetDir: string): IgnoreConfig | undefined {
   const ignorePath = path.join(targetDir, ".mcp-guard-ignore.json");
-  if (!fs.existsSync(ignorePath)) return {};
+  if (!fs.existsSync(ignorePath)) return undefined;
   try {
-    const parsed = JSON.parse(fs.readFileSync(ignorePath, "utf8")) as IgnoreConfig;
+    const parsed = JSON.parse(fs.readFileSync(ignorePath, "utf8")) as Partial<Record<keyof IgnoreConfig, unknown>> | null;
+    const strings = (value: unknown): string[] =>
+      Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
     return {
-      ignoreRules: Array.isArray(parsed.ignoreRules) ? parsed.ignoreRules : [],
-      ignoreFiles: Array.isArray(parsed.ignoreFiles) ? parsed.ignoreFiles : []
+      ignoreRules: strings(parsed?.ignoreRules),
+      ignoreFiles: strings(parsed?.ignoreFiles)
     };
   } catch {
-    return {};
+    return { ignoreRules: [], ignoreFiles: [] };
   }
 }
 
@@ -53,6 +58,13 @@ const DEFAULT_EXCLUDES = new Set([
   "yarn.lock",
   "pnpm-lock.yaml"
 ]);
+
+/** Default excludes that can hold shipped code, so reports name them instead of hiding them. */
+const BUILD_OUTPUT_DIRS = new Set(["dist", "build", "out", ".next"]);
+
+const MAX_FILE_BYTES = 2 * 1024 * 1024;
+
+const SOURCE_LANGUAGES = new Set<SupportedLanguage>(["javascript", "typescript", "python", "go", "shell"]);
 
 const EXTENSION_MAP: Record<string, SupportedLanguage> = {
   ".js": "javascript",
@@ -94,11 +106,7 @@ function detectLanguage(filePath: string): SupportedLanguage | null {
   return EXTENSION_MAP[ext] ?? null;
 }
 
-function shouldExclude(relativePosixPath: string, entryName: string, extraExcludes: string[]): boolean {
-  if (DEFAULT_EXCLUDES.has(entryName)) return true;
-  // Vendored minified bundles (e.g. public/workers/pdf.worker.min.mjs) are
-  // third-party build output; line rules only produce noise inside them.
-  if (/\.min\.(?:js|mjs|cjs)$/i.test(entryName)) return true;
+function isExcludedByCaller(relativePosixPath: string, entryName: string, extraExcludes: string[]): boolean {
   for (const pattern of extraExcludes) {
     const normalized = pattern.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
     if (!normalized) continue;
@@ -126,15 +134,31 @@ function shouldExclude(relativePosixPath: string, entryName: string, extraExclud
   return false;
 }
 
-function collectFiles(rootDir: string, currentDir: string, extraExcludes: string[], acc: string[]): void {
+function isExcludedByDefault(entryName: string): boolean {
+  // Vendored minified bundles (e.g. public/workers/pdf.worker.min.mjs) are
+  // third-party build output; line rules only produce noise inside them.
+  return DEFAULT_EXCLUDES.has(entryName) || /\.min\.(?:js|mjs|cjs)$/i.test(entryName);
+}
+
+function collectFiles(
+  rootDir: string,
+  currentDir: string,
+  extraExcludes: string[],
+  acc: string[],
+  skippedBuildDirs: string[]
+): void {
   const entries = fs.readdirSync(currentDir, { withFileTypes: true });
   for (const entry of entries) {
     const fullPath = path.join(currentDir, entry.name);
     const relativePosix = path.relative(rootDir, fullPath).replace(/\\/g, "/");
-    if (shouldExclude(relativePosix, entry.name, extraExcludes)) continue;
+    if (isExcludedByCaller(relativePosix, entry.name, extraExcludes)) continue;
+    if (isExcludedByDefault(entry.name)) {
+      if (entry.isDirectory() && BUILD_OUTPUT_DIRS.has(entry.name)) skippedBuildDirs.push(relativePosix);
+      continue;
+    }
 
     if (entry.isDirectory()) {
-      collectFiles(rootDir, fullPath, extraExcludes, acc);
+      collectFiles(rootDir, fullPath, extraExcludes, acc, skippedBuildDirs);
     } else if (entry.isFile()) {
       if (detectLanguage(fullPath) !== null) {
         acc.push(fullPath);
@@ -143,7 +167,11 @@ function collectFiles(rootDir: string, currentDir: string, extraExcludes: string
   }
 }
 
-export function recalculateSummary(totalFilesScanned: number, findings: Finding[]) {
+/**
+ * Summarizes findings. With `graded: false` the counts are still reported but
+ * no score is given, because part of the source code was never read.
+ */
+export function recalculateSummary(totalFilesScanned: number, findings: Finding[], graded = true): ScanSummary {
   const bySeverity: Record<Severity, number> = {
     critical: 0,
     high: 0,
@@ -183,8 +211,8 @@ export function recalculateSummary(totalFilesScanned: number, findings: Finding[
   return {
     totalFilesScanned,
     totalFindings: findings.length,
-    securityScore,
-    grade,
+    securityScore: graded ? securityScore : null,
+    grade: graded ? grade : "N/A",
     bySeverity,
     byCategory
   };
@@ -197,18 +225,21 @@ export function scanDirectory(options: ScanOptions): ScanResult {
   }
 
   const stat = fs.statSync(targetDir);
-  const ignoreCfg = stat.isDirectory() ? loadIgnoreConfig(targetDir) : {};
-  const extraExcludes = [...(options.exclude ?? []), ...(ignoreCfg.ignoreFiles ?? [])];
+  const foundIgnoreCfg = stat.isDirectory() ? loadIgnoreConfig(targetDir) : undefined;
+  const ignoreCfg = options.useIgnoreFile ? foundIgnoreCfg : undefined;
+  const extraExcludes = [...(options.exclude ?? []), ...(ignoreCfg?.ignoreFiles ?? [])];
   const files: string[] = [];
+  const skippedFiles: SkippedFile[] = [];
+  const skippedBuildDirs: string[] = [];
   if (stat.isFile()) {
     if (detectLanguage(targetDir) !== null) {
       files.push(targetDir);
     }
   } else {
-    collectFiles(targetDir, targetDir, extraExcludes, files);
+    collectFiles(targetDir, targetDir, extraExcludes, files, skippedBuildDirs);
   }
 
-  const ignoredRuleSet = new Set(ignoreCfg.ignoreRules ?? []);
+  const ignoredRuleSet = new Set(ignoreCfg?.ignoreRules ?? []);
   const combinedRules = [...ALL_RULES, ...(options.customRules ?? [])];
   const activeRules = (options.ruleIds && options.ruleIds.length > 0
     ? combinedRules.filter((r) => options.ruleIds!.includes(r.id))
@@ -223,18 +254,23 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     const language = detectLanguage(filePath);
     if (!language) continue;
 
-    let content: string;
-    try {
-      const fileStat = fs.statSync(filePath);
-      if (fileStat.size > 2 * 1024 * 1024) continue;
-      content = fs.readFileSync(filePath, "utf8");
-    } catch {
-      continue;
-    }
-
     const relativePath = stat.isFile()
       ? path.basename(filePath)
       : path.relative(targetDir, filePath).replace(/\\/g, "/");
+
+    const skip = (reason: SkippedFile["reason"]) =>
+      skippedFiles.push({ file: relativePath, reason, sourceCode: SOURCE_LANGUAGES.has(language) });
+    let content: string;
+    try {
+      if (fs.statSync(filePath).size > MAX_FILE_BYTES) {
+        skip("too-large");
+        continue;
+      }
+      content = fs.readFileSync(filePath, "utf8");
+    } catch {
+      skip("unreadable");
+      continue;
+    }
 
     const ast =
       language === "javascript" || language === "typescript"
@@ -282,7 +318,20 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     toolVersion: TOOL_VERSION,
     targetDir,
     timestamp: new Date().toISOString(),
-    summary: recalculateSummary(files.length, findings),
+    ...(foundIgnoreCfg && {
+      ignoreFile: {
+        applied: ignoreCfg !== undefined,
+        ignoreRules: foundIgnoreCfg.ignoreRules.length,
+        ignoreFiles: foundIgnoreCfg.ignoreFiles.length
+      }
+    }),
+    skippedFiles,
+    skippedBuildDirs,
+    summary: recalculateSummary(
+      fileContexts.length,
+      findings,
+      fileContexts.length > 0 && !skippedFiles.some((f) => f.sourceCode)
+    ),
     findings
   };
 }

@@ -5,7 +5,8 @@ export type Severity = "critical" | "high" | "medium" | "low";
 
 export type Confidence = "high" | "medium" | "low";
 
-export type SecurityGrade = "A" | "B" | "C" | "D" | "F";
+/** "N/A" when source code was left unread, so there is nothing honest to grade. */
+export type SecurityGrade = "A" | "B" | "C" | "D" | "F" | "N/A";
 
 export type RuleCategory = "electron" | "mcp" | "cross-layer" | "config" | "agent-supply-chain";
 
@@ -80,21 +81,47 @@ export interface ScanOptions {
   ruleIds?: string[];
   minSeverity?: Severity;
   customRules?: AuditRule[];
+  /**
+   * Apply the target's own `.mcp-guard-ignore.json`. Off by default: the file
+   * ships with the code being audited, so an untrusted target must not be able
+   * to switch rules off or hide files from the scan.
+   */
+  useIgnoreFile?: boolean;
+}
+
+/** Present on a result whenever the target ships a `.mcp-guard-ignore.json`. */
+export interface IgnoreFileStatus {
+  applied: boolean;
+  ignoreRules: number;
+  ignoreFiles: number;
 }
 
 export interface ScanSummary {
   totalFilesScanned: number;
   totalFindings: number;
-  securityScore: number;
+  /** null exactly when `grade` is "N/A". */
+  securityScore: number | null;
   grade: SecurityGrade;
   bySeverity: Record<Severity, number>;
   byCategory: Record<RuleCategory, number>;
+}
+
+/** A file in a supported language that was found but not read. */
+export interface SkippedFile {
+  file: string;
+  reason: "too-large" | "unreadable";
+  /** Source code (as opposed to data or docs) withholds the grade when skipped. */
+  sourceCode: boolean;
 }
 
 export interface ScanResult {
   toolVersion: string;
   targetDir: string;
   timestamp: string;
+  ignoreFile?: IgnoreFileStatus;
+  skippedFiles: SkippedFile[];
+  /** Build-output directories left out by default, relative to the target. */
+  skippedBuildDirs: string[];
   summary: ScanSummary;
   findings: Finding[];
 }
