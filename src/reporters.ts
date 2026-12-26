@@ -25,9 +25,15 @@ function describeIgnoreFile(result: ScanResult): string | undefined {
 /** Why a result carries no grade, or undefined when it is graded. */
 export function describeUngraded(result: ScanResult): string | undefined {
   if (result.summary.grade !== "N/A") return undefined;
-  if (result.summary.totalFilesScanned === 0) return "no files were scanned";
+  const reasons: string[] = [];
+  if (result.summary.totalFilesScanned === 0) reasons.push("no files were scanned");
   const skipped = result.skippedFiles.filter((f) => f.sourceCode).map((f) => `${f.file} (${f.reason})`);
-  return `source files were skipped: ${listSome(skipped)}; use --exclude for files you have reviewed another way`;
+  if (skipped.length > 0) reasons.push(`source files were skipped: ${listSome(skipped)}`);
+  const unread = result.unreadLanguages.map((l) => `${l.language} (${l.files} file${l.files === 1 ? "" : "s"}, e.g. ${l.example})`);
+  if (unread.length > 0) reasons.push(`no rule covers source code in ${listSome(unread)}`);
+  if (skipped.length + unread.length === 0) return reasons.join("; ");
+  const pattern = unread.length > 0 ? `, such as --exclude "*${result.unreadLanguages[0].extensions[0]}"` : "";
+  return `${reasons.join("; ")}; use --exclude for files you have reviewed another way${pattern}`;
 }
 
 function listSome(items: string[], max = 5): string {
@@ -203,6 +209,7 @@ export function formatSarif(result: ScanResult): string {
           filesScanned: result.summary.totalFilesScanned,
           grade: result.summary.grade,
           skippedFiles: result.skippedFiles,
+          unreadLanguages: result.unreadLanguages,
           skippedBuildDirs: result.skippedBuildDirs,
           ignoreFile: result.ignoreFile
         },

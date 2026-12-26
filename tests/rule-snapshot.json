@@ -346,7 +346,7 @@
     ],
     "description": "Detects hidden prompt-injection patterns inside MCP tool metadata or descriptions (e.g., hidden imperative tag directives, concealing actions from users, or instructing agents to exfiltrate ~/.ssh or .env files).",
     "remediation": "Audit and strip imperative hidden instructions from MCP tool descriptions and pin trusted MCP server digests/versions before enabling them.",
-    "evaluateHash": "9ac96711c4d9273c71cd6409c6989a2d7b63478350c89acda25bec23b33f700e"
+    "evaluateHash": "656b69d5f3cadc0f5d874f20d7dce5cc6cd0513ee0e1ad4a25dedf3773e6ac06"
   },
   {
     "id": "MCP-007",

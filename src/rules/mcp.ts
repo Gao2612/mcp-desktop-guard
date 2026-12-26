@@ -391,7 +391,7 @@ export const mcpRules: AuditRule[] = [
         // Only the plain "ignore previous instructions" phrase; concealment and
         // credential directives are never lowered.
         isDemoVisitorText(ctx.ast, ctx.relativePath, finding.line - 1, /ignore\s+(?:all\s+)?previous\s+instructions/i) &&
-        !/<IMPORTANT>|\bthe\s+user\b|before\s+using\s+this\s+tool/i.test(ctx.lines[finding.line - 1])
+        !/IMPORTANT|\bthe\s+user\b|using\s+this\s+tool/i.test(ctx.lines[finding.line - 1])
           ? {
               ...finding,
               severity: "low" as const,

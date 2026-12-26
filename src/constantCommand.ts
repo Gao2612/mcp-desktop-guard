@@ -107,6 +107,8 @@ export function runsConstantCommand(ast: ts.SourceFile | undefined, call: ts.Cal
   return isSelfContainedCommand(command);
 }
 
+const EXEC_NAMES = new Set(["exec", "execSync"]);
+
 /** Whether every exec/execSync call on a (0-based) line, of which there is one or more, is constant. */
 export function onlyConstantExecOnLine(ast: ts.SourceFile | undefined, line: number): boolean {
   if (!ast || !parsedCleanly(ast)) return false;
@@ -114,7 +116,7 @@ export function onlyConstantExecOnLine(ast: ts.SourceFile | undefined, line: num
   visitAst(ast, (node) => {
     if (!ts.isCallExpression(node)) return;
     const callee = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression;
-    if (ts.isIdentifier(callee) && /^exec(?:Sync)?$/.test(callee.text) && lineOf(ast, callee) === line) calls.push(node);
+    if (ts.isIdentifier(callee) && EXEC_NAMES.has(callee.text) && lineOf(ast, callee) === line) calls.push(node);
   });
   return calls.length > 0 && calls.every((call) => runsConstantCommand(ast, call));
 }

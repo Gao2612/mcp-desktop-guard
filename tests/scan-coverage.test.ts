@@ -104,3 +104,63 @@ test("ungraded results stay ungraded through a baseline filter and in reports", 
     }
   });
 });
+
+const RUST = 'fn main() { let a = std::env::args().nth(1).unwrap(); std::process::Command::new("sh").arg("-c").arg(a).status().unwrap(); }\n';
+
+test("source code in a language no rule covers is named and withholds the grade", () => {
+  withTarget({ "a.py": "print(1)\n", "core/main.rs": RUST, "core/lib.rs": "", "ios/App.swift": "" }, (dir) => {
+    const result = scanDirectory({ targetDir: dir });
+    assert.equal(result.summary.totalFilesScanned, 1);
+    assert.equal(result.summary.securityScore, null);
+    assert.equal(result.summary.grade, "N/A");
+    assert.deepEqual(
+      result.unreadLanguages.map((l) => [l.language, l.files, l.extensions]),
+      [["Rust", 2, [".rs"]], ["Swift", 1, [".swift"]]]
+    );
+    for (const format of [formatConsole, formatMarkdown]) {
+      assert.match(format(result), /Not graded.*Rust \(2 files.*Swift \(1 file,.*--exclude "\*\.rs"/);
+      assert.doesNotMatch(format(result), /100\/100/);
+    }
+    assert.deepEqual(JSON.parse(formatJson(result)).unreadLanguages, result.unreadLanguages);
+    assert.deepEqual(JSON.parse(formatSarif(result)).runs[0].properties.unreadLanguages, result.unreadLanguages);
+
+    const gated = runCli(dir, "--fail-on", "high");
+    assert.equal(gated.status, 1);
+    assert.match(gated.stderr, /not graded.*Rust/);
+
+    // The way out that the report names: the caller has checked these files elsewhere.
+    const accepted = scanDirectory({ targetDir: dir, exclude: ["*.rs", "ios"] });
+    assert.deepEqual(accepted.unreadLanguages, []);
+    assert.equal(accepted.summary.securityScore, 100);
+    assert.equal(runCli(dir, "--fail-on", "high", "--exclude", "*.rs", "--exclude", "ios").status, 0);
+  });
+});
+
+test("an unread language is named for a single file, and findings elsewhere are still listed", () => {
+  withTarget({ "main.rs": RUST, "tool.ts": VULNERABLE }, (dir) => {
+    const mixed = scanDirectory({ targetDir: dir });
+    assert.ok(mixed.summary.bySeverity.critical > 0);
+    assert.equal(mixed.summary.securityScore, null);
+    const single = scanDirectory({ targetDir: path.join(dir, "main.rs") });
+    assert.equal(single.unreadLanguages[0].example, "main.rs");
+    assert.match(formatConsole(single), /no files were scanned; no rule covers source code in Rust/);
+  });
+});
+
+test("data, docs, declarations and dependency directories are not unread source code", () => {
+  const files = {
+    "ok.ts": "export const a = 1;\n",
+    "logo.svg": "<svg/>",
+    "notes.txt": "hi",
+    "Cargo.toml": "",
+    "style.css": "",
+    "types.d.ts": "export declare const a: number;\n",
+    "node_modules/x/binding.cc": "",
+    "build/out.rs": ""
+  };
+  withTarget(files, (dir) => {
+    const result = scanDirectory({ targetDir: dir });
+    assert.deepEqual(result.unreadLanguages, []);
+    assert.equal(result.summary.securityScore, 100);
+  });
+});
