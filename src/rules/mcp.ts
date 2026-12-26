@@ -5,6 +5,24 @@ import { isPinnedManifestRequest } from "../pinnedDownload.js";
 import { AuditRule } from "../types.js";
 import { collectLineMatches } from "./electron.js";
 
+/**
+ * `server.listen(endpoint)` on a `net` server whose endpoint is a Unix
+ * socket path / Windows named pipe is local IPC, not a TCP bind: Node
+ * treats a string path argument as an IPC endpoint, so nothing is exposed
+ * on any network interface. Require both an IPC-flavoured argument name
+ * and an IPC marker in the file (net import, named-pipe path, .sock path)
+ * so a plain `listen(port)` variable is still flagged.
+ */
+function isIpcListen(line: string, content: string): boolean {
+  const arg = line.match(/\.listen\s*\(\s*([\w$]+(?:\.[\w$]+)*)/)?.[1];
+  if (!arg) return false;
+  const name = arg.split(".").pop() ?? "";
+  if (!/endpoint|socket|pipe|sock/i.test(name)) return false;
+  return /(?:from\s+["'](?:node:)?net["']|require\(\s*["'](?:node:)?net["']\s*\)|\\\\\.\\pipe\\|\.sock\b)/.test(
+    content
+  );
+}
+
 export const mcpRules: AuditRule[] = [
   {
     id: "MCP-001",
@@ -458,7 +476,10 @@ export const mcpRules: AuditRule[] = [
               this,
               /\.listen\s*\(\s*(?:\d+|[\w$]+(?:\.[\w$]+)*)\s*(?:\)|,\s*(?:async\s*)?(?:\(|function\b))/,
               "HTTP server listens with no host specified, which binds all network interfaces (`0.0.0.0`), without visible authentication or Origin/Host guard.",
-              (line, idx, context) => noAuthGuard(line, idx, context) && !onlySubscribesToEvents(context.ast, idx)
+              (line, idx, context) =>
+                noAuthGuard(line, idx, context) &&
+                !onlySubscribesToEvents(context.ast, idx) &&
+                !isIpcListen(line, context.content)
             )
           : [];
       // Unauthenticated all-interfaces bind plus a code-execution tool in
