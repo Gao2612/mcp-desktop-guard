@@ -137,7 +137,7 @@
     ],
     "description": "Uses TypeScript AST inspection to detect Electron BrowserWindow/WebPreferences enabling nodeIntegration or disabling contextIsolation.",
     "remediation": "Set `nodeIntegration: false`, `contextIsolation: true`, and `sandbox: true`, exposing only narrow, validated APIs via `contextBridge.exposeInMainWorld`.",
-    "evaluateHash": "f01121d784b18c66c7a36eb8d7759de729642ec89d75d5948f8f91e5a74df3eb"
+    "evaluateHash": "b19f412a0c21af0a37138d1fd6c39e958f296d24238b5f29d8c66bea7e46eb0a"
   },
   {
     "id": "EL-002",

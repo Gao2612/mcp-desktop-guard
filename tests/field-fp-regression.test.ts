@@ -104,3 +104,54 @@ test("TAURI-001 still fires on every other shell:allow-execute grant, on the rig
   assert.equal(scan({ "capabilities/a.json": JSON.stringify([{ permissions: [empty] }, { permissions: ["shell:allow-execute"] }]) }, "TAURI-001").length, 1);
   assert.equal(scan({ "capabilities/a.json": '{ // note\n "permissions": [{ "identifier": "shell:allow-execute", "allow": [] }] }' }, "TAURI-001").length, 1);
 });
+
+const windowWith = (prefs: string) => `new BrowserWindow({\n  webPreferences: { ${prefs} }\n});`;
+const manifest = (electron: string) => JSON.stringify({ devDependencies: { electron } });
+
+test("EL-001 lowers nodeIntegration to medium when context isolation is on", () => {
+  const isolated: Array<Record<string, string>> = [
+    { "package.json": manifest("39.8.10"), "main.js": windowWith("nodeIntegration: true") },
+    { "package.json": manifest("^12.0.0"), "main.js": windowWith("nodeIntegration: true") },
+    { "package.json": manifest(">=20"), "src/desktop/main.js": windowWith("nodeIntegration: true") },
+    { "package.json": manifest("30.0.0"), "app/package.json": "{}", "app/main.js": windowWith("nodeIntegration: true") },
+    { "main.js": windowWith("nodeIntegration: true, contextIsolation: true") }
+  ];
+  for (const files of isolated) {
+    const findings = scan(files, "EL-001");
+    assert.deepEqual(findings.map((f) => f.severity), ["medium"], JSON.stringify(files));
+    assert.match(findings[0].message, /sandbox/);
+  }
+});
+
+test("EL-001 stays critical when isolation is off, unclear, or the Electron version is old or unknown", () => {
+  const modern = manifest("39.8.10");
+  for (const prefs of [
+    "nodeIntegration: true, contextIsolation: isDev",
+    "nodeIntegration: true, ...prefs",
+    "nodeIntegration: true, [key]: false",
+    "nodeIntegration: true, contextIsolation",
+    "nodeIntegration: true, contextIsolation: true, contextIsolation: isDev"
+  ])
+    assert.deepEqual(
+      scan({ "package.json": modern, "main.js": windowWith(prefs) }, "EL-001").map((f) => f.severity), ["critical"], prefs
+    );
+  assert.deepEqual(
+    scan({ "package.json": modern, "main.js": windowWith("nodeIntegration: true, contextIsolation: false") }, "EL-001").map((f) => f.severity),
+    ["critical", "critical"]
+  );
+  for (const version of ["11.5.0", "^9.0.0", "latest", "*", ">=8", "11 || 12", "workspace:*", "<20"])
+    assert.deepEqual(
+      scan({ "package.json": manifest(version), "main.js": windowWith("nodeIntegration: true") }, "EL-001").map((f) => f.severity),
+      ["critical"], version
+    );
+  assert.equal(scan({ "main.js": windowWith("nodeIntegration: true") }, "EL-001")[0].severity, "critical");
+  // The nearest manifest that names Electron decides.
+  const nested = { "package.json": modern, "old/package.json": manifest("8.0.0"), "old/main.js": windowWith("nodeIntegration: true") };
+  assert.equal(scan(nested, "EL-001")[0].severity, "critical");
+});
+
+test("a lowered finding respects the minimum severity", () => {
+  const files = { "package.json": manifest("39.8.10"), "main.js": windowWith("nodeIntegration: true") };
+  assert.deepEqual(scan(files, "EL-001", { minSeverity: "high" }), []);
+  assert.equal(scan(files, "EL-001", { minSeverity: "medium" }).length, 1);
+});

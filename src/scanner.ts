@@ -293,7 +293,12 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     for (const rule of activeRules) {
       if (!rule.languages.includes(language)) continue;
       if (SEVERITY_RANK[rule.severity] < minRank) continue;
-      findings.push(...rule.evaluate(ctx).map((f) => discloseHiddenCode(f, ctx.lines[f.line - 1])));
+      findings.push(
+        ...rule
+          .evaluate(ctx)
+          .filter((f) => SEVERITY_RANK[f.severity] >= minRank)
+          .map((f) => discloseHiddenCode(f, ctx.lines[f.line - 1]))
+      );
     }
   }
 
