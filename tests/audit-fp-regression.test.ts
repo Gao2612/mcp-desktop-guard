@@ -199,6 +199,206 @@ test("MCP-003 ignores operator-configured API bases; fires on tool-arg URLs", ()
   assert.deepEqual(hits, ["MCP-003:client.ts:7", "MCP-003:plain.ts:1"]);
 });
 
+test("MCP-003 ignores SHA-256-pinned download manifests; fires without the pin", () => {
+  const hits = scan(
+    {
+      "download.mjs": [
+        "import { createHash } from 'crypto';",
+        "const SPEC_ROOT = 'https://example.dev/specs/abc123';",
+        "export const SPECS = { v1: { url: `${SPEC_ROOT}/v1.yaml`, sha256: '" +
+          "a".repeat(64) +
+          "' } };",
+        "export async function download({ url, sha256 }) {",
+        "  const response = await fetch(url);",
+        "  const body = Buffer.from(await response.arrayBuffer());",
+        "  if (createHash('sha256').update(body).digest('hex') !== sha256) throw new Error('mismatch');",
+        "  return body;",
+        "}"
+      ].join("\n"),
+      "unpinned.mjs": "export async function go(url) { return fetch(url); }"
+    },
+    ["MCP-003"]
+  );
+  assert.deepEqual(hits, ["MCP-003:unpinned.mjs:1"]);
+});
+
+/**
+ * The manifest exemption must follow the fetched value, not the file: one
+ * pinned download next to an unrelated request must not silence the latter.
+ */
+const PIN = "a".repeat(64);
+const PINNED_HEAD = [
+  "import { createHash } from 'node:crypto';",
+  "const ROOT = 'https://example.dev/specs';",
+  `const SPECS = { v1: { url: \`\${ROOT}/v1.yaml\`, sha256: '${PIN}' }, v2: { url: 'https://example.dev/v2.yaml', sha256: '${PIN}' } };`
+];
+const VERIFY = [
+  "  const body = Buffer.from(await response.arrayBuffer());",
+  "  if (createHash('sha256').update(body).digest('hex') !== sha256) throw new Error('mismatch');",
+  "  return body;",
+  "}"
+];
+const PINNED_DOWNLOAD = [
+  "export async function download({ url, sha256 }) {",
+  "  const response = await fetch(url);",
+  ...VERIFY
+];
+
+function mcp003Lines(lines: string[]): string[] {
+  return scan({ "a.mjs": lines.join("\n") }, ["MCP-003"]).map((hit) => hit.split(":")[2]);
+}
+
+test("MCP-003 still fires on other requests in a file with a pinned manifest", () => {
+  const tool = "server.tool('get', {}, async ({ url }) => { const r = await fetch(url); return r.text(); });";
+  assert.deepEqual(mcp003Lines([...PINNED_HEAD, ...PINNED_DOWNLOAD, tool]), ["10"]);
+  // The caller supplies both the URL and the hash: the repository pins nothing.
+  const both = [
+    "server.tool('get', {}, async ({ url, sha256 }) => {",
+    "  const response = await fetch(url);",
+    ...VERIFY.slice(0, 3),
+    "});"
+  ];
+  assert.deepEqual(mcp003Lines([...PINNED_HEAD, ...both]), ["5"]);
+  // Tool arguments passed through a helper that verifies a caller-chosen hash.
+  assert.deepEqual(
+    mcp003Lines([...PINNED_HEAD, ...PINNED_DOWNLOAD, "server.tool('get', {}, async (args) => download(args));"]),
+    ["5"]
+  );
+  assert.deepEqual(
+    mcp003Lines([...PINNED_HEAD, ...PINNED_DOWNLOAD, "server.tool('get', {}, download);"]),
+    ["5"]
+  );
+  assert.deepEqual(
+    mcp003Lines([...PINNED_HEAD, ...PINNED_DOWNLOAD, "export const all = (args) => args.items.map(download);"]),
+    ["5"]
+  );
+});
+
+test("MCP-003 manifest exemption requires a fixed host and an enforced check", () => {
+  const variants: Record<string, string[]> = {
+    "no comparison": [
+      ...PINNED_HEAD,
+      "export async function download({ url, sha256 }) {",
+      "  const response = await fetch(url);",
+      "  const body = Buffer.from(await response.arrayBuffer());",
+      "  console.log(createHash('sha256').update(body).digest('hex'), sha256);",
+      "  return body;",
+      "}"
+    ],
+    "mismatch only logged": [
+      ...PINNED_HEAD,
+      "export async function download({ url, sha256 }) {",
+      "  const response = await fetch(url);",
+      "  const body = Buffer.from(await response.arrayBuffer());",
+      "  if (createHash('sha256').update(body).digest('hex') !== sha256) console.warn('mismatch');",
+      "  return body;",
+      "}"
+    ],
+    "check is optional": [
+      ...PINNED_HEAD,
+      "export async function download({ url, sha256 }, strict) {",
+      "  const response = await fetch(url);",
+      "  const body = Buffer.from(await response.arrayBuffer());",
+      "  if (strict) { if (createHash('sha256').update(body).digest('hex') !== sha256) throw new Error('mismatch'); }",
+      "  return body;",
+      "}"
+    ],
+    "hashes something else": [
+      ...PINNED_HEAD,
+      "export async function download({ url, sha256 }) {",
+      "  const response = await fetch(url);",
+      "  if (createHash('sha256').update('fixed').digest('hex') !== sha256) throw new Error('mismatch');",
+      "  return response;",
+      "}"
+    ],
+    "url reassigned": [
+      ...PINNED_HEAD,
+      "export async function download({ url, sha256 }, override) {",
+      "  url = override;",
+      "  const response = await fetch(url);",
+      ...VERIFY
+    ],
+    "url reassigned by destructuring": [
+      ...PINNED_HEAD,
+      "export async function download({ url, sha256 }, override) {",
+      "  ({ url } = override);",
+      "  const response = await fetch(url);",
+      ...VERIFY
+    ],
+    "entry rewritten before the call": [
+      ...PINNED_HEAD,
+      ...PINNED_DOWNLOAD,
+      "export const go = (args) => { const spec = SPECS.v1; spec.url = args.url; return download(spec); };"
+    ],
+    "host is dynamic": [
+      "import { createHash } from 'node:crypto';",
+      `const SPECS = { v1: { url: \`https://\${process.env.HOST}/v1\`, sha256: '${PIN}' } };`,
+      "const PAD = 1;",
+      ...PINNED_DOWNLOAD
+    ],
+    "one entry is not pinned": [
+      "import { createHash } from 'node:crypto';",
+      `const SPECS = { v1: { url: 'https://example.dev/v1', sha256: '${PIN}' }, v2: { url: process.env.U, sha256: '${PIN}' } };`,
+      "const PAD = 1;",
+      ...PINNED_DOWNLOAD
+    ],
+    "manifest is extended at runtime": [
+      ...PINNED_HEAD.slice(0, 2),
+      PINNED_HEAD[2] + " export const add = (k, v) => { SPECS[k] = v; };",
+      ...PINNED_DOWNLOAD
+    ]
+  };
+  for (const [name, lines] of Object.entries(variants)) {
+    assert.equal(mcp003Lines(lines).length, 1, name);
+  }
+});
+
+test("MCP-003 stays silent on the common pinned-manifest download shapes", () => {
+  const body = ["  const response = await fetch(url);", ...VERIFY];
+  const shapes: Record<string, string[]> = {
+    "called with manifest entries": [
+      ...PINNED_HEAD,
+      ...PINNED_DOWNLOAD,
+      "await download(SPECS.v1);",
+      "for (const spec of Object.values(SPECS)) await download(spec);",
+      "await Promise.all(Object.values(SPECS).map((spec) => download(spec)));",
+      "await Promise.all(Object.values(SPECS).map(download));"
+    ],
+    "logs the url": [
+      ...PINNED_HEAD,
+      "export async function download({ url, sha256 }) {",
+      "  console.log({ url });",
+      ...body
+    ],
+    "looked up by name": [
+      ...PINNED_HEAD,
+      "export async function get(name) {",
+      "  const { url, sha256 } = SPECS[name];",
+      ...body
+    ],
+    "loop over entries": [
+      ...PINNED_HEAD,
+      "for (const [name, { url, sha256 }] of Object.entries(SPECS)) {",
+      ...body.filter((line) => !line.includes("return"))
+    ],
+    "renamed pin, digest in a variable, incremental hash": [
+      ...PINNED_HEAD,
+      "export const get = async ({ url, sha256: expected }) => {",
+      "  const response = await fetch(url);",
+      "  const bytes = new Uint8Array(await response.arrayBuffer());",
+      "  const hash = createHash('sha256');",
+      "  hash.update(bytes);",
+      "  const actual = hash.digest('hex');",
+      "  if (actual !== expected) { console.error('bad'); throw new Error('mismatch'); }",
+      "  return bytes;",
+      "};"
+    ]
+  };
+  for (const [name, lines] of Object.entries(shapes)) {
+    assert.deepEqual(mcp003Lines(lines), [], name);
+  }
+});
+
 test("--exclude-tests patterns skip harness/tester packages and python tests", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mdg-excl-"));
   try {

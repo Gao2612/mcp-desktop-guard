@@ -1,3 +1,4 @@
+import { isPinnedManifestRequest } from "../pinnedDownload.js";
 import { AuditRule } from "../types.js";
 import { collectLineMatches } from "./electron.js";
 
@@ -230,6 +231,9 @@ export const mcpRules: AuditRule[] = [
               /this\.#?url\s*=\s*options\.url\b/.test(context.content))
           )
             return false;
+          // Download from an in-repo manifest of literal https URLs with pinned
+          // SHA-256 digests: this request's host is fixed by the repository.
+          if (bareUrlArg && isPinnedManifestRequest(context.ast, idx)) return false;
           return true;
         }
       );
