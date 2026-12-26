@@ -315,7 +315,9 @@ export const mcpRules: AuditRule[] = [
               line: h.line,
               column: h.column,
               snippet: (ctx.lines[h.line - 1] ?? "").trim().slice(0, 180),
-              message: `Python AST detected ${h.detail}; use \`ast.literal_eval()\` or explicit dispatch maps instead.`,
+              message: h.decoder
+                ? `Python AST detected ${h.detail} running code it decodes at runtime (\`${h.decoder}\`), which keeps the real code out of the source; decode and read it before trusting this file.`
+                : `Python AST detected ${h.detail}; use \`ast.literal_eval()\` or explicit dispatch maps instead.`,
               remediation: this.remediation
             }));
         }
@@ -335,7 +337,17 @@ export const mcpRules: AuditRule[] = [
         /(?<![\w.])eval\s*\(|\bnew\s+Function\s*\(/,
         "Dynamic JavaScript code evaluation (`eval` / `new Function`) detected.",
         // Ignore regex literals inside security validators/linters (e.g. `{ pattern: /eval\s*\(/ }`)
-        (line) => !/\/[^/\n]*(?:eval|Function)[^/\n]*\/[gimsuy]*/.test(line)
+        (line) => !/\/[^/\n]*(?:eval|Function)[^/\n]*\/[gimsuy]*/.test(line.replace(/\/\*.*?\*\//g, " "))
+      ).map((finding) =>
+        /\batob\s*\(|\bBuffer\.from\s*\([^)]*["'](?:base64|base64url|hex)["']/.test(
+          ctx.lines[finding.line - 1].slice(finding.column - 1)
+        )
+          ? {
+              ...finding,
+              message:
+                "Dynamic JavaScript code evaluation (`eval` / `new Function`) running code it decodes at runtime, which keeps the real code out of the source; decode and read it before trusting this file."
+            }
+          : finding
       );
     }
   },

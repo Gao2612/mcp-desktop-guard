@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { plainSnippet } from "./hiddenCode.js";
 import { recalculateSummary } from "./scanner.js";
 import { Finding, ScanResult } from "./types.js";
 
@@ -76,7 +77,9 @@ export function filterBaselineFindings(
   let suppressedCount = 0;
 
   for (const f of current.findings) {
-    const sKey = fingerprintWithSnippet(f.ruleId, f.file, f.snippet);
+    let sKey = fingerprintWithSnippet(f.ruleId, f.file, f.snippet);
+    const plain = plainSnippet(f);
+    if (plain !== undefined && !snippetCounts.get(sKey)) sKey = fingerprintWithSnippet(f.ruleId, f.file, plain);
     const lKey = fingerprintWithLine(f.ruleId, f.file, f.line);
     const sCount = snippetCounts.get(sKey) ?? 0;
     const lCount = lineCounts.get(lKey) ?? 0;

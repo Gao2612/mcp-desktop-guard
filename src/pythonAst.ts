@@ -5,6 +5,8 @@ export interface PythonAstHit {
   line: number;
   column: number;
   detail: string;
+  /** Decoding call whose output is executed, e.g. `b64decode`. */
+  decoder?: string;
 }
 
 const PY_AST_SCRIPT = `
@@ -17,6 +19,31 @@ except SyntaxError:
     print("[]")
     sys.exit(0)
 
+DECODERS = {
+    "b64decode", "urlsafe_b64decode", "standard_b64decode", "b32decode", "b16decode", "b85decode", "a85decode",
+    "decodebytes", "unhexlify", "a2b_base64", "a2b_hex", "fromhex", "decompress"
+}
+assigned = {}
+for node in ast.walk(tree):
+    if isinstance(node, ast.Assign):
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                assigned.setdefault(target.id, []).append(node.value)
+
+def decoder_in(value, follow=True):
+    """Name of a decoding call inside an expression, looking one assignment back."""
+    for sub in ast.walk(value):
+        if isinstance(sub, ast.Call):
+            name = getattr(sub.func, "attr", getattr(sub.func, "id", ""))
+            if name in DECODERS:
+                return name
+        elif follow and isinstance(sub, ast.Name):
+            for source in assigned.get(sub.id, []):
+                found = decoder_in(source, False)
+                if found:
+                    return found
+    return None
+
 hits = []
 for node in ast.walk(tree):
     if not isinstance(node, ast.Call):
@@ -26,7 +53,11 @@ for node in ast.walk(tree):
     func = node.func
     # Bare builtin evaluation calls only (never attribute calls like model.eval)
     if isinstance(func, ast.Name) and func.id in ("eval", "exec"):
-        hits.append({"kind": "eval", "line": line, "column": col, "detail": f"bare Python builtin {func.id}()"})
+        hit = {"kind": "eval", "line": line, "column": col, "detail": f"bare Python builtin {func.id}()"}
+        decoder = decoder_in(node.args[0]) if node.args else None
+        if decoder:
+            hit["decoder"] = decoder
+        hits.append(hit)
     # Bare builtin open() with dynamic path (never opener.open() or urllib)
     elif isinstance(func, ast.Name) and func.id == "open" and node.args:
         arg0 = node.args[0]
@@ -76,7 +107,13 @@ export function inspectPythonAst(content: string): PythonAstHit[] | undefined {
   if (res.status !== 0 || !res.stdout) return undefined;
   try {
     const parsed = JSON.parse(res.stdout) as PythonAstHit[];
-    return Array.isArray(parsed) ? parsed : undefined;
+    if (!Array.isArray(parsed)) return undefined;
+    // Python counts columns in UTF-8 bytes; everything else here counts characters.
+    const lines = content.split(/\r?\n/);
+    return parsed.map((hit) => ({
+      ...hit,
+      column: Buffer.from(lines[hit.line - 1] ?? "", "utf8").subarray(0, hit.column - 1).toString("utf8").length + 1
+    }));
   } catch {
     return undefined;
   }
