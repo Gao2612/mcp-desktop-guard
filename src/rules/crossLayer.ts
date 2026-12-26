@@ -1,12 +1,13 @@
 import ts from "typescript";
 import { createAstFinding, visitAst } from "../ast.js";
+import { runsConstantCommand } from "../constantCommand.js";
 import { AuditRule, Finding } from "../types.js";
 
 function nodeContainsShellCall(node: ts.Node, sourceFile: ts.SourceFile): boolean {
   let found = false;
   visitAst(node, (child) => {
     if (found) return;
-    if (ts.isCallExpression(child)) {
+    if (ts.isCallExpression(child) && !runsConstantCommand(sourceFile, child)) {
       const exprText = child.expression.getText(sourceFile);
       if (/\b(?:exec|execSync)$/.test(exprText) && !exprText.endsWith(".exec")) {
         found = true;

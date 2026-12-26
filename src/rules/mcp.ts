@@ -1,4 +1,5 @@
 import { onlyDeclaresOnLine, onlySubscribesToEvents } from "../astQueries.js";
+import { isSelfContainedCommand, onlyConstantExecOnLine } from "../constantCommand.js";
 import { isPinnedManifestRequest } from "../pinnedDownload.js";
 import { AuditRule } from "../types.js";
 import { collectLineMatches } from "./electron.js";
@@ -20,7 +21,7 @@ export const mcpRules: AuditRule[] = [
       if (ctx.language === "python") {
         if (ctx.pythonAstHits !== undefined) {
           return ctx.pythonAstHits
-            .filter((h) => h.kind === "shell")
+            .filter((h) => h.kind === "shell" && !(h.command !== undefined && isSelfContainedCommand(h.command)))
             .map((h) => ({
               ruleId: this.id,
               title: this.title,
@@ -72,7 +73,8 @@ export const mcpRules: AuditRule[] = [
           // Ignore wrapper/dispatcher assignments like `execute: exec(def).execute`
           !/\bexecute\s*:\s*exec\s*\(/.test(line) &&
           // `async exec(params: {` declares a method of that name; nothing runs here
-          !onlyDeclaresOnLine(ctx.ast, idx, ["exec", "execSync"])
+          !onlyDeclaresOnLine(ctx.ast, idx, ["exec", "execSync"]) &&
+          !onlyConstantExecOnLine(ctx.ast, idx)
       );
     }
   },
