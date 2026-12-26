@@ -29,6 +29,11 @@ export function collectDisguisedEvaluation(ast: ts.SourceFile): CodeRun[] {
       return;
     }
     if (args.length === 0) return;
+    // `import("data:text/javascript,...")`
+    if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      if (constantTexts(ast, args[0])?.some((text) => /^data:/i.test(text))) found.push({ node, hidden: "decoded" });
+      return;
+    }
     const callee = unwrap(node.expression);
     const direct = /^(?:eval|Function)$/.test(node.expression.getText(ast));
     if (!direct && isEvaluator(ast, callee)) {
@@ -38,10 +43,10 @@ export function collectDisguisedEvaluation(ast: ts.SourceFile): CodeRun[] {
       return;
     }
     const isTimer = ts.isIdentifier(callee) && /^set(?:Timeout|Interval|Immediate)$/.test(callee.text);
-    const isCompile = ts.isPropertyAccessExpression(callee) && callee.name.text === "_compile";
+    const isCompile = ts.isPropertyAccessExpression(callee) && /\b_compile(?:\.(?:call|apply))?$/.test(callee.getText(ast));
     const target = ts.isCallExpression(node) ? resolveCallee(ast, node) : `${callee.getText(ast)}`;
     if (!isTimer && !isCompile && !VM.test(target ?? "")) return;
-    const hidden = originOfText(ast, args[0], 0);
+    const hidden = args.map((arg) => originOfText(ast, arg, 0)).find(Boolean);
     if (hidden) found.push({ node, hidden });
   });
   return found;
@@ -63,6 +68,9 @@ function isEvaluator(ast: ts.SourceFile, expr: ts.Expression, depth = 0): boolea
     if (binding === undefined) return /^(?:eval|Function)$/.test(inner.text);
     return depth < 4 && binding !== "parameter" && ts.isIdentifier(binding.name) && binding.initializer !== undefined && isEvaluator(ast, binding.initializer, depth + 1);
   }
+  // `global[atob("...")](...)`: whatever it names, the name is hidden on purpose.
+  if (ts.isElementAccessExpression(inner) && ts.isIdentifier(unwrap(inner.expression)) && GLOBAL_OBJECT.test(unwrap(inner.expression).getText(ast)))
+    if (originOfText(ast, inner.argumentExpression, 0) === "decoded") return true;
   const member = memberName(ast, inner);
   if (member === undefined) return false;
   const owner = unwrap((inner as ts.PropertyAccessExpression | ts.ElementAccessExpression).expression);

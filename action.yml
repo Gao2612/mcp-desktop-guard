@@ -24,7 +24,7 @@ inputs:
     required: false
     default: "high"
   exclude:
-    description: "Optional path or folder name to exclude"
+    description: "Optional paths or folder names to exclude, one per line"
     required: false
     default: ""
   exclude-tests:
@@ -61,25 +61,15 @@ runs:
 
     - name: Run security audit
       shell: bash
-      run: |
-        EXTRA_ARGS=""
-        if [ "${{ inputs.exclude-tests }}" = "true" ]; then
-          EXTRA_ARGS="$EXTRA_ARGS --exclude-tests"
-        fi
-        if [ "${{ inputs.use-ignore-file }}" = "true" ]; then
-          EXTRA_ARGS="$EXTRA_ARGS --use-ignore-file"
-        fi
-        if [ -n "${{ inputs.exclude }}" ]; then
-          EXTRA_ARGS="$EXTRA_ARGS --exclude ${{ inputs.exclude }}"
-        fi
-        if [ -n "${{ inputs.baseline }}" ]; then
-          EXTRA_ARGS="$EXTRA_ARGS --baseline ${{ inputs.baseline }}"
-        fi
-        if [ -n "${{ inputs.rules }}" ]; then
-          EXTRA_ARGS="$EXTRA_ARGS --rules ${{ inputs.rules }}"
-        fi
-        node "${{ github.action_path }}/dist/cli.js" "${{ inputs.target }}" \
-          --format "${{ inputs.format }}" \
-          --output "${{ inputs.output }}" \
-          --fail-on "${{ inputs.fail-on }}" \
-          $EXTRA_ARGS
+      # Inputs reach the script as variables, so that text in them is never run as part of it.
+      env:
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_EXCLUDE: ${{ inputs.exclude }}
+        INPUT_EXCLUDE_TESTS: ${{ inputs.exclude-tests }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_RULES: ${{ inputs.rules }}
+        INPUT_USE_IGNORE_FILE: ${{ inputs.use-ignore-file }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/run-action.sh"

@@ -59,6 +59,15 @@ function isSeverity(value: string): value is Severity {
   return value === "low" || value === "medium" || value === "high" || value === "critical";
 }
 
+/** The value of an option. A missing one is an error: ignoring it would quietly scan something else. */
+function valueOf(option: string, value: string | undefined): string {
+  if (value === undefined || value === "" || /^--?[a-z]/i.test(value)) {
+    console.error(`Missing value after ${option}`);
+    process.exit(2);
+  }
+  return value;
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.length === 0 || args.includes("-h") || args.includes("--help")) {
@@ -96,7 +105,7 @@ async function main(): Promise<void> {
   };
 
   const lockIdx = args.indexOf("--lockfile");
-  const lockfile = lockIdx >= 0 && args[lockIdx + 1] ? args[lockIdx + 1] : "mcp-lock.json";
+  const lockfile = lockIdx >= 0 ? valueOf("--lockfile", args[lockIdx + 1]) : "mcp-lock.json";
 
   const pinIdx = args.indexOf("--pin-mcp");
   if (pinIdx >= 0) {
@@ -155,10 +164,9 @@ async function main(): Promise<void> {
       }
       format = val;
     } else if (arg === "--output") {
-      outputPath = args[++i];
+      outputPath = valueOf(arg, args[++i]);
     } else if (arg === "--exclude") {
-      const val = args[++i];
-      if (val) exclude.push(val);
+      exclude.push(valueOf(arg, args[++i]));
     } else if (arg === "--exclude-tests") {
       exclude.push(
         "test",
@@ -207,18 +215,18 @@ async function main(): Promise<void> {
       }
       llmProvider = val;
     } else if (arg === "--llm-model") {
-      llmModel = args[++i];
+      llmModel = valueOf(arg, args[++i]);
     } else if (arg === "--llm-filter-fp") {
       llmFilterFp = true;
     } else if (arg === "--fix-diff") {
       fixDiff = true;
     } else if (arg === "--fix-diff-out") {
       fixDiff = true;
-      fixDiffOut = args[++i];
+      fixDiffOut = valueOf(arg, args[++i]);
     } else if (arg === "--baseline") {
-      baselinePath = args[++i];
+      baselinePath = valueOf(arg, args[++i]);
     } else if (arg === "--rules") {
-      customRulesPath = args[++i];
+      customRulesPath = valueOf(arg, args[++i]);
     } else if (!arg.startsWith("-") && !positionalSet) {
       targetDir = arg;
       positionalSet = true;

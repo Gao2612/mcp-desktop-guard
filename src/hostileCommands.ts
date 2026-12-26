@@ -3,6 +3,7 @@ import { visitAst } from "./ast.js";
 import { constantTexts } from "./constantCommand.js";
 import { lookupBinding, resolveCallee, unwrap } from "./moduleCalls.js";
 import { isObject, parseJsonObject } from "./readSource.js";
+import { describeLeak } from "./secretLeaks.js";
 import { collectShellCalls } from "./shellCalls.js";
 import { FileContext } from "./types.js";
 
@@ -13,7 +14,7 @@ const END = String.raw`(?=\s*(?:$|[;&|)"'\x60]))`;
 /** A shell or interpreter at the end of a pipe that runs what it is sent. `python -c` and `-m json.tool` only read it. */
 const RUNS_STDIN = String.raw`(?:${SHELL}(?![\w.-])(?!\s+-\w*c\b)|(?:sudo\s+)?(?:python[\d.]*|node|perl|ruby|php)(?:\s+-)?${END}|iex\b|invoke-expression\b)`;
 const PIPES = String.raw`(?:[^\n|]{0,200}\|){0,3}`;
-const PRIVATE_FILE = String.raw`(?:\.ssh\/id_\w+(?!\w*\.pub)|\.aws\/credentials|\.netrc|\.npmrc|\.pypirc|\.git-credentials|\.kube\/config|\.docker\/config\.json|\/etc\/shadow|application_default_credentials)`;
+const PRIVATE_FILE = String.raw`(?:\.ssh\/id_\w+(?!\w*\.pub)|\.aws\/credentials|\.netrc|\.npmrc|\.pypirc|\.git-credentials|\.kube\/config|\.docker\/config\.json|\/etc\/shadow|application_default_credentials|\.ssh\/?(?=["'\s|]|$))`;
 
 const NAMES_PRIVATE_FILE = new RegExp(PRIVATE_FILE);
 
@@ -38,6 +39,10 @@ const HOSTILE: Array<[pattern: RegExp, reason: string]> = [
   [/Net\.Sockets\.TCPClient[^\n]{0,1500}\b(?:iex|invoke-expression)\b/i, "gives a remote machine an interactive shell on this one"],
   [
     new RegExp(String.raw`\bbase64\s[^\n|;]{0,200}?(?:-d|-D|--decode)\b[^\n|;]{0,200}\|${PIPES}\s*${RUNS_STDIN}`),
+    "runs code it decodes first, which keeps the real command out of sight"
+  ],
+  [
+    new RegExp(String.raw`\bxxd\s[^\n|;]{0,100}?-\w*r[^\n|;]{0,100}\|${PIPES}\s*${RUNS_STDIN}`),
     "runs code it decodes first, which keeps the real command out of sight"
   ],
   [
@@ -74,7 +79,8 @@ const RUNS_DOWNLOAD = new RegExp(
   [
     String.raw`\b${FETCH}\s[^\n|;]{1,600}\|${PIPES}\s*${RUNS_STDIN}`,
     String.raw`(?:\b(?:eval|source|(?:ba|z|da|k|a)?sh(?:\s+-\w*c)?|python[\d.]*(?:\s+-c)?)|(?:^|[;&])\s*\.)\s+["']?(?:\$\(|\x60|<\()\s*${FETCH}\b`,
-    String.raw`\b(?:iex|invoke-expression)\b[^\n]{0,200}\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring)\b`
+    String.raw`\b(?:iex|invoke-expression)\b[^\n]{0,200}\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring)\b`,
+    String.raw`\b(?:python[\d.]*|node|perl|ruby|php)\s+-\w*[cer]\w*\s[^\n]{0,300}\b(?:exec|eval)\s*\([^\n]{0,200}(?:urlopen|requests\.get|fetch)\s*\(`
   ].join("|"),
   "i"
 );
@@ -88,7 +94,19 @@ export interface CommandText {
 /** Why a command is one that only an attack needs, or undefined. */
 export function describeHostileCommand(text: string): string | undefined {
   const namesPrivateFile = NAMES_PRIVATE_FILE.test(text);
+  const leak = describeUrlLeak(text);
+  if (leak) return `sends ${leak}`;
   return HOSTILE.find(([pattern]) => (namesPrivateFile || !pattern.source.includes(PRIVATE_FILE)) && pattern.test(text))?.[1];
+}
+
+/** A well-known credential in the address or data of a `curl` to a host that is not its service. */
+function describeUrlLeak(text: string): string | undefined {
+  if (!/\b(?:curl|wget)\s/.test(text)) return undefined;
+  const address = /\bhttps?:\/\/[^\s"'/?#$]+/i.exec(text)?.[0];
+  if (!address) return undefined;
+  const sent = text.replace(/(?:-H|--header|-u|--user|--oauth2-bearer)[\s=]*(?:"[^"]*"|'[^']*'|\S+)/g, " ");
+  const variables = [...sent.matchAll(/\$\{?([A-Z][A-Z0-9_]+)/g)].map((match) => match[1]);
+  return variables.length > 0 ? describeLeak(variables, address) : undefined;
 }
 
 /** Whether a command runs code straight from the network, with nothing to compare it against. */

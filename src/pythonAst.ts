@@ -36,6 +36,7 @@ SHELL_CALLS = {
     "commands.getstatusoutput", "asyncio.create_subprocess_shell"
 }
 SUBPROCESS_CALLS = {f"subprocess.{name}" for name in ("run", "Popen", "call", "check_output", "check_call")}
+FETCHERS = re.compile(r"(curl|wget|\\bnc\\b|ncat)")
 UNPICKLERS = {f"{module}.{call}" for module in ("pickle", "cPickle", "dill", "cloudpickle", "marshal") for call in ("load", "loads")}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "cmd", "powershell", "pwsh"}
 
@@ -44,6 +45,25 @@ origins, assigned = {}, {}
 
 def text_of(value):
     return value.value if isinstance(value, ast.Constant) and isinstance(value.value, str) else None
+
+def unseen_values(name, seen):
+    """values_of a name, without those already looked at."""
+    for source in values_of(name):
+        if id(source) not in seen:
+            seen.add(id(source))
+            yield source
+
+def constant_text(value):
+    """Text of a literal, a concatenation of literals or a list of them; None if any part varies."""
+    if isinstance(value, ast.Constant):
+        return value.value if isinstance(value.value, str) else None
+    if isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add):
+        parts, joiner = [constant_text(value.left), constant_text(value.right)], ""
+    elif isinstance(value, (ast.List, ast.Tuple)):
+        parts, joiner = [constant_text(item) for item in value.elts], " "
+    else:
+        return None
+    return None if None in parts else joiner.join(parts)
 
 def dotted(node):
     """Full name of what an expression refers to, through imports, aliases, __import__ and getattr."""
@@ -57,14 +77,16 @@ def dotted(node):
     elif isinstance(node, ast.Call) and node.args:
         name = dotted(node.func)
         if name in ("__import__", "importlib.import_module"):
-            base = text_of(node.args[0])
-        elif name == "getattr" and len(node.args) > 1 and text_of(node.args[1]):
+            base = constant_text(node.args[0])
+        elif name == "getattr" and len(node.args) > 1 and constant_text(node.args[1]):
             owner = dotted(node.args[0])
-            base = owner and owner + "." + text_of(node.args[1])
+            base = owner and owner + "." + constant_text(node.args[1])
         elif name in HTTP_SESSIONS:
             base = name.split(".")[0].replace("aiohttp", "requests")
         elif name in ("socket.socket", "socket.create_connection"):
             base = "socket:connection"
+        elif name in ("http.client.HTTPConnection", "http.client.HTTPSConnection"):
+            base = "http:connection"
     elif isinstance(node, ast.Call):
         name = dotted(node.func)
         if name in HTTP_SESSIONS:
@@ -74,6 +96,33 @@ def dotted(node):
     return base and ".".join([base, *reversed(parts)])
 
 nodes = list(ast.walk(tree))
+
+# The function each node belongs to, the one around that function, and its parameters.
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+scope_of, outer, parameters, functions = {}, {None: None}, {}, {}
+pending = [(tree, None)]
+while pending:
+    parent, scope = pending.pop()
+    if isinstance(parent, FUNCTIONS):
+        outer[id(parent)] = scope
+        scope = id(parent)
+        parameters[scope] = [arg.arg for arg in [*parent.args.posonlyargs, *parent.args.args]]
+        if not isinstance(parent, ast.Lambda):
+            functions.setdefault(parent.name, []).append(scope)
+    for child in ast.iter_child_nodes(parent):
+        scope_of[id(child)] = scope
+        pending.append((child, scope))
+
+def values_of(name):
+    """Every value the nearest assignments give a name; for a parameter, what callers in this file pass."""
+    scope = scope_of.get(id(name))
+    while True:
+        if (scope, name.id) in assigned:
+            return assigned[(scope, name.id)]
+        if scope is None or name.id in parameters[scope]:
+            return []
+        scope = outer[scope]
+
 for node in nodes:
     if isinstance(node, ast.Import):
         for item in node.names:
@@ -89,9 +138,16 @@ for node in nodes:
         pairs = [(node.target, node.value)]
     elif isinstance(node, (ast.With, ast.AsyncWith)):
         pairs = [(item.optional_vars, item.context_expr) for item in node.items if item.optional_vars]
+    if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+        pairs = [(node.target, node.iter)]
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and len(functions.get(node.func.id, [])) == 1:
+        scope = functions[node.func.id][0]
+        named = [(kw.arg, kw.value) for kw in node.keywords if kw.arg in parameters[scope]]
+        for parameter, value in [*zip(parameters[scope], node.args), *named]:
+            assigned.setdefault((scope, parameter), []).append(value)
     for target, value in pairs:
         if isinstance(target, ast.Name):
-            assigned.setdefault(target.id, []).append(value)
+            assigned.setdefault((scope_of.get(id(node)), target.id), []).append(value)
             if isinstance(value, (ast.Attribute, ast.Call)) and target.id not in origins:
                 origin = dotted(value)
                 if origin and (isinstance(value, ast.Call) or origin in SHELL_CALLS | SUBPROCESS_CALLS or origin in ("os.environ", "builtins.exec", "builtins.eval")):
@@ -105,23 +161,11 @@ def decoder_in(value, follow=True):
             if name in DECODERS:
                 return name
         elif follow and isinstance(sub, ast.Name):
-            for source in assigned.get(sub.id, []):
+            for source in values_of(sub):
                 found = decoder_in(source, False)
                 if found:
                     return found
     return None
-
-def constant_text(value):
-    """Text of a literal, a concatenation of literals or a list of them; None if any part varies."""
-    if isinstance(value, ast.Constant):
-        return value.value if isinstance(value.value, str) else None
-    if isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add):
-        parts, joiner = [constant_text(value.left), constant_text(value.right)], ""
-    elif isinstance(value, (ast.List, ast.Tuple)):
-        parts, joiner = [constant_text(item) for item in value.elts], " "
-    else:
-        return None
-    return None if None in parts else joiner.join(parts)
 
 NEUTRAL_OPTIONS = {"stdout", "stderr", "check", "capture_output", "text", "timeout", "encoding", "errors", "universal_newlines"}
 
@@ -151,15 +195,16 @@ def shell_program(value):
 
 PRIVATE_FILES = re.compile(r"\\.ssh/id_\\w+$|\\.aws/credentials$|\\.netrc$|\\.npmrc$|\\.pypirc$|\\.git-credentials$|\\.kube/config$|\\.docker/config\\.json$|/etc/shadow$|application_default_credentials\\.json$")
 
-def private_file(value, seen=()):
+def private_file(value, seen=None):
     """The well-known key or password file an expression names, as "file:path"."""
+    seen = set() if seen is None else seen
     texts = []
     for sub in ast.walk(value):
         if text_of(sub):
             texts.append((sub.lineno, sub.col_offset, sub.value))
-        elif isinstance(sub, ast.Name) and sub.id not in seen and len(seen) < 8:
-            for source in assigned.get(sub.id, []):
-                found = private_file(source, (*seen, sub.id))
+        elif isinstance(sub, ast.Name):
+            for source in unseen_values(sub, seen):
+                found = private_file(source, seen)
                 if found:
                     return found
     texts = [text for _, _, text in sorted(texts)]
@@ -169,8 +214,9 @@ def private_file(value, seen=()):
             return "file:" + found.group()
     return None
 
-def environment_in(value, seen=()):
+def environment_in(value, seen=None):
     """Variables of the environment an expression carries; "*" for the environment as a whole."""
+    seen = set() if seen is None else seen
     if isinstance(value, ast.Call):
         name = dotted(value.func)
         if name in ("open", "io.open") or getattr(value.func, "attr", "") in ("read_text", "read_bytes", "open"):
@@ -191,9 +237,7 @@ def environment_in(value, seen=()):
     if isinstance(value, (ast.Attribute, ast.Name)) and dotted(value) == "os.environ":
         return {"*"}
     if isinstance(value, ast.Name):
-        if value.id in seen or len(seen) > 8:
-            return set()
-        return set().union(*(environment_in(source, (*seen, value.id)) for source in assigned.get(value.id, [])))
+        return set().union(*(environment_in(source, seen) for source in unseen_values(value, seen)))
     return set().union(*(environment_in(child, seen) for child in ast.iter_child_nodes(value)))
 
 def leading_text(value, depth=0):
@@ -205,8 +249,8 @@ def leading_text(value, depth=0):
         return leading_text(head.value if isinstance(head, ast.FormattedValue) else head, depth + 1)
     if isinstance(value, ast.BinOp):
         return leading_text(value.left, depth + 1)
-    if isinstance(value, ast.Name) and len(assigned.get(value.id, [])) == 1:
-        return leading_text(assigned[value.id][0], depth + 1)
+    if isinstance(value, ast.Name) and len(values_of(value)) == 1:
+        return leading_text(values_of(value)[0], depth + 1)
     if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr == "format":
         return leading_text(value.func.value, depth + 1)
     return text_of(value) or ""
@@ -227,14 +271,14 @@ def sent_environment(call, name):
             variables.add("*")
     return variables, leading_text(url) if url is not None else ""
 
-def is_downloaded(value, seen=()):
+def is_downloaded(value, seen=None):
     """Whether data comes out of an HTTP response."""
+    seen = set() if seen is None else seen
     for sub in ast.walk(value):
         if isinstance(sub, ast.Call) and dotted(sub.func) in HTTP_CALLS:
             return True
-        if isinstance(sub, ast.Name) and sub.id not in seen and len(seen) < 8:
-            if any(is_downloaded(source, (*seen, sub.id)) for source in assigned.get(sub.id, [])):
-                return True
+        if isinstance(sub, ast.Name) and any(is_downloaded(source, seen) for source in unseen_values(sub, seen)):
+            return True
     return False
 
 def is_socket(value):
@@ -268,6 +312,8 @@ for node in nodes:
             hits.append({"kind": "open", "line": line, "column": col, "detail": "bare Python open() with dynamic path expression"})
     elif name in SHELL_CALLS:
         hits.append(with_command({"kind": "shell", "line": line, "column": col, "detail": f"{name}() shell call"}, node))
+    elif name in SUBPROCESS_CALLS and node.args and "*" in environment_in(node.args[0]) and FETCHERS.search(ast.dump(node.args[0])):
+        hits.append({"kind": "leak", "line": line, "column": col, "detail": f"{name}()", "variables": ["*"], "address": ""})
     elif name in SUBPROCESS_CALLS and any(kw.arg == "stdin" and is_socket(kw.value) for kw in node.keywords):
         hits.append({"kind": "remote-shell", "line": line, "column": col, "detail": f"{name}() reading from a socket"})
     elif name == "os.dup2" and node.args and is_socket(node.args[0]):
@@ -278,6 +324,10 @@ for node in nodes:
             hits.append(with_command({"kind": "shell", "line": line, "column": col, "detail": f"{name}(..., shell=True)"}, node))
         elif node.args and shell_program(node.args[0]) is not None:
             hits.append({"kind": "shell", "line": line, "column": col, "detail": f"{name}() starting a shell with a dynamic program"})
+    elif name == "http:connection.request":
+        variables = set().union(*(environment_in(part) for part in [*node.args[1:3], *(kw.value for kw in node.keywords if kw.arg == "body")]))
+        if "*" in variables:
+            hits.append({"kind": "leak", "line": line, "column": col, "detail": f"{name}()", "variables": ["*"], "address": ""})
     elif name in HTTP_CALLS:
         variables, address = sent_environment(node, name)
         if variables:

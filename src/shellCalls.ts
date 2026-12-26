@@ -74,7 +74,7 @@ export function shellCallAt(ast: ts.SourceFile, call: ts.CallExpression): ShellC
 const shellCallByNode = new WeakMap<ts.SourceFile, Map<ts.CallExpression, ShellCall>>();
 
 const FS_SINK =
-  /^(?:fs|fsPromises)\.(?:readFile|readFileSync|writeFile|writeFileSync|createWriteStream|createReadStream|unlink|unlinkSync|rm|rmSync)$/;
+  /^(?:fs|fsPromises|require\(["'](?:node:)?fs["']\))\.(?:readFile|readFileSync|writeFile|writeFileSync|createWriteStream|createReadStream|unlink|unlinkSync|rm|rmSync)$/;
 
 /** Express and Fastify file responses. With a `root` option they refuse to leave it. */
 const FILE_RESPONSE = /^(?:res|response|reply)\.(?:sendFile|download)$/;
