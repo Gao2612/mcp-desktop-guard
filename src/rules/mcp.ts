@@ -3,6 +3,7 @@ import { createAstFinding } from "../ast.js";
 import { onlySubscribesToEvents, parsedCleanly } from "../astQueries.js";
 import { isSelfContainedCommand } from "../constantCommand.js";
 import { isDemoVisitorText } from "../demoData.js";
+import { collectUncheckedRequests } from "../outboundRequests.js";
 import { isPinnedManifestRequest } from "../pinnedDownload.js";
 import { collectShellCalls, hasVariableCommand } from "../shellCalls.js";
 import { AuditRule, Finding } from "../types.js";
@@ -208,7 +209,7 @@ export const mcpRules: AuditRule[] = [
           }
         );
       }
-      return collectLineMatches(
+      const textMatches = collectLineMatches(
         ctx,
         this,
         /\b(?:fetch|axios\.(?:get|post|request))\s*\(\s*(?:args\.|params\.|input\.|url\b|targetUrl\b)/,
@@ -251,6 +252,21 @@ export const mcpRules: AuditRule[] = [
           return true;
         }
       );
+      if (!ctx.ast || /(?:^|\/)frontend\//.test(ctx.relativePath)) return textMatches;
+      const seenLines = new Set(textMatches.map((finding) => finding.line));
+      const inBrowser = /\.[jt]sx$/.test(ctx.relativePath) || /^\s*["']use client["']/.test(ctx.content);
+      const resolved = collectUncheckedRequests(ctx.ast, inBrowser)
+        .map((call) =>
+          createAstFinding(
+            ctx,
+            this,
+            call,
+            "Outbound HTTP request to an address that comes from the caller, without a visible check of the host."
+          )
+        )
+        .filter((finding) => !isPinnedManifestRequest(ctx.ast, finding.line - 1))
+        .filter((finding) => !seenLines.has(finding.line) && seenLines.add(finding.line));
+      return [...textMatches, ...resolved];
     }
   },
   {

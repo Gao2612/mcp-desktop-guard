@@ -19,7 +19,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `MCP-001` | Critical | CWE-78 | OWASP-ASI02, ASI05 | Unsafe shell execution (`exec`/`execSync` under any import name or alias, `spawn` with `shell: true` or `bash -c`, `os.system`, `subprocess(..., shell=True)`). Commands written out in full, with nothing that could steer them, are skipped. |
 | `MCP-002` | High | CWE-22 | OWASP-ASI02, ASI03 | Local file read/write without canonical root directory containment. |
-| `MCP-003` | High | CWE-918 | OWASP-ASI02, ASI07 | Outbound HTTP request without private-IP/localhost SSRF protection. |
+| `MCP-003` | High | CWE-918 | OWASP-ASI02, ASI07 | Outbound HTTP request to an address a caller controls (Node `http`/`https`, `fetch`, axios, got, node-fetch and others; Python `requests`/`httpx`), without a visible check of the host. |
 | `MCP-004` | High | CWE-798 | OWASP-ASI03 | Hardcoded AI provider keys or plaintext logging of API keys/tokens. |
 | `MCP-005` | Critical | CWE-95 | OWASP-ASI05 | Dynamic code evaluation (`eval`, `new Function`, Python `exec`); the message says when the code is decoded at runtime (`b64decode`, `atob`, …). |
 | `MCP-006` | Critical | CWE-74 | OWASP-ASI01, ASI04 | **MCP Tool Poisoning**: hidden prompt-injection directives (`<IMPORTANT>`, concealing actions, `.ssh`/`.env` exfiltration) inside tool metadata. Low for sample visitor questions in demo data. |

@@ -11,7 +11,7 @@ function moduleName(node: ts.Node | undefined): string | undefined {
   return node && ts.isStringLiteralLike(node) ? node.text.replace(/^node:/, "") : undefined;
 }
 
-function unwrap(expr: ts.Expression): ts.Expression {
+export function unwrap(expr: ts.Expression): ts.Expression {
   let inner = expr;
   while (
     ts.isParenthesizedExpression(inner) ||
@@ -102,7 +102,7 @@ type Declared = Map<string, ts.VariableDeclaration | undefined>;
 const declaredByScope = new WeakMap<ts.Node, Declared>();
 
 /** Names a function's parameters or a block's statements declare, with the variable declaration when there is one. */
-function declaredNames(scope: ts.Node): Declared {
+export function declaredNames(scope: ts.Node): Declared {
   const known = declaredByScope.get(scope);
   if (known) return known;
   const declared: Declared = new Map();
