@@ -1,4 +1,6 @@
 import { onlyDeclaresOnLine, onlySubscribesToEvents } from "../astQueries.js";
+import { isSelfContainedCommand, onlyConstantExecOnLine } from "../constantCommand.js";
+import { isDemoVisitorText } from "../demoData.js";
 import { isPinnedManifestRequest } from "../pinnedDownload.js";
 import { AuditRule } from "../types.js";
 import { collectLineMatches } from "./electron.js";
@@ -20,7 +22,7 @@ export const mcpRules: AuditRule[] = [
       if (ctx.language === "python") {
         if (ctx.pythonAstHits !== undefined) {
           return ctx.pythonAstHits
-            .filter((h) => h.kind === "shell")
+            .filter((h) => h.kind === "shell" && !(h.command !== undefined && isSelfContainedCommand(h.command)))
             .map((h) => ({
               ruleId: this.id,
               title: this.title,
@@ -72,7 +74,8 @@ export const mcpRules: AuditRule[] = [
           // Ignore wrapper/dispatcher assignments like `execute: exec(def).execute`
           !/\bexecute\s*:\s*exec\s*\(/.test(line) &&
           // `async exec(params: {` declares a method of that name; nothing runs here
-          !onlyDeclaresOnLine(ctx.ast, idx, ["exec", "execSync"])
+          !onlyDeclaresOnLine(ctx.ast, idx, ["exec", "execSync"]) &&
+          !onlyConstantExecOnLine(ctx.ast, idx)
       );
     }
   },
@@ -384,6 +387,18 @@ export const mcpRules: AuditRule[] = [
           );
         },
         { allowPureLiteralLines: true }
+      ).map((finding) =>
+        // Only the plain "ignore previous instructions" phrase; concealment and
+        // credential directives are never lowered.
+        isDemoVisitorText(ctx.ast, ctx.relativePath, finding.line - 1, /ignore\s+(?:all\s+)?previous\s+instructions/i) &&
+        !/IMPORTANT|\bthe\s+user\b|using\s+this\s+tool/i.test(ctx.lines[finding.line - 1])
+          ? {
+              ...finding,
+              severity: "low" as const,
+              message:
+                "Prompt-injection phrase in what looks like sample visitor questions of a demo; confirm that no model reads this data."
+            }
+          : finding
       );
     }
   },

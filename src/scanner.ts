@@ -18,6 +18,7 @@ import {
   SkippedFile,
   SupportedLanguage
 } from "./types.js";
+import { UnreadLanguageCounter } from "./unreadLanguages.js";
 
 export const TOOL_VERSION = "1.6.0";
 
@@ -146,7 +147,8 @@ function collectFiles(
   currentDir: string,
   extraExcludes: string[],
   acc: string[],
-  skippedBuildDirs: string[]
+  skippedBuildDirs: string[],
+  unread: UnreadLanguageCounter
 ): void {
   const entries = fs.readdirSync(currentDir, { withFileTypes: true });
   for (const entry of entries) {
@@ -159,10 +161,12 @@ function collectFiles(
     }
 
     if (entry.isDirectory()) {
-      collectFiles(rootDir, fullPath, extraExcludes, acc, skippedBuildDirs);
+      collectFiles(rootDir, fullPath, extraExcludes, acc, skippedBuildDirs, unread);
     } else if (entry.isFile()) {
       if (detectLanguage(fullPath) !== null) {
         acc.push(fullPath);
+      } else {
+        unread.add(fullPath, relativePosix);
       }
     }
   }
@@ -232,12 +236,15 @@ export function scanDirectory(options: ScanOptions): ScanResult {
   const files: string[] = [];
   const skippedFiles: SkippedFile[] = [];
   const skippedBuildDirs: string[] = [];
+  const unread = new UnreadLanguageCounter();
   if (stat.isFile()) {
     if (detectLanguage(targetDir) !== null) {
       files.push(targetDir);
+    } else {
+      unread.add(targetDir, path.basename(targetDir));
     }
   } else {
-    collectFiles(targetDir, targetDir, extraExcludes, files, skippedBuildDirs);
+    collectFiles(targetDir, targetDir, extraExcludes, files, skippedBuildDirs, unread);
   }
 
   const ignoredRuleSet = new Set(ignoreCfg?.ignoreRules ?? []);
@@ -321,6 +328,7 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     return a.line - b.line;
   });
 
+  const unreadLanguages = unread.list();
   return {
     toolVersion: TOOL_VERSION,
     targetDir,
@@ -333,11 +341,12 @@ export function scanDirectory(options: ScanOptions): ScanResult {
       }
     }),
     skippedFiles,
+    unreadLanguages,
     skippedBuildDirs,
     summary: recalculateSummary(
       fileContexts.length,
       findings,
-      fileContexts.length > 0 && !skippedFiles.some((f) => f.sourceCode)
+      fileContexts.length > 0 && unreadLanguages.length === 0 && !skippedFiles.some((f) => f.sourceCode)
     ),
     findings
   };

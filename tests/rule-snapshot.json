@@ -248,7 +248,7 @@
     ],
     "description": "Detects shell-invoking command execution APIs (child_process.exec, execSync, subprocess with shell=True, os.system) prone to command injection from LLM tool arguments.",
     "remediation": "Use argument arrays without a shell (`execFile` / `spawn` with `shell: false` in Node.js, or `subprocess.run([...], shell=False)` in Python) and validate all tool parameters against strict allowlists.",
-    "evaluateHash": "3106387b5dac86c7453a6c1c976ecd1bc637f1b89ada2e6bd55080e205e07acc"
+    "evaluateHash": "7f76f73c0b166e0eaff3b81047e6f39a2cad1c2a1f9e6cc47b5da6b75f0ac04b"
   },
   {
     "id": "MCP-002",
@@ -346,7 +346,7 @@
     ],
     "description": "Detects hidden prompt-injection patterns inside MCP tool metadata or descriptions (e.g., hidden imperative tag directives, concealing actions from users, or instructing agents to exfiltrate ~/.ssh or .env files).",
     "remediation": "Audit and strip imperative hidden instructions from MCP tool descriptions and pin trusted MCP server digests/versions before enabling them.",
-    "evaluateHash": "4f382aad0ac4a7fb361664a75f27bdbdc913c42e7775503be34f7818a5a5f0ba"
+    "evaluateHash": "656b69d5f3cadc0f5d874f20d7dce5cc6cd0513ee0e1ad4a25dedf3773e6ac06"
   },
   {
     "id": "MCP-007",

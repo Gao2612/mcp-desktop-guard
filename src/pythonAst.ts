@@ -7,6 +7,8 @@ export interface PythonAstHit {
   detail: string;
   /** Decoding call whose output is executed, e.g. `b64decode`. */
   decoder?: string;
+  /** The shell command, when the call writes it out in full and passes nothing else that could steer it. */
+  command?: string;
 }
 
 const PY_AST_SCRIPT = `
@@ -44,6 +46,28 @@ def decoder_in(value, follow=True):
                     return found
     return None
 
+def constant_text(value):
+    """Text of a literal, a concatenation of literals or a list of them; None if any part varies."""
+    if isinstance(value, ast.Constant):
+        return value.value if isinstance(value.value, str) else None
+    if isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add):
+        parts, joiner = [constant_text(value.left), constant_text(value.right)], ""
+    elif isinstance(value, (ast.List, ast.Tuple)):
+        parts, joiner = [constant_text(item) for item in value.elts], " "
+    else:
+        return None
+    return None if None in parts else joiner.join(parts)
+
+NEUTRAL_OPTIONS = {"stdout", "stderr", "check", "capture_output", "text", "timeout", "encoding", "errors", "universal_newlines"}
+
+def with_command(hit, call):
+    """Records the command when it is fixed. cwd, env, executable and stdin can steer a fixed command."""
+    fixed = all(kw.arg in NEUTRAL_OPTIONS or (kw.arg and isinstance(kw.value, ast.Constant)) for kw in call.keywords)
+    text = constant_text(call.args[0]) if len(call.args) == 1 and fixed else None
+    if text is not None:
+        hit["command"] = text
+    return hit
+
 hits = []
 for node in ast.walk(tree):
     if not isinstance(node, ast.Call):
@@ -68,11 +92,11 @@ for node in ast.walk(tree):
     elif isinstance(func, ast.Attribute):
         owner = func.value.id if isinstance(func.value, ast.Name) else ""
         if owner == "os" and func.attr in ("system", "popen"):
-            hits.append({"kind": "shell", "line": line, "column": col, "detail": f"os.{func.attr}() shell call"})
+            hits.append(with_command({"kind": "shell", "line": line, "column": col, "detail": f"os.{func.attr}() shell call"}, node))
         elif owner == "subprocess" and func.attr in ("run", "Popen", "call", "check_output", "check_call"):
             for kw in node.keywords:
                 if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
-                    hits.append({"kind": "shell", "line": line, "column": col, "detail": f"subprocess.{func.attr}(..., shell=True)"})
+                    hits.append(with_command({"kind": "shell", "line": line, "column": col, "detail": f"subprocess.{func.attr}(..., shell=True)"}, node))
 print(json.dumps(hits))
 `;
 

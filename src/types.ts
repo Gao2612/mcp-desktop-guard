@@ -114,12 +114,23 @@ export interface SkippedFile {
   sourceCode: boolean;
 }
 
+/** Source files in a language no rule covers, so none of them was read. */
+export interface UnreadLanguage {
+  language: string;
+  files: number;
+  extensions: string[];
+  /** One of the files, relative to the target. */
+  example: string;
+}
+
 export interface ScanResult {
   toolVersion: string;
   targetDir: string;
   timestamp: string;
   ignoreFile?: IgnoreFileStatus;
   skippedFiles: SkippedFile[];
+  /** Any entry withholds the grade: the target holds code that no rule looked at. */
+  unreadLanguages: UnreadLanguage[];
   /** Build-output directories left out by default, relative to the target. */
   skippedBuildDirs: string[];
   summary: ScanSummary;
