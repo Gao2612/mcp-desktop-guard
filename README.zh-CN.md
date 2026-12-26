@@ -22,8 +22,8 @@
 - **只读 Unified Diff 自动修复补丁（`--fix-diff` / `--fix-diff-out`）**：针对高确定性规则（`EL-001`、`EL-002`、`EL-003`、`MCP-007`）生成可直接 `git apply` 的标准补丁，不修改本地磁盘源码。
 - **可选双引擎 LLM 语义去误报（`--llm-triage` / `--llm-filter-fp`）**：支持用户自带 `ANTHROPIC_API_KEY` 或 `OPENAI_API_KEY` 对 High/Critical 告警进行二次语义复核。
 - **企业级增量基线 Diff（`--baseline`）与自定义规则包（`--rules`）**：支持基于历史 **JSON 或 SARIF 2.1.0** 基线仅对新增告警触发 CI 门禁，支持免改源码加载团队自定义 JSON 规则包；IDE 与 Agent 接入指南见 [docs/IDE_INTEGRATION.md](docs/IDE_INTEGRATION.md)。
-- **规则完整性快照与埋错自检**：内置规则定义 SHA-256 快照（`npm run snapshot:rules`）防止规则被静默弱化或降级，配合逐规则最小种子埋错自检与 **83 项单元测试** 保障零回归。
-- **基线抑制与安全评分**：支持 `.mcp-guard-ignore.json` 渐进式接入、0–100 安全评分（A–F 等级）、Console/Markdown/JSON/**SARIF 2.1.0** 及 5 行 YAML GitHub Action（`action.yml`）。
+- **规则完整性快照与埋错自检**：内置规则定义 SHA-256 快照（`npm run snapshot:rules`）防止规则被静默弱化或降级，配合逐规则最小种子埋错自检与 **93 项单元测试** 保障零回归。
+- **基线抑制与安全评分**：支持 `.mcp-guard-ignore.json` 渐进式接入（需显式加 `--use-ignore-file`，Action 中为 `use-ignore-file: "true"`；否则只提示被扫仓库自带忽略文件，不会应用）、0–100 安全评分（A–F 等级；一个文件都没扫到或有源码文件没读到时不评分，`--fail-on` 会判失败）、Console/Markdown/JSON/**SARIF 2.1.0** 及 5 行 YAML GitHub Action（`action.yml`）。
 
 完整规则表见 [docs/RULES.md](docs/RULES.md)，持续演进路线见 [ROADMAP.md](ROADMAP.md)。
 

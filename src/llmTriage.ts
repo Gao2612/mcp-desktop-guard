@@ -233,7 +233,7 @@ export async function triageFindingsWithLlm(
   return {
     result: {
       ...result,
-      summary: recalculateSummary(result.summary.totalFilesScanned, finalFindings),
+      summary: recalculateSummary(result.summary.totalFilesScanned, finalFindings, result.summary.grade !== "N/A"),
       findings: finalFindings
     },
     triagedCount,

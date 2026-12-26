@@ -23,7 +23,7 @@ test("all 29 built-in rules fire on vulnerable fixtures", () => {
   const taintFinding = result.findings.find((f) => f.ruleId === "TAINT-001" || f.ruleId === "TAINT-002");
   assert.ok(taintFinding?.taintPath && taintFinding.taintPath.length >= 2);
   assert.equal(taintFinding?.confidence, "high");
-  assert.ok(result.summary.securityScore < 50);
+  assert.ok((result.summary.securityScore ?? 100) < 50);
   assert.equal(result.summary.grade, "F");
   assert.ok(result.summary.totalFilesScanned >= 8);
   assert.ok(result.summary.byCategory.electron > 0);
