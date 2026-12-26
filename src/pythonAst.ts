@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import path from "node:path";
 
 export interface PythonAstHit {
   kind: "shell" | "open" | "eval";
@@ -14,12 +15,8 @@ export interface PythonAstHit {
 const PY_AST_SCRIPT = `
 import ast, json, sys
 
-src = sys.stdin.read()
-try:
-    tree = ast.parse(src)
-except SyntaxError:
-    print("[]")
-    sys.exit(0)
+src = sys.stdin.buffer.read()
+tree = ast.parse(src)
 
 DECODERS = {
     "b64decode", "urlsafe_b64decode", "standard_b64decode", "b32decode", "b16decode", "b85decode", "a85decode",
@@ -102,10 +99,25 @@ print(json.dumps(hits))
 
 let detectedPythonBin: string | null | undefined;
 
+/**
+ * Runs a helper script. Isolated mode keeps the current directory and PYTHON*
+ * variables out of it: the current directory is often the code being audited,
+ * and `import ast` must never pick up a file from there.
+ */
+function runPython(bin: string, script: string, input: string): SpawnSyncReturns<string> {
+  return spawnSync(bin, ["-I", "-c", script], {
+    input,
+    cwd: path.dirname(process.execPath),
+    encoding: "utf8",
+    timeout: 4000,
+    maxBuffer: 8 * 1024 * 1024
+  });
+}
+
 function getPythonBin(): string | null {
   if (detectedPythonBin !== undefined) return detectedPythonBin;
   for (const candidate of ["python3", "python"]) {
-    const res = spawnSync(candidate, ["--version"], { encoding: "utf8", timeout: 2000 });
+    const res = runPython(candidate, "import ast, json", "");
     if (res.status === 0) {
       detectedPythonBin = candidate;
       return candidate;
@@ -117,17 +129,13 @@ function getPythonBin(): string | null {
 
 /**
  * Parses Python source via Python's built-in `ast` module when available.
- * Returns `undefined` if Python is unavailable so callers can gracefully fall back to heuristics.
+ * Returns `undefined` if Python is unavailable or cannot parse the file, so callers fall back to
+ * text heuristics instead of taking a file nobody could read for a clean one.
  */
 export function inspectPythonAst(content: string): PythonAstHit[] | undefined {
   const py = getPythonBin();
   if (!py) return undefined;
-  const res = spawnSync(py, ["-c", PY_AST_SCRIPT], {
-    input: content,
-    encoding: "utf8",
-    timeout: 4000,
-    maxBuffer: 2 * 1024 * 1024
-  });
+  const res = runPython(py, PY_AST_SCRIPT, content);
   if (res.status !== 0 || !res.stdout) return undefined;
   try {
     const parsed = JSON.parse(res.stdout) as PythonAstHit[];
