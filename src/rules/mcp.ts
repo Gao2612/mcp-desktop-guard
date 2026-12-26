@@ -521,14 +521,59 @@ export const mcpRules: AuditRule[] = [
         /\b(?:allowedRedirects|allowedRedirectUris|isAllowedRedirect|validateRedirect|enforceRegistrationRedirectUri|redirect_uris\.includes|ALLOWED_REDIRECTS)\b|\.origin\s*===|startsWith\s*\(\s*["']\/["']\s*\)/.test(
           ctx.content
         );
-      const openRedirectFindings = hasRedirectAllowlist
+      const redirectMessage =
+        "Redirect target appears to originate from request input without visible allowlist or same-origin validation (OAuth open redirect risk).";
+      const directRedirectFindings = hasRedirectAllowlist
         ? []
         : collectLineMatches(
             ctx,
             this,
             /\b(?:res|reply|ctx|c|Response)\s*\.\s*redirect\s*\([^)]*(?:req\.query|req\.body|c\.req\.query|searchParams\.get|redirect_uri|redirectUri|redirectUrl|returnTo|nextUrl)[^)]*\)|\bRedirectResponse\s*\([^)]*(?:request\.args|request\.query_params|redirect_uri|redirect_url|next_url)[^)]*\)/i,
-            "Redirect target appears to originate from request input without visible allowlist or same-origin validation (OAuth open redirect risk)."
+            redirectMessage
           );
+      // Aliased targets: `const target = req.query.next; res.redirect(target)`
+      // (or destructured from the query) hides the request origin from the
+      // direct pattern above, so resolve same-file aliases first. Only
+      // aliases whose initializer is a request-input expression count;
+      // constants and config values stay silent.
+      const aliasedRedirectFindings = hasRedirectAllowlist
+        ? []
+        : (() => {
+            const aliases = new Set<string>();
+            const requestSource =
+              "(?:req\\.query|req\\.body|c\\.req\\.query|searchParams\\.get\\s*\\(|request\\.args|request\\.query_params)";
+            for (const match of ctx.content.matchAll(
+              new RegExp(
+                `\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=;]+)?=[^;\\n]*${requestSource}`,
+                "g"
+              )
+            )) {
+              aliases.add(match[1]);
+            }
+            for (const match of ctx.content.matchAll(
+              new RegExp(
+                `\\b(?:const|let|var)\\s*\\{([^}]+)\\}\\s*=\\s*${requestSource}`,
+                "g"
+              )
+            )) {
+              for (const binding of match[1].split(",")) {
+                const local = binding.split(":").pop()?.trim();
+                if (local && /^[A-Za-z_$][\w$]*$/.test(local)) aliases.add(local);
+              }
+            }
+            const seenLines = new Set(directRedirectFindings.map((f) => f.line));
+            return [...aliases].flatMap((alias) =>
+              collectLineMatches(
+                ctx,
+                this,
+                new RegExp(
+                  `\\b(?:res|reply|ctx|c|Response)\\s*\\.\\s*redirect\\s*\\(\\s*${alias}\\b`
+                ),
+                redirectMessage
+              ).filter((f) => !seenLines.has(f.line))
+            );
+          })();
+      const openRedirectFindings = [...directRedirectFindings, ...aliasedRedirectFindings];
 
       const readsAuthCode =
         /(?:req\.query\.code\b|c\.req\.query\s*\(\s*["']code["']\s*\)|searchParams\.get\s*\(\s*["']code["']\s*\)|request\.(?:args|query_params)\.get\s*\(\s*["']code["']\s*\))/.test(
