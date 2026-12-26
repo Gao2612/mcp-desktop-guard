@@ -53,13 +53,15 @@ npx github:Gao2612/mcp-desktop-guard /path/to/target-repo --exclude-tests
 
 ```yaml
 - name: Audit Electron & MCP security
-  uses: Gao2612/mcp-desktop-guard@v1.6.0
+  uses: Gao2612/mcp-desktop-guard@v1.5.0
   with:
     target: "."
     format: "sarif"
     output: "mcp-desktop-guard.sarif"
     fail-on: "high"
 ```
+
+`v1.5.0` always applies the scanned repository's own `.mcp-guard-ignore.json`, so review changes to that file. The `use-ignore-file` input arrives with the next release.
 
 ---
 
