@@ -4,11 +4,11 @@
 
 Defensive static & supply-chain security auditor for **Electron-based AI desktop clients**, **Model Context Protocol (MCP) servers**, and **local AI plugins**.
 
-`mcp-desktop-guard` (`v1.5.0`) combines **TypeScript Compiler API AST + multi-hop cross-file taint analysis (ESM & CommonJS)**, **Python stdlib AST & Go MCP auditing**, **Electron, Tauri & Docker/Compose deployment auditing**, **live stdio/HTTP MCP `tools/list` SHA-256 hash pinning (anti-Rug-Pull)**, **incremental JSON & SARIF 2.1.0 CI baseline diffing (`--baseline`)**, **custom JSON rule packs (`--rules`)**, **read-only Unified Diff autofix patches**, a **built-in read-only MCP Server mode (`--mcp-server`)**, and **optional dual-engine LLM semantic triage** to catch both single-layer and cross-layer vulnerabilities across AI desktop shells and MCP tool runtimes.
+`mcp-desktop-guard` (`v1.6.0`) combines **TypeScript Compiler API AST + multi-hop cross-file taint analysis (ESM & CommonJS)**, **Python stdlib AST & Go MCP auditing**, **Electron, Tauri & Docker/Compose deployment auditing**, **live stdio/HTTP MCP `tools/list` SHA-256 hash pinning (anti-Rug-Pull)**, **incremental JSON & SARIF 2.1.0 CI baseline diffing (`--baseline`)**, **custom JSON rule packs (`--rules`)**, **read-only Unified Diff autofix patches**, a **built-in read-only MCP Server mode (`--mcp-server`)**, and **optional dual-engine LLM semantic triage** to catch both single-layer and cross-layer vulnerabilities across AI desktop shells and MCP tool runtimes.
 
 ---
 
-## Key Capabilities (v1.5.0)
+## Key Capabilities (v1.6.0)
 
 - **30 high-signal defensive rules** mapped to **CWE**, **OWASP Top 10 for Agentic Applications**, and the **Official Electron Security Checklist**:
   - **Electron Desktop Shell (`EL-001` – `EL-006`)**: TypeScript AST checks (with intra-file boolean constant tracking) for `nodeIntegration`/`contextIsolation`, `webSecurity`/`sandbox`, TLS bypasses, unvalidated `shell.openExternal`, unsanitized HTML rendering, and `setWindowOpenHandler`.
@@ -53,7 +53,7 @@ npx github:Gao2612/mcp-desktop-guard /path/to/target-repo --exclude-tests
 
 ```yaml
 - name: Audit Electron & MCP security
-  uses: Gao2612/mcp-desktop-guard@v1.5.0
+  uses: Gao2612/mcp-desktop-guard@v1.6.0
   with:
     target: "."
     format: "sarif"
