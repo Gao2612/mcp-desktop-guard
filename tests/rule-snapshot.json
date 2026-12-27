@@ -147,9 +147,9 @@
     "languages": [
       "json"
     ],
-    "description": "Detects dangerous Chromium/Electron CLI flags (--no-sandbox, --disable-web-security, --remote-debugging-port, --inspect-brk) in package.json scripts.",
-    "remediation": "Remove `--no-sandbox`, `--disable-web-security`, and remote debugging flags from production Electron launch scripts and enable `@electron/fuses` hardening.",
-    "evaluateHash": "a2e7a803612f88e4de90b84ce0bc8b293a8de78070df6c54d295b12f7648ac59"
+    "description": "Detects dangerous Chromium/Electron CLI flags (--no-sandbox, --disable-web-security, --remote-debugging-port, --inspect, --inspect-brk) in package.json scripts.",
+    "remediation": "Remove `--no-sandbox`, `--disable-web-security`, remote debugging, and Node inspector (`--inspect`/`--inspect-brk`) flags from production Electron launch scripts and enable `@electron/fuses` hardening.",
+    "evaluateHash": "1de39a9f234d55ffc73dee7751989578c4a7717b19529e8a66438af93995da36"
   },
   {
     "id": "CFG-004",

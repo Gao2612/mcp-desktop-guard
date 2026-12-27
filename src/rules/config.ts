@@ -159,9 +159,9 @@ export const configRules: AuditRule[] = [
     standards: ["Electron-Checklist-16"],
     languages: ["json"],
     description:
-      "Detects dangerous Chromium/Electron CLI flags (--no-sandbox, --disable-web-security, --remote-debugging-port, --inspect-brk) in package.json scripts.",
+      "Detects dangerous Chromium/Electron CLI flags (--no-sandbox, --disable-web-security, --remote-debugging-port, --inspect, --inspect-brk) in package.json scripts.",
     remediation:
-      "Remove `--no-sandbox`, `--disable-web-security`, and remote debugging flags from production Electron launch scripts and enable `@electron/fuses` hardening.",
+      "Remove `--no-sandbox`, `--disable-web-security`, remote debugging, and Node inspector (`--inspect`/`--inspect-brk`) flags from production Electron launch scripts and enable `@electron/fuses` hardening.",
     evaluate(ctx: FileContext): Finding[] {
       if (path.basename(ctx.relativePath).toLowerCase() !== "package.json") return [];
       const findings: Finding[] = [];
@@ -173,7 +173,7 @@ export const configRules: AuditRule[] = [
 
       for (const [scriptName, scriptCmd] of Object.entries(scripts)) {
         if (typeof scriptCmd !== "string") continue;
-        const match = /(--no-sandbox|--disable-web-security|--remote-debugging-port(?:=\d+)?|--ignore-certificate-errors)/.exec(
+        const match = /(--no-sandbox|--disable-web-security|--remote-debugging-port(?:=\d+)?|--ignore-certificate-errors|--inspect(?:-brk)?(?:=[\w.:-]+)?)(?![\w-])/.exec(
           scriptCmd
         );
         if (!match) continue;
