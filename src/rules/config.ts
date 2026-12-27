@@ -50,6 +50,36 @@ function mcpServers(parsed: Record<string, unknown>): Array<[string, Record<stri
   return Object.entries(servers).filter((entry): entry is [string, Record<string, unknown>] => isObject(entry[1]));
 }
 
+/**
+ * The package spec an npx/uvx/bunx/pnpm-dlx launch installs, skipping flag
+ * values: `npx --prefix / -y pkg@1.2.3` installs pkg, not `/` (audit round
+ * 13 false positive). `--package`/`-p` (npx, pnpm dlx) and `--from` (uvx)
+ * name the package themselves, with the command following as a positional.
+ */
+function packageArgOf(args: string[]): string | undefined {
+  const packageFlags = new Set(["--package", "-p", "--from"]);
+  const valueFlags = new Set([
+    "--prefix", "--cache", "--registry", "--userconfig", "--globalconfig",
+    "--node-options", "--python", "--index-url", "--extra-index-url",
+    "--find-links", "--with", "--with-requirements", "--constraint",
+    "--env-file", "--directory", "--project", "--config-file"
+  ]);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--") return args[i + 1];
+    if (arg === "dlx") continue;
+    if (!arg.startsWith("-")) return arg;
+    const eq = arg.indexOf("=");
+    if (eq > 0) {
+      if (packageFlags.has(arg.slice(0, eq))) return arg.slice(eq + 1);
+      continue;
+    }
+    if (packageFlags.has(arg)) return args[i + 1];
+    if (valueFlags.has(arg)) i++;
+  }
+  return undefined;
+}
+
 function findLineForNeedle(lines: string[], needle: string): number {
   const idx = lines.findIndex((l) => l.includes(needle));
   return idx >= 0 ? idx + 1 : 1;
@@ -125,7 +155,7 @@ export const configRules: AuditRule[] = [
         const args = Array.isArray(cfg.args) ? cfg.args.filter((a): a is string => typeof a === "string") : [];
         if (!/^(?:npx|uvx|bunx|pnpm)$/.test(cmd)) continue;
 
-        const pkgArg = args.find((a) => !a.startsWith("-") && a !== "dlx");
+        const pkgArg = packageArgOf(args);
         if (!pkgArg) continue;
 
         const hasPinnedVersion = /@(?:[0-9]+\.[0-9]+\.[0-9]+)|==[0-9]+\.[0-9]+/.test(pkgArg);

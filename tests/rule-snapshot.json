@@ -133,7 +133,7 @@
     ],
     "description": "Detects MCP server configs invoking npx -y / uvx / bunx without pinning an exact package version, exposing users to silent upstream Rug Pull attacks.",
     "remediation": "Pin an exact audited version (e.g., `package@1.2.3`) and verify package integrity before running third-party MCP servers.",
-    "evaluateHash": "0a7872b1836efd53f412880cfb3b429c070196ed3bc6f93b793ec8ace5dbde4b"
+    "evaluateHash": "0e00daf439497d1d45810764aab93b960bfaecdf9cbdd712645a555405c550c7"
   },
   {
     "id": "CFG-003",
