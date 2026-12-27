@@ -239,7 +239,7 @@
     ],
     "description": "Detects calls to shell.openExternal() with dynamic arguments where no explicit http/https protocol allowlist is visible nearby.",
     "remediation": "Parse the URL with `new URL(input)` and strictly allow only `https:` (or `http:`) before calling `shell.openExternal()`, rejecting `file:`, `smb:`, `ms-msdt:`, etc.",
-    "evaluateHash": "78eebab0a532c1071c934074df7a2b330611e6bd951796a78d287a7856b20994"
+    "evaluateHash": "fe8ed7b777c486fb402c019a504df4cf9c09d7d4bbf990bc4ed55d8cb540020b"
   },
   {
     "id": "EL-005",
@@ -276,7 +276,7 @@
     ],
     "description": "Uses TypeScript AST inspection to detect Electron webContents.setWindowOpenHandler callbacks that call shell.openExternal() without enforcing an explicit http/https protocol allowlist.",
     "remediation": "Validate `new URL(url).protocol` against an explicit allowlist (`https:`, `http:`, `mailto:`) inside `setWindowOpenHandler` before calling `shell.openExternal()`.",
-    "evaluateHash": "6cfbb8afa382eb3a2ba606390a5e7718510ff60d851a5ef5ed90616a8c2915a2"
+    "evaluateHash": "b63f05317234fba88e8cb3208048f1effcf3010b06ec652d0ec0133b7267f567"
   },
   {
     "id": "MCP-001",

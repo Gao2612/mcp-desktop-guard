@@ -256,7 +256,7 @@ export const electronRules: AuditRule[] = [
         (_line, idx, context) => {
           const windowStart = Math.max(0, idx - 6);
           const nearby = context.lines.slice(windowStart, idx + 1).join("\n");
-          return !/\.protocol\s*(?:===|!==|==)|startsWith\s*\(\s*["']https?:\/\/|parseAllowedExternalUrl|isAllowedHttpUrl|safeOpenExternal|SAFE_LINK/i.test(
+          return !/\.protocol\s*(?:===|!==|==)|startsWith\s*\(\s*["']https?:\/\/|parseAllowedExternalUrl|isAllowedHttpUrl|is(?:Safe|Allowed)(?:External)?(?:Http)?Url|safeOpenExternal|SAFE_LINK/i.test(
             nearby
           );
         }
@@ -342,7 +342,7 @@ export const electronRules: AuditRule[] = [
         const callbackText = resolveCallbackText(node.arguments[0]);
         if (!/\bshell\.openExternal\s*\(/.test(callbackText)) return;
         const hasProtocolGuard =
-          /\.protocol\b|allowedProtocols|openSafeExternal|startsWith\s*\(\s*["']https?:\/\//i.test(callbackText);
+          /\.protocol\b|allowedProtocols|openSafeExternal|is(?:Safe|Allowed)(?:External)?(?:Http)?Url|startsWith\s*\(\s*["']https?:\/\//i.test(callbackText);
         if (!hasProtocolGuard) {
           findings.push(
             createAstFinding(
