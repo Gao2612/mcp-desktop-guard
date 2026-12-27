@@ -85,7 +85,7 @@ export const tauriRules: AuditRule[] = [
       }
 
       const executeGrant = findShellExecuteGrant(ctx);
-      if (executeGrant !== undefined || /"shell"\s*:\s*\{[^}]*"scope"\s*:\s*true/s.test(ctx.content)) {
+      if (executeGrant !== undefined || /"shell"\s*:\s*\{[^}]{0,500}"scope"\s*:\s*true/s.test(ctx.content)) {
         const line = executeGrant ?? findLine(ctx.lines, /"scope"\s*:\s*true/);
         findings.push({
           ruleId: this.id,

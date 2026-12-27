@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isObject, parseJsonObject } from "../readSource.js";
 import { AuditRule, FileContext, Finding } from "../types.js";
 
 /**
@@ -41,6 +42,13 @@ function isMcpConfigFile(relativePath: string): boolean {
   );
 }
 
+/** Servers in the client layouts: `mcpServers` (Claude, Cursor), `servers` (VS Code) and `mcp.servers` (VS Code settings). */
+function mcpServers(parsed: Record<string, unknown>): Array<[string, Record<string, unknown>]> {
+  const nested = isObject(parsed.mcp) ? parsed.mcp.servers : undefined;
+  const servers = [parsed.mcpServers, parsed.servers, nested].find(isObject) ?? {};
+  return Object.entries(servers).filter((entry): entry is [string, Record<string, unknown>] => isObject(entry[1]));
+}
+
 function findLineForNeedle(lines: string[], needle: string): number {
   const idx = lines.findIndex((l) => l.includes(needle));
   return idx >= 0 ? idx + 1 : 1;
@@ -62,19 +70,12 @@ export const configRules: AuditRule[] = [
     evaluate(ctx: FileContext): Finding[] {
       if (!isMcpConfigFile(ctx.relativePath)) return [];
       const findings: Finding[] = [];
-      let parsed: Record<string, unknown>;
-      try {
-        parsed = JSON.parse(ctx.content) as Record<string, unknown>;
-      } catch {
-        return [];
-      }
+      const parsed = parseJsonObject(ctx.content);
+      if (!parsed) return [];
 
-      const servers = (parsed.mcpServers ?? parsed.servers) as Record<string, Record<string, unknown>> | undefined;
-      if (!servers || typeof servers !== "object") return [];
-
-      for (const [serverName, cfg] of Object.entries(servers)) {
-        const envObj = cfg?.env as Record<string, unknown> | undefined;
-        if (!envObj || typeof envObj !== "object") continue;
+      for (const [serverName, cfg] of mcpServers(parsed)) {
+        const envObj = cfg.env;
+        if (!isObject(envObj)) continue;
         for (const [envKey, envVal] of Object.entries(envObj)) {
           if (typeof envVal !== "string") continue;
           const looksSensitiveKey = /(?:API_KEY|TOKEN|SECRET|PASSWORD|PRIVATE_KEY)/i.test(envKey);
@@ -118,19 +119,12 @@ export const configRules: AuditRule[] = [
     evaluate(ctx: FileContext): Finding[] {
       if (!isMcpConfigFile(ctx.relativePath)) return [];
       const findings: Finding[] = [];
-      let parsed: Record<string, unknown>;
-      try {
-        parsed = JSON.parse(ctx.content) as Record<string, unknown>;
-      } catch {
-        return [];
-      }
+      const parsed = parseJsonObject(ctx.content);
+      if (!parsed) return [];
 
-      const servers = (parsed.mcpServers ?? parsed.servers) as Record<string, Record<string, unknown>> | undefined;
-      if (!servers || typeof servers !== "object") return [];
-
-      for (const [serverName, cfg] of Object.entries(servers)) {
-        const cmd = typeof cfg?.command === "string" ? cfg.command.toLowerCase() : "";
-        const args = Array.isArray(cfg?.args) ? cfg.args.filter((a): a is string => typeof a === "string") : [];
+      for (const [serverName, cfg] of mcpServers(parsed)) {
+        const cmd = typeof cfg.command === "string" ? cfg.command.toLowerCase() : "";
+        const args = Array.isArray(cfg.args) ? cfg.args.filter((a): a is string => typeof a === "string") : [];
         if (!/^(?:npx|uvx|bunx|pnpm)$/.test(cmd)) continue;
 
         const pkgArg = args.find((a) => !a.startsWith("-") && a !== "dlx");
@@ -173,12 +167,8 @@ export const configRules: AuditRule[] = [
     evaluate(ctx: FileContext): Finding[] {
       if (path.basename(ctx.relativePath).toLowerCase() !== "package.json") return [];
       const findings: Finding[] = [];
-      let parsed: Record<string, unknown>;
-      try {
-        parsed = JSON.parse(ctx.content) as Record<string, unknown>;
-      } catch {
-        return [];
-      }
+      const parsed = parseJsonObject(ctx.content);
+      if (!parsed) return [];
 
       const scripts = parsed.scripts as Record<string, unknown> | undefined;
       if (!scripts || typeof scripts !== "object") return [];
@@ -222,12 +212,8 @@ export const configRules: AuditRule[] = [
       "Upgrade Electron to an actively supported release line and configure `@electron/fuses` to disable `RunAsNode` and `EnableNodeCliInspectArguments` in packaged builds.",
     evaluate(ctx: FileContext): Finding[] {
       if (path.basename(ctx.relativePath).toLowerCase() !== "package.json") return [];
-      let parsed: Record<string, unknown>;
-      try {
-        parsed = JSON.parse(ctx.content) as Record<string, unknown>;
-      } catch {
-        return [];
-      }
+      const parsed = parseJsonObject(ctx.content);
+      if (!parsed) return [];
 
       const deps = {
         ...((parsed.dependencies as Record<string, unknown> | undefined) ?? {}),

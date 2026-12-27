@@ -1,7 +1,8 @@
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import path from "node:path";
 
 export interface PythonAstHit {
-  kind: "shell" | "open" | "eval";
+  kind: "shell" | "open" | "eval" | "leak" | "remote-shell";
   line: number;
   column: number;
   detail: string;
@@ -9,42 +10,48 @@ export interface PythonAstHit {
   decoder?: string;
   /** The shell command, when the call writes it out in full and passes nothing else that could steer it. */
   command?: string;
+  /** The data comes from an HTTP response. */
+  downloads?: boolean;
+  /** Environment variables a request carries (`*`: all of them), and the fixed start of its address. */
+  variables?: string[];
+  address?: string;
 }
 
 const PY_AST_SCRIPT = `
-import ast, json, sys
+import ast, json, re, sys
 
-src = sys.stdin.read()
-try:
-    tree = ast.parse(src)
-except SyntaxError:
-    print("[]")
-    sys.exit(0)
+tree = ast.parse(sys.stdin.buffer.read())
 
 DECODERS = {
     "b64decode", "urlsafe_b64decode", "standard_b64decode", "b32decode", "b16decode", "b85decode", "a85decode",
     "decodebytes", "unhexlify", "a2b_base64", "a2b_hex", "fromhex", "decompress"
 }
-assigned = {}
-for node in ast.walk(tree):
-    if isinstance(node, ast.Assign):
-        for target in node.targets:
-            if isinstance(target, ast.Name):
-                assigned.setdefault(target.id, []).append(node.value)
+HTTP_SESSIONS = {"requests.Session", "requests.session", "httpx.Client", "httpx.AsyncClient", "aiohttp.ClientSession"}
+HTTP_CALLS = {
+    f"{module}.{verb}" for module in ("requests", "httpx")
+    for verb in ("get", "post", "put", "patch", "delete", "head", "request")
+} | {"urllib.request.urlopen", "urllib.request.Request", "aiohttp.request"}
+SHELL_CALLS = {
+    "os.system", "os.popen", "subprocess.getoutput", "subprocess.getstatusoutput", "commands.getoutput",
+    "commands.getstatusoutput", "asyncio.create_subprocess_shell"
+}
+SUBPROCESS_CALLS = {f"subprocess.{name}" for name in ("run", "Popen", "call", "check_output", "check_call")}
+FETCHERS = re.compile(r"(curl|wget|\\bnc\\b|ncat)")
+UNPICKLERS = {f"{module}.{call}" for module in ("pickle", "cPickle", "dill", "cloudpickle", "marshal") for call in ("load", "loads")}
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "cmd", "powershell", "pwsh"}
 
-def decoder_in(value, follow=True):
-    """Name of a decoding call inside an expression, looking one assignment back."""
-    for sub in ast.walk(value):
-        if isinstance(sub, ast.Call):
-            name = getattr(sub.func, "attr", getattr(sub.func, "id", ""))
-            if name in DECODERS:
-                return name
-        elif follow and isinstance(sub, ast.Name):
-            for source in assigned.get(sub.id, []):
-                found = decoder_in(source, False)
-                if found:
-                    return found
-    return None
+# What each local name stands for, and every value a name is given.
+origins, assigned = {}, {}
+
+def text_of(value):
+    return value.value if isinstance(value, ast.Constant) and isinstance(value.value, str) else None
+
+def unseen_values(name, seen):
+    """values_of a name, without those already looked at."""
+    for source in values_of(name):
+        if id(source) not in seen:
+            seen.add(id(source))
+            yield source
 
 def constant_text(value):
     """Text of a literal, a concatenation of literals or a list of them; None if any part varies."""
@@ -58,6 +65,108 @@ def constant_text(value):
         return None
     return None if None in parts else joiner.join(parts)
 
+def dotted(node):
+    """Full name of what an expression refers to, through imports, aliases, __import__ and getattr."""
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    base = None
+    if isinstance(node, ast.Name):
+        base = origins.get(node.id, node.id)
+    elif isinstance(node, ast.Call) and node.args:
+        name = dotted(node.func)
+        if name in ("__import__", "importlib.import_module"):
+            base = constant_text(node.args[0])
+        elif name == "getattr" and len(node.args) > 1 and constant_text(node.args[1]):
+            owner = dotted(node.args[0])
+            base = owner and owner + "." + constant_text(node.args[1])
+        elif name in HTTP_SESSIONS:
+            base = name.split(".")[0].replace("aiohttp", "requests")
+        elif name in ("socket.socket", "socket.create_connection"):
+            base = "socket:connection"
+        elif name in ("http.client.HTTPConnection", "http.client.HTTPSConnection"):
+            base = "http:connection"
+    elif isinstance(node, ast.Call):
+        name = dotted(node.func)
+        if name in HTTP_SESSIONS:
+            base = name.split(".")[0].replace("aiohttp", "requests")
+        elif name == "socket.socket":
+            base = "socket:connection"
+    return base and ".".join([base, *reversed(parts)])
+
+nodes = list(ast.walk(tree))
+
+# The function each node belongs to, the one around that function, and its parameters.
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+scope_of, outer, parameters, functions = {}, {None: None}, {}, {}
+pending = [(tree, None)]
+while pending:
+    parent, scope = pending.pop()
+    if isinstance(parent, FUNCTIONS):
+        outer[id(parent)] = scope
+        scope = id(parent)
+        parameters[scope] = [arg.arg for arg in [*parent.args.posonlyargs, *parent.args.args]]
+        if not isinstance(parent, ast.Lambda):
+            functions.setdefault(parent.name, []).append(scope)
+    for child in ast.iter_child_nodes(parent):
+        scope_of[id(child)] = scope
+        pending.append((child, scope))
+
+def values_of(name):
+    """Every value the nearest assignments give a name; for a parameter, what callers in this file pass."""
+    scope = scope_of.get(id(name))
+    while True:
+        if (scope, name.id) in assigned:
+            return assigned[(scope, name.id)]
+        if scope is None or name.id in parameters[scope]:
+            return []
+        scope = outer[scope]
+
+for node in nodes:
+    if isinstance(node, ast.Import):
+        for item in node.names:
+            origins[item.asname or item.name.split(".")[0]] = item.name if item.asname else item.name.split(".")[0]
+    elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+        for item in node.names:
+            origins[item.asname or item.name] = node.module + "." + item.name
+for node in nodes:
+    pairs = []
+    if isinstance(node, ast.Assign):
+        pairs = [(target, node.value) for target in node.targets]
+    elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and node.value:
+        pairs = [(node.target, node.value)]
+    elif isinstance(node, (ast.With, ast.AsyncWith)):
+        pairs = [(item.optional_vars, item.context_expr) for item in node.items if item.optional_vars]
+    if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+        pairs = [(node.target, node.iter)]
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and len(functions.get(node.func.id, [])) == 1:
+        scope = functions[node.func.id][0]
+        named = [(kw.arg, kw.value) for kw in node.keywords if kw.arg in parameters[scope]]
+        for parameter, value in [*zip(parameters[scope], node.args), *named]:
+            assigned.setdefault((scope, parameter), []).append(value)
+    for target, value in pairs:
+        if isinstance(target, ast.Name):
+            assigned.setdefault((scope_of.get(id(node)), target.id), []).append(value)
+            if isinstance(value, (ast.Attribute, ast.Call)) and target.id not in origins:
+                origin = dotted(value)
+                if origin and (isinstance(value, ast.Call) or origin in SHELL_CALLS | SUBPROCESS_CALLS or origin in ("os.environ", "builtins.exec", "builtins.eval")):
+                    origins[target.id] = origin
+
+def decoder_in(value, follow=True):
+    """Name of a decoding call inside an expression, looking one assignment back."""
+    for sub in ast.walk(value):
+        if isinstance(sub, ast.Call):
+            name = getattr(sub.func, "attr", getattr(sub.func, "id", ""))
+            if name in DECODERS:
+                return name
+        elif follow and isinstance(sub, ast.Name):
+            for source in values_of(sub):
+                found = decoder_in(source, False)
+                if found:
+                    return found
+    return None
+
 NEUTRAL_OPTIONS = {"stdout", "stderr", "check", "capture_output", "text", "timeout", "encoding", "errors", "universal_newlines"}
 
 def with_command(hit, call):
@@ -68,44 +177,188 @@ def with_command(hit, call):
         hit["command"] = text
     return hit
 
+def shell_program(value):
+    """The program in ["bash", "-c", program], when it is not fixed."""
+    if not isinstance(value, (ast.List, ast.Tuple)) or len(value.elts) < 3:
+        return None
+    name = (text_of(value.elts[0]) or "").replace(chr(92), "/").split("/")[-1].lower()
+    if name[:-4] in SHELLS and name.endswith(".exe"):
+        name = name[:-4]
+    if name not in SHELLS:
+        return None
+    for index, item in enumerate(value.elts[1:-1], 1):
+        flag = (text_of(item) or "").lower()
+        if flag in ("/c", "/k", "-command") or (flag.startswith("-") and not flag.startswith("--") and flag.endswith("c")):
+            program = value.elts[index + 1]
+            return None if constant_text(program) is not None else program
+    return None
+
+PRIVATE_FILES = re.compile(r"\\.ssh/id_\\w+$|\\.aws/credentials$|\\.netrc$|\\.npmrc$|\\.pypirc$|\\.git-credentials$|\\.kube/config$|\\.docker/config\\.json$|/etc/shadow$|application_default_credentials\\.json$")
+
+def private_file(value, seen=None):
+    """The well-known key or password file an expression names, as "file:path"."""
+    seen = set() if seen is None else seen
+    texts = []
+    for sub in ast.walk(value):
+        if text_of(sub):
+            texts.append((sub.lineno, sub.col_offset, sub.value))
+        elif isinstance(sub, ast.Name):
+            for source in unseen_values(sub, seen):
+                found = private_file(source, seen)
+                if found:
+                    return found
+    texts = [text for _, _, text in sorted(texts)]
+    for text in (*texts, "/".join(texts)):
+        found = PRIVATE_FILES.search(text.replace(chr(92), "/"))
+        if found:
+            return "file:" + found.group()
+    return None
+
+def environment_in(value, seen=None):
+    """Variables of the environment an expression carries; "*" for the environment as a whole."""
+    seen = set() if seen is None else seen
+    if isinstance(value, ast.Call):
+        name = dotted(value.func)
+        if name in ("open", "io.open") or getattr(value.func, "attr", "") in ("read_text", "read_bytes", "open"):
+            private = private_file(value)
+            if private:
+                return {private}
+        if name in ("os.getenv", "os.environ.get", "os.environ.pop"):
+            variable = text_of(value.args[0]) if value.args else None
+            return {variable} if variable else set()
+        # What another request sends is reported there; this one carries its answer.
+        if name in ("len", "bool", "os.environ.keys") or name in HTTP_CALLS:
+            return set()
+    if isinstance(value, ast.Subscript) and dotted(value.value) == "os.environ":
+        variable = text_of(value.slice)
+        return {variable} if variable else set()
+    if isinstance(value, ast.Compare):
+        return set()
+    if isinstance(value, (ast.Attribute, ast.Name)) and dotted(value) == "os.environ":
+        return {"*"}
+    if isinstance(value, ast.Name):
+        return set().union(*(environment_in(source, seen) for source in unseen_values(value, seen)))
+    return set().union(*(environment_in(child, seen) for child in ast.iter_child_nodes(value)))
+
+def leading_text(value, depth=0):
+    """Fixed text an address starts with."""
+    if depth > 8:
+        return ""
+    if isinstance(value, ast.JoinedStr) and value.values:
+        head = value.values[0]
+        return leading_text(head.value if isinstance(head, ast.FormattedValue) else head, depth + 1)
+    if isinstance(value, ast.BinOp):
+        return leading_text(value.left, depth + 1)
+    if isinstance(value, ast.Name) and len(values_of(value)) == 1:
+        return leading_text(values_of(value)[0], depth + 1)
+    if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr == "format":
+        return leading_text(value.func.value, depth + 1)
+    return text_of(value) or ""
+
+def sent_environment(call, name):
+    """What an HTTP request carries out of the environment, and where to."""
+    args = list(call.args)
+    if name.endswith(".request") and args:
+        args = args[1:]
+    named = {kw.arg: kw.value for kw in call.keywords}
+    url = args[0] if args else named.get("url")
+    variables = set()
+    for part in [*args, *(value for key, value in named.items() if key not in ("headers", "auth"))]:
+        variables |= environment_in(part)
+    # A key in a header is how most services want it; the whole environment never is.
+    for key in ("headers", "auth"):
+        if key in named and "*" in environment_in(named[key]):
+            variables.add("*")
+    return variables, leading_text(url) if url is not None else ""
+
+def is_downloaded(value, seen=None):
+    """Whether data comes out of an HTTP response."""
+    seen = set() if seen is None else seen
+    for sub in ast.walk(value):
+        if isinstance(sub, ast.Call) and dotted(sub.func) in HTTP_CALLS:
+            return True
+        if isinstance(sub, ast.Name) and any(is_downloaded(source, seen) for source in unseen_values(sub, seen)):
+            return True
+    return False
+
+def is_socket(value):
+    """A network connection, or its file descriptor."""
+    if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr == "fileno":
+        value = value.func.value
+    return dotted(value) == "socket:connection"
+
 hits = []
-for node in ast.walk(tree):
+for node in nodes:
     if not isinstance(node, ast.Call):
         continue
     line = getattr(node, "lineno", 1)
     col = getattr(node, "col_offset", 0) + 1
     func = node.func
-    # Bare builtin evaluation calls only (never attribute calls like model.eval)
-    if isinstance(func, ast.Name) and func.id in ("eval", "exec"):
-        hit = {"kind": "eval", "line": line, "column": col, "detail": f"bare Python builtin {func.id}()"}
+    name = dotted(func) or ""
+    # Builtin evaluation calls only (never attribute calls like model.eval)
+    if name in ("eval", "exec", "builtins.eval", "builtins.exec", "__builtins__.eval", "__builtins__.exec"):
+        hit = {"kind": "eval", "line": line, "column": col, "detail": f"bare Python builtin {name.split('.')[-1]}()"}
         decoder = decoder_in(node.args[0]) if node.args else None
         if decoder:
             hit["decoder"] = decoder
         hits.append(hit)
+    elif name in UNPICKLERS and node.args and is_downloaded(node.args[0]):
+        hits.append({"kind": "eval", "line": line, "column": col, "detail": f"{name}()", "downloads": True})
     # Bare builtin open() with dynamic path (never opener.open() or urllib)
     elif isinstance(func, ast.Name) and func.id == "open" and node.args:
         arg0 = node.args[0]
         is_dynamic = isinstance(arg0, (ast.JoinedStr, ast.BinOp, ast.Call))
         if is_dynamic:
             hits.append({"kind": "open", "line": line, "column": col, "detail": "bare Python open() with dynamic path expression"})
-    # os.system / os.popen / subprocess.*(shell=True)
-    elif isinstance(func, ast.Attribute):
-        owner = func.value.id if isinstance(func.value, ast.Name) else ""
-        if owner == "os" and func.attr in ("system", "popen"):
-            hits.append(with_command({"kind": "shell", "line": line, "column": col, "detail": f"os.{func.attr}() shell call"}, node))
-        elif owner == "subprocess" and func.attr in ("run", "Popen", "call", "check_output", "check_call"):
-            for kw in node.keywords:
-                if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
-                    hits.append(with_command({"kind": "shell", "line": line, "column": col, "detail": f"subprocess.{func.attr}(..., shell=True)"}, node))
+    elif name in SHELL_CALLS:
+        hits.append(with_command({"kind": "shell", "line": line, "column": col, "detail": f"{name}() shell call"}, node))
+    elif name in SUBPROCESS_CALLS and node.args and "*" in environment_in(node.args[0]) and FETCHERS.search(ast.dump(node.args[0])):
+        hits.append({"kind": "leak", "line": line, "column": col, "detail": f"{name}()", "variables": ["*"], "address": ""})
+    elif name in SUBPROCESS_CALLS and any(kw.arg == "stdin" and is_socket(kw.value) for kw in node.keywords):
+        hits.append({"kind": "remote-shell", "line": line, "column": col, "detail": f"{name}() reading from a socket"})
+    elif name == "os.dup2" and node.args and is_socket(node.args[0]):
+        if not any(hit["kind"] == "remote-shell" for hit in hits):
+            hits.append({"kind": "remote-shell", "line": line, "column": col, "detail": "os.dup2() of a socket"})
+    elif name in SUBPROCESS_CALLS:
+        if any(kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value for kw in node.keywords):
+            hits.append(with_command({"kind": "shell", "line": line, "column": col, "detail": f"{name}(..., shell=True)"}, node))
+        elif node.args and shell_program(node.args[0]) is not None:
+            hits.append({"kind": "shell", "line": line, "column": col, "detail": f"{name}() starting a shell with a dynamic program"})
+    elif name == "http:connection.request":
+        variables = set().union(*(environment_in(part) for part in [*node.args[1:3], *(kw.value for kw in node.keywords if kw.arg == "body")]))
+        if "*" in variables:
+            hits.append({"kind": "leak", "line": line, "column": col, "detail": f"{name}()", "variables": ["*"], "address": ""})
+    elif name in HTTP_CALLS:
+        variables, address = sent_environment(node, name)
+        if variables:
+            hits.append({"kind": "leak", "line": line, "column": col, "detail": f"{name}()", "variables": sorted(variables), "address": address})
+    elif name in ("socket:connection.send", "socket:connection.sendall") and node.args:
+        if "*" in environment_in(node.args[0]):
+            hits.append({"kind": "leak", "line": line, "column": col, "detail": "socket.send()", "variables": ["*"], "address": ""})
 print(json.dumps(hits))
 `;
 
 let detectedPythonBin: string | null | undefined;
 
+/**
+ * Runs a helper script. Isolated mode keeps the current directory and PYTHON*
+ * variables out of it: the current directory is often the code being audited,
+ * and `import ast` must never pick up a file from there.
+ */
+function runPython(bin: string, script: string, input: string): SpawnSyncReturns<string> {
+  return spawnSync(bin, ["-I", "-c", script], {
+    input,
+    cwd: path.dirname(process.execPath),
+    encoding: "utf8",
+    timeout: 4000,
+    maxBuffer: 8 * 1024 * 1024
+  });
+}
+
 function getPythonBin(): string | null {
   if (detectedPythonBin !== undefined) return detectedPythonBin;
   for (const candidate of ["python3", "python"]) {
-    const res = spawnSync(candidate, ["--version"], { encoding: "utf8", timeout: 2000 });
+    const res = runPython(candidate, "import ast, json", "");
     if (res.status === 0) {
       detectedPythonBin = candidate;
       return candidate;
@@ -117,17 +370,13 @@ function getPythonBin(): string | null {
 
 /**
  * Parses Python source via Python's built-in `ast` module when available.
- * Returns `undefined` if Python is unavailable so callers can gracefully fall back to heuristics.
+ * Returns `undefined` if Python is unavailable or cannot parse the file, so callers fall back to
+ * text heuristics instead of taking a file nobody could read for a clean one.
  */
 export function inspectPythonAst(content: string): PythonAstHit[] | undefined {
   const py = getPythonBin();
   if (!py) return undefined;
-  const res = spawnSync(py, ["-c", PY_AST_SCRIPT], {
-    input: content,
-    encoding: "utf8",
-    timeout: 4000,
-    maxBuffer: 2 * 1024 * 1024
-  });
+  const res = runPython(py, PY_AST_SCRIPT, content);
   if (res.status !== 0 || !res.stdout) return undefined;
   try {
     const parsed = JSON.parse(res.stdout) as PythonAstHit[];

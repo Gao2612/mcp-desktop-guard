@@ -106,10 +106,14 @@ export interface ScanSummary {
   byCategory: Record<RuleCategory, number>;
 }
 
-/** A file in a supported language that was found but not read. */
+/** A file in a supported language, or a directory, that was found but not (fully) read. */
 export interface SkippedFile {
   file: string;
-  reason: "too-large" | "unreadable";
+  /**
+   * `symlink`: points at code outside the target or in an excluded directory.
+   * `too-complex`: nested too deeply for some rules; the others did run.
+   */
+  reason: "symlink" | "too-large" | "unreadable" | "too-complex";
   /** Source code (as opposed to data or docs) withholds the grade when skipped. */
   sourceCode: boolean;
 }
