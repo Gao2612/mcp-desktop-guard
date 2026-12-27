@@ -77,6 +77,9 @@ function extractToolsList(rawJson: unknown): McpToolDefinition[] {
 }
 
 export function verifyOrPinMcpToolsFromList(tools: McpToolDefinition[], lockfilePath: string): McpPinReport {
+  // Nothing was checked, so neither "no drift" nor a lockfile would mean anything.
+  if (tools.length === 0)
+    throw new Error("No tools were listed, so there is nothing to check or pin. Make sure the server is signed in and configured, and that the file holds its tools/list answer.");
   const alerts: McpPinAlert[] = [];
 
   for (const tool of tools) {
