@@ -102,7 +102,11 @@ test("TAURI-001 still fires on every other shell:allow-execute grant, on the rig
   const inline = { app: { security: { capabilities: [{ permissions: ["shell:allow-execute"] }] } } };
   assert.equal(scan({ "tauri.conf.json": JSON.stringify(inline, null, 2) }, "TAURI-001").length, 1);
   assert.equal(scan({ "capabilities/a.json": JSON.stringify([{ permissions: [empty] }, { permissions: ["shell:allow-execute"] }]) }, "TAURI-001").length, 1);
-  assert.equal(scan({ "capabilities/a.json": '{ // note\n "permissions": [{ "identifier": "shell:allow-execute", "allow": [] }] }' }, "TAURI-001").length, 1);
+  // With comments the empty list can still be read; in a file that is cut off it cannot.
+  const noted = (allow: string, end = "}") => ({ "capabilities/a.json": `{ // note\n "permissions": [{ "identifier": "shell:allow-execute", "allow": ${allow} }] ${end}` });
+  assert.equal(scan(noted('[{ "cmd": "sh" }]'), "TAURI-001").length, 1);
+  assert.equal(scan(noted("[]"), "TAURI-001").length, 0);
+  assert.equal(scan(noted("[]", ""), "TAURI-001").length, 1);
 });
 
 const windowWith = (prefs: string) => `new BrowserWindow({\n  webPreferences: { ${prefs} }\n});`;

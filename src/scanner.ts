@@ -84,6 +84,7 @@ const EXTENSION_MAP: Record<string, SupportedLanguage> = {
   ".py": "python",
   ".go": "go",
   ".json": "json",
+  ".json5": "json",
   ".md": "markdown",
   ".mdc": "markdown",
   ".yml": "yaml",

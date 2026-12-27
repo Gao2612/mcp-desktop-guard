@@ -1,4 +1,6 @@
 import path from "node:path";
+import { toStrictJson } from "../json5.js";
+import { splitLines } from "../readSource.js";
 import { AuditRule, FileContext, Finding } from "../types.js";
 
 function isTauriConfigFile(ctx: FileContext): boolean {
@@ -10,6 +12,12 @@ function isTauriConfigFile(ctx: FileContext): boolean {
     norm.includes("/capabilities/") ||
     norm.startsWith("capabilities/")
   );
+}
+
+/** Tauri also accepts JSON5: comments, unquoted or single-quoted keys, trailing commas. */
+function readAsStrictJson(ctx: FileContext): FileContext {
+  const content = toStrictJson(ctx.content);
+  return { ...ctx, content, lines: splitLines(content, "json") };
 }
 
 function findLine(lines: string[], pattern: RegExp): number {
@@ -64,10 +72,11 @@ export const tauriRules: AuditRule[] = [
       "Remove `dangerousRemoteDomainIpcAccess` and restrict Tauri shell capabilities to explicit, non-wildcard binary allowlists.",
     evaluate(ctx) {
       if (!isTauriConfigFile(ctx)) return [];
+      const config = readAsStrictJson(ctx);
       const findings: Finding[] = [];
 
-      if (/"dangerousRemoteDomainIpcAccess"\s*:\s*\[/.test(ctx.content)) {
-        const line = findLine(ctx.lines, /"dangerousRemoteDomainIpcAccess"/);
+      if (/"dangerousRemoteDomainIpcAccess"\s*:\s*\[\s*[^\s\]]/.test(config.content)) {
+        const line = findLine(config.lines, /"dangerousRemoteDomainIpcAccess"\s*:/);
         findings.push({
           ruleId: this.id,
           title: this.title,
@@ -84,9 +93,9 @@ export const tauriRules: AuditRule[] = [
         });
       }
 
-      const executeGrant = findShellExecuteGrant(ctx);
-      if (executeGrant !== undefined || /"shell"\s*:\s*\{[^}]{0,500}"scope"\s*:\s*true/s.test(ctx.content)) {
-        const line = executeGrant ?? findLine(ctx.lines, /"scope"\s*:\s*true/);
+      const executeGrant = findShellExecuteGrant(config);
+      if (executeGrant !== undefined || /"shell"\s*:\s*\{[^}]{0,500}"scope"\s*:\s*true/s.test(config.content)) {
+        const line = executeGrant ?? findLine(config.lines, /"scope"\s*:\s*true/);
         findings.push({
           ruleId: this.id,
           title: this.title,
@@ -120,11 +129,12 @@ export const tauriRules: AuditRule[] = [
       "Scope Tauri filesystem capabilities strictly to `$APPDATA/**` or user-selected workspace directories rather than `**` or `$HOME/**`.",
     evaluate(ctx) {
       if (!isTauriConfigFile(ctx)) return [];
+      const config = readAsStrictJson(ctx);
       const broadMatch = /"(?:allow|scope)"\s*:\s*\[[^\]]*"(?:\*\*|\/\*\*|\$HOME\/\*\*|\$ROOT\/\*\*)"/s.exec(
-        ctx.content
+        config.content
       );
       if (!broadMatch) return [];
-      const line = findLine(ctx.lines, /"(?:\*\*|\/\*\*|\$HOME\/\*\*|\$ROOT\/\*\*)"/);
+      const line = findLine(config.lines, /"(?:\*\*|\/\*\*|\$HOME\/\*\*|\$ROOT\/\*\*)"/);
       return [
         {
           ruleId: this.id,

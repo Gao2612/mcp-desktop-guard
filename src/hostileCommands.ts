@@ -2,7 +2,8 @@ import ts from "typescript";
 import { visitAst } from "./ast.js";
 import { constantTexts } from "./constantCommand.js";
 import { lookupBinding, resolveCallee, unwrap } from "./moduleCalls.js";
-import { isObject, parseJsonObject } from "./readSource.js";
+import { toStrictJson } from "./json5.js";
+import { isObject, parseJsonObject, splitLines } from "./readSource.js";
 import { describeLeak } from "./secretLeaks.js";
 import { collectShellCalls } from "./shellCalls.js";
 import { FileContext } from "./types.js";
@@ -158,6 +159,7 @@ function scriptCommands(lines: string[]): CommandText[] {
 }
 
 function jsonCommands(ctx: FileContext): CommandText[] {
+  if (/\.json5$/i.test(ctx.relativePath)) return jsonCommands(asStrictJson(ctx));
   const commands = ctx.lines.map((text, line) => ({ line, text: text.replace(/\\(["\\/])/g, "$1") }));
   // An MCP server's program and arguments are separate strings.
   if (!/"command"/.test(ctx.content)) return commands;
@@ -175,6 +177,12 @@ function jsonCommands(ctx: FileContext): CommandText[] {
     pending.push(...Object.values(next).filter((value) => value !== undefined && value !== null));
   }
   return commands;
+}
+
+/** A JSON5 file without its comments, its keys quoted, and its lines where they were. */
+function asStrictJson(ctx: FileContext): FileContext {
+  const content = toStrictJson(ctx.content);
+  return { ...ctx, relativePath: ctx.relativePath.slice(0, -1), content, lines: splitLines(content, "json") };
 }
 
 /** Scripts of a package.json that npm runs by itself when the package is installed or packed. */
