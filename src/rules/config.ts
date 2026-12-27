@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { findExposedInspector } from "../inspectorFlags.js";
 import { isPinnedPackage, launchedPackages } from "../packageLaunch.js";
 import { plaintextSecrets } from "../plaintextSecrets.js";
 import { isObject, parseJsonObject } from "../readSource.js";
@@ -157,9 +158,9 @@ export const configRules: AuditRule[] = [
     standards: ["Electron-Checklist-16"],
     languages: ["json"],
     description:
-      "Detects dangerous Chromium/Electron CLI flags (--no-sandbox, --disable-web-security, --remote-debugging-port, --inspect-brk) in package.json scripts.",
+      "Detects dangerous Chromium/Electron CLI flags (--no-sandbox, --disable-web-security, --remote-debugging-port, and --inspect or --inspect-brk where they start Electron) in package.json scripts, and a Node.js debugger that any script opens to other machines.",
     remediation:
-      "Remove `--no-sandbox`, `--disable-web-security`, and remote debugging flags from production Electron launch scripts and enable `@electron/fuses` hardening.",
+      "Remove `--no-sandbox`, `--disable-web-security`, and remote debugging and `--inspect` flags from production Electron launch scripts and enable `@electron/fuses` hardening. Keep a debugger on `127.0.0.1`.",
     evaluate(ctx: FileContext): Finding[] {
       if (path.basename(ctx.relativePath).toLowerCase() !== "package.json") return [];
       const findings: Finding[] = [];
@@ -171,10 +172,9 @@ export const configRules: AuditRule[] = [
 
       for (const [scriptName, scriptCmd] of Object.entries(scripts)) {
         if (typeof scriptCmd !== "string") continue;
-        const match = /(--no-sandbox|--disable-web-security|--remote-debugging-port(?:=\d+)?|--ignore-certificate-errors)/.exec(
-          scriptCmd
-        );
-        if (!match) continue;
+        const flag = /(?:--no-sandbox|--disable-web-security|--remote-debugging-port(?:=\d+)?|--ignore-certificate-errors)(?![\w-])/.exec(scriptCmd)?.[0];
+        const inspector = flag === undefined ? findExposedInspector(scriptCmd) : undefined;
+        if (flag === undefined && inspector === undefined) continue;
         const line = findLineForNeedle(ctx.lines, scriptName);
         findings.push({
           ruleId: this.id,
@@ -187,7 +187,10 @@ export const configRules: AuditRule[] = [
           line,
           column: 1,
           snippet: (ctx.lines[line - 1] ?? "").trim().slice(0, 180),
-          message: `Script "${scriptName}" passes unsafe Electron/Chromium flag "${match[1]}".`,
+          message:
+            flag === undefined && inspector?.isPublic
+              ? `Script "${scriptName}" opens the Node.js debugger to other machines ("${inspector.flag}"); whoever reaches the port can run code.`
+              : `Script "${scriptName}" passes unsafe Electron/Chromium flag "${flag ?? inspector?.flag}".`,
           remediation: this.remediation
         });
       }

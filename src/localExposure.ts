@@ -1,4 +1,5 @@
 import path from "node:path";
+import { splitCommand, startedProgram } from "./commandLine.js";
 import { FileContext } from "./types.js";
 
 /** `127.0.0.1:`, `[::1]:`, or a variable that falls back to one of them, in front of a published port. */
@@ -68,10 +69,6 @@ function commandsOn(ctx: FileContext, line: number): string[] {
   return [ctx.lines.slice(first, last + 1).join(" ").replace(/\\\s/g, " ")];
 }
 
-function splitCommand(command: string): string[] {
-  return command.split(/&&|\|\||[;&|]/).map((part) => part.trim());
-}
-
 function hasOpenQuote(command: string): boolean {
   return (command.match(/"/g) ?? []).length % 2 === 1 || (command.match(/'/g) ?? []).length % 2 === 1;
 }
@@ -79,11 +76,8 @@ function hasOpenQuote(command: string): boolean {
 /** `vite --host 0.0.0.0`, also behind `npx`, `pnpm exec` or environment variables. */
 function startsPageServer(command: string): boolean {
   if (hasOpenQuote(command) || /[`]|\$\(/.test(command)) return false;
-  const words = command.split(/\s+/);
-  const isWrapper = (word: string) => /^(?:[A-Za-z_]\w*=\S*|cross-env|npx|pnpx|bunx|-y|--yes|exec|dlx|pnpm|yarn|npm|bun|--)$/.test(word);
-  const at = words.findIndex((word) => !isWrapper(word));
-  const program = (words[at] ?? "").replace(/^(?:\.\/)?node_modules\/\.bin\//, "").replace(/@[\w.^~-]+$/, "");
-  return Object.hasOwn(PAGE_SERVERS, program) && PAGE_SERVERS[program].test(words.slice(at + 1).join(" "));
+  const { program, rest } = startedProgram(command);
+  return Object.hasOwn(PAGE_SERVERS, program) && PAGE_SERVERS[program].test(rest);
 }
 
 /** `docker run -p 127.0.0.1:8000:8000 image --host 0.0.0.0`: every published port names this machine. */

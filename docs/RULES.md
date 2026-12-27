@@ -40,7 +40,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `CFG-001` | Critical | CWE-798 | OWASP-ASI03 | Plaintext API keys/secrets embedded in `mcp.json` or `claude_desktop_config.json`: in a server's environment, headers or arguments. References to a password manager or variable, and paths of secret files, are not reported. |
 | `CFG-002` | High | CWE-494 | OWASP-ASI04 | Unpinned `npx`/`uvx`/`bunx` package execution in MCP manifests (upstream Rug Pull risk). |
-| `CFG-003` | Medium | CWE-693 | Electron-Checklist-16 | Unsafe Chromium/Electron launch flags (`--no-sandbox`, `--remote-debugging-port`, etc.) in `package.json`. |
+| `CFG-003` | Medium | CWE-693 | Electron-Checklist-16 | Unsafe Chromium/Electron launch flags (`--no-sandbox`, `--remote-debugging-port`, `--inspect` where it starts Electron, etc.) in `package.json`, and a Node.js debugger that any script opens to other machines. |
 | `CFG-004` | Medium | CWE-1104 | Electron-Checklist-15, 16 | Outdated (EOL < 30) Electron dependency or missing `@electron/fuses` packaging hardening in `package.json`. |
 | `TAURI-001` | Critical | CWE-269 | OWASP-ASI02, ASI05 | Tauri `dangerousRemoteDomainIpcAccess` or wildcard `shell:allow-execute` / `shell.scope: true`. |
 | `TAURI-002` | High | CWE-22 | OWASP-ASI02, ASI03 | Overly broad Tauri filesystem capability scope (`**`, `/**`, `$HOME/**`). |
