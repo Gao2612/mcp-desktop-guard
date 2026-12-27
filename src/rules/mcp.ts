@@ -9,6 +9,7 @@ import { collectShellCalls, hasVariableCommand } from "../shellCalls.js";
 import { collectDisguisedEvaluation } from "../dynamicCode.js";
 import { evaluatesInertCode, usesFixedPaths } from "../fixedInputs.js";
 import { listensOnLocalSocket } from "../ipcListen.js";
+import { isLocalBind } from "../localExposure.js";
 import { collectSecretLeaks, describeLeak } from "../secretLeaks.js";
 import { AuditRule, Finding } from "../types.js";
 import { collectLineMatches } from "./electron.js";
@@ -481,16 +482,15 @@ export const mcpRules: AuditRule[] = [
     description:
       "Detects remote Streamable HTTP / SSE MCP servers binding directly to 0.0.0.0 (in code, Dockerfile/compose/startup arguments, or an env-var default) or listening with no host specified, without visible authentication/origin checks, or enabling wildcard CORS (`*`) alongside `credentials: true`. Escalates to critical when the same file also exposes a code-execution tool surface (the CVE-2026-155815 pattern: unauthenticated run_python_code reachable by anyone who can reach the port).",
     remediation:
-      "Bind local MCP servers strictly to `127.0.0.1` (including Dockerfile/compose defaults and env-var fallbacks), enforce OAuth/Bearer authentication and Origin/Host validation (anti-DNS-rebinding) for remote transports, and never pair wildcard CORS with `credentials: true`.",
+      "Bind local MCP servers strictly to `127.0.0.1` (including Dockerfile/compose defaults and env-var fallbacks), enforce OAuth/Bearer authentication and Origin/Host validation (anti-DNS-rebinding) for remote transports, and never pair wildcard CORS with `credentials: true`. A container may listen on 0.0.0.0 inside when its ports are published on `127.0.0.1` only.",
     evaluate(ctx) {
-      const noAuthGuard = (_line: string, _idx: number, context: typeof ctx) =>
-        !/authorization|bearer|apiKey|authenticate|verifyToken|allowedOrigins|dnsRebinding/i.test(context.content);
+      const hasNoAuth = !/authorization|bearer|apiKey|authenticate|verifyToken|allowedOrigins|dnsRebinding/i.test(ctx.content);
       const explicitBindFindings = collectLineMatches(
         ctx,
         this,
         /(?:\.listen\s*\([^)]{0,500}["']0\.0\.0\.0["']|host\s*[:=]\s*["']0\.0\.0\.0["']|ListenAndServe\s*\(\s*["']:?\d+["']|--host(?:=|\s+|["']\s*,\s*["'])0\.0\.0\.0\b|\bHOST\s*=\s*["']?0\.0\.0\.0\b|(?:getenv|environ\.get)\s*\([^)]{0,500}["']0\.0\.0\.0["']|process\.env\.\w+\s*(?:\|\||\?\?)\s*["']0\.0\.0\.0["'])/,
         "Server listens on all network interfaces (`0.0.0.0` / unspecified host) without visible authentication or Origin/Host guard.",
-        noAuthGuard,
+        (_line, idx, context) => hasNoAuth && !isLocalBind(context, idx),
         { allowPureLiteralLines: true }
       );
       // Node's server.listen(port) / listen(port, callback) with no host
@@ -503,8 +503,8 @@ export const mcpRules: AuditRule[] = [
               this,
               /\.listen\s*\(\s*(?:\d+|[\w$]+(?:\.[\w$]+)*)\s*(?:\)|,\s*(?:async\s*)?(?:\(|function\b))/,
               "HTTP server listens with no host specified, which binds all network interfaces (`0.0.0.0`), without visible authentication or Origin/Host guard.",
-              (line, idx, context) =>
-                noAuthGuard(line, idx, context) &&
+              (_line, idx, context) =>
+                hasNoAuth &&
                 !onlySubscribesToEvents(context.ast, idx) &&
                 !listensOnLocalSocket(context.ast, idx)
             )
