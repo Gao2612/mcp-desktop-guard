@@ -18,7 +18,7 @@
     ],
     "description": "Detects invisible zero-width characters, bidirectional text overrides (Trojan Source), or Unicode Tag-block smuggling commonly used to hide malicious instructions in AI rules, skills, or source files.",
     "remediation": "Strip invisible Unicode control characters and inspect the raw codepoints before trusting third-party skills, rules files, or MCP servers.",
-    "evaluateHash": "7639f1f95e345923e99215d09d5a56b563072392b1932038cdbac2cda29825a4"
+    "evaluateHash": "d48c9138ce8562fbf18c5c1b4b5298a208fa0ff1efc2064e9dc5be9fa202d7fc"
   },
   {
     "id": "AG-002",
