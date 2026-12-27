@@ -8,6 +8,7 @@ import { isPinnedManifestRequest } from "../pinnedDownload.js";
 import { collectShellCalls, hasVariableCommand } from "../shellCalls.js";
 import { collectDisguisedEvaluation } from "../dynamicCode.js";
 import { evaluatesInertCode, usesFixedPaths } from "../fixedInputs.js";
+import { listensOnLocalSocket } from "../ipcListen.js";
 import { collectSecretLeaks, describeLeak } from "../secretLeaks.js";
 import { AuditRule, Finding } from "../types.js";
 import { collectLineMatches } from "./electron.js";
@@ -502,7 +503,10 @@ export const mcpRules: AuditRule[] = [
               this,
               /\.listen\s*\(\s*(?:\d+|[\w$]+(?:\.[\w$]+)*)\s*(?:\)|,\s*(?:async\s*)?(?:\(|function\b))/,
               "HTTP server listens with no host specified, which binds all network interfaces (`0.0.0.0`), without visible authentication or Origin/Host guard.",
-              (line, idx, context) => noAuthGuard(line, idx, context) && !onlySubscribesToEvents(context.ast, idx)
+              (line, idx, context) =>
+                noAuthGuard(line, idx, context) &&
+                !onlySubscribesToEvents(context.ast, idx) &&
+                !listensOnLocalSocket(context.ast, idx)
             )
           : [];
       // Unauthenticated all-interfaces bind plus a code-execution tool in
