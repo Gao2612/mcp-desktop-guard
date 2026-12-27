@@ -10,6 +10,8 @@ export interface PythonAstHit {
   decoder?: string;
   /** The shell command, when the call writes it out in full and passes nothing else that could steer it. */
   command?: string;
+  /** Every command the call can run, when the source and the machine settle it. */
+  commands?: string[];
   /** The data comes from an HTTP response. */
   downloads?: boolean;
   /** Environment variables a request carries (`*`: all of them), and the fixed start of its address. */
@@ -134,6 +136,8 @@ for node in nodes:
     elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
         for item in node.names:
             origins[item.asname or item.name] = node.module + "." + item.name
+# Lists that a loop walks over, and names that are given a value in a way that assigned records.
+iterated, plain_targets = set(), set()
 for node in nodes:
     pairs = []
     if isinstance(node, ast.Assign):
@@ -144,6 +148,7 @@ for node in nodes:
         pairs = [(item.optional_vars, item.context_expr) for item in node.items if item.optional_vars]
     if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
         pairs = [(node.target, node.iter)]
+        iterated.add(id(node.iter))
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and len(functions.get(node.func.id, [])) == 1:
         scope = functions[node.func.id][0]
         named = [(kw.arg, kw.value) for kw in node.keywords if kw.arg in parameters[scope]]
@@ -151,11 +156,20 @@ for node in nodes:
             assigned.setdefault((scope, parameter), []).append(value)
     for target, value in pairs:
         if isinstance(target, ast.Name):
+            if not isinstance(node, (ast.AugAssign, ast.With, ast.AsyncWith)):
+                plain_targets.add(id(target))
             assigned.setdefault((scope_of.get(id(node)), target.id), []).append(value)
             if isinstance(value, (ast.Attribute, ast.Call)) and target.id not in origins:
                 origin = dotted(value)
                 if origin and (isinstance(value, ast.Call) or origin in SHELL_CALLS | SUBPROCESS_CALLS or origin in ("os.environ", "builtins.exec", "builtins.eval")):
                     origins[target.id] = origin
+
+# Names that are also set by an augmented assignment, unpacking, "with", "except", "del" or a match pattern.
+bound_otherwise = {node.id for node in nodes if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load) and id(node) not in plain_targets}
+bound_otherwise |= {
+    getattr(node, field) for node in nodes if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.alias))
+    for field in ("name", "rest") if isinstance(getattr(node, field, None), str)
+}
 
 def decoder_in(value, follow=True):
     """Name of a decoding call inside an expression, looking one assignment back."""
@@ -173,12 +187,67 @@ def decoder_in(value, follow=True):
 
 NEUTRAL_OPTIONS = {"stdout", "stderr", "check", "capture_output", "text", "timeout", "encoding", "errors", "universal_newlines"}
 
+MACHINE_FACTS = {"sys.platform": "linux", "os.name": "posix"}
+MACHINE_CALLS = {"platform.system": "Linux", "platform.machine": "x86_64", "os.getpid": "0", "os.getppid": "0", "os.getuid": "0"}
+
+def joined_texts(parts, joiner):
+    texts = [""]
+    for index, part in enumerate(parts):
+        choices = settled_texts(part)
+        if not choices or len(texts) * len(choices) > 64:
+            return None
+        texts = [text + (joiner if index else "") + choice for text in texts for choice in choices]
+    return texts
+
+def settled_texts(value):
+    """Every text an expression can have when it is made of literals, numbers and facts about the machine alone."""
+    if isinstance(value, ast.Constant):
+        return [str(value.value)] if isinstance(value.value, (str, int, float)) else None
+    if isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add):
+        return joined_texts([value.left, value.right], "")
+    if isinstance(value, ast.JoinedStr):
+        return joined_texts(value.values, "")
+    if isinstance(value, ast.FormattedValue):
+        return settled_texts(value.value) if value.format_spec is None else None
+    if isinstance(value, (ast.List, ast.Tuple)):
+        return joined_texts(value.elts, " ")
+    if isinstance(value, ast.IfExp):
+        choices = [settled_texts(value.body), settled_texts(value.orelse)]
+        return None if None in choices else choices[0] + choices[1]
+    if isinstance(value, ast.Call):
+        name = dotted(value.func)
+        if name in ("int", "len", "float") and getattr(value.func, "id", None) == name and (scope_of.get(id(value)), name) not in assigned and name not in functions:
+            return ["0"]
+        return [MACHINE_CALLS[name]] if name in MACHINE_CALLS and not value.args else None
+    if isinstance(value, ast.Attribute):
+        return [MACHINE_FACTS[dotted(value)]] if dotted(value) in MACHINE_FACTS else None
+    if not isinstance(value, ast.Name) or not is_settled(value) or value.id in visiting or not is_plainly_bound(value.id):
+        return None
+    # Another module can give a name at the top of this one a new value; a loop sets its own each time round.
+    if (scope_of.get(id(value)) is None or (scope_of[id(value)], value.id) not in assigned) and any(id(source) not in iterated for source in values_of(value)):
+        return None
+    visiting.add(value.id)
+    found = []
+    for source in values_of(value):
+        # A loop hands out the entries of its list.
+        entries = source.elts if id(source) in iterated and isinstance(source, (ast.List, ast.Tuple)) else [source]
+        found += [None] if id(source) in iterated and entries == [source] else [settled_texts(entry) for entry in entries]
+    visiting.discard(value.id)
+    return [text for texts in found for text in texts][:65] if found and None not in found else None
+
+def is_plainly_bound(name):
+    """Whether a name only ever gets its value from an assignment or a loop that values_of can see."""
+    return name not in origins and name not in functions and name not in bound_otherwise
+
 def with_command(hit, call):
     """Records the command when it is fixed. cwd, env, executable and stdin can steer a fixed command."""
     fixed = all(kw.arg in NEUTRAL_OPTIONS or (kw.arg and isinstance(kw.value, ast.Constant)) for kw in call.keywords)
     text = constant_text(call.args[0]) if len(call.args) == 1 and fixed else None
     if text is not None:
         hit["command"] = text
+    commands = settled_texts(call.args[0]) if len(call.args) == 1 and fixed else None
+    if commands:
+        hit["commands"] = commands
     return hit
 
 def shell_program(value):

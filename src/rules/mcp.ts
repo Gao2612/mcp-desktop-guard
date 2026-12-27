@@ -5,6 +5,7 @@ import { isSelfContainedCommand } from "../constantCommand.js";
 import { isDemoVisitorText } from "../demoData.js";
 import { collectUncheckedRequests } from "../outboundRequests.js";
 import { isPinnedManifestRequest } from "../pinnedDownload.js";
+import { isSettledCommand } from "../settledCommand.js";
 import { collectShellCalls, hasVariableCommand } from "../shellCalls.js";
 import { collectDisguisedEvaluation } from "../dynamicCode.js";
 import { evaluatesInertCode, usesFixedPaths } from "../fixedInputs.js";
@@ -31,7 +32,7 @@ export const mcpRules: AuditRule[] = [
       if (ctx.language === "python") {
         if (ctx.pythonAstHits !== undefined) {
           return ctx.pythonAstHits
-            .filter((h) => h.kind === "shell" && !(h.command !== undefined && isSelfContainedCommand(h.command)))
+            .filter((h) => h.kind === "shell" && !h.commands?.every(isSelfContainedCommand))
             .map((h) => ({
               ruleId: this.id,
               title: this.title,
@@ -68,7 +69,7 @@ export const mcpRules: AuditRule[] = [
       const seenLines = new Set<number>();
       if (ast) {
         for (const shellCall of collectShellCalls(ast)) {
-          if (!hasVariableCommand(ast, shellCall)) continue;
+          if (!hasVariableCommand(ast, shellCall) || isSettledCommand(ast, shellCall.command)) continue;
           const finding = createAstFinding(
             ctx,
             this,
