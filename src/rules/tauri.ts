@@ -66,8 +66,8 @@ export const tauriRules: AuditRule[] = [
       if (!isTauriConfigFile(ctx)) return [];
       const findings: Finding[] = [];
 
-      if (/"dangerousRemoteDomainIpcAccess"\s*:\s*\[/.test(ctx.content)) {
-        const line = findLine(ctx.lines, /"dangerousRemoteDomainIpcAccess"/);
+      if (/["']?dangerousRemoteDomainIpcAccess["']?\s*:\s*\[\s*[^\s\]]/.test(ctx.content)) {
+        const line = findLine(ctx.lines, /dangerousRemoteDomainIpcAccess/);
         findings.push({
           ruleId: this.id,
           title: this.title,
