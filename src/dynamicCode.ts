@@ -1,6 +1,7 @@
 import ts from "typescript";
 import { visitAst } from "./ast.js";
 import { constantTexts } from "./constantCommand.js";
+import { runsInertCode } from "./fixedInputs.js";
 import { lookupBinding, resolveCallee, unwrap } from "./moduleCalls.js";
 import { HTTP_CLIENT } from "./outboundRequests.js";
 
@@ -39,7 +40,7 @@ export function collectDisguisedEvaluation(ast: ts.SourceFile): CodeRun[] {
     if (!direct && isEvaluator(ast, callee)) {
       const hidden = originOfText(ast, args[args.length - 1], 0);
       // Bundlers shorten `Function` to one letter; there a plain alias says nothing.
-      if (hidden || !isMinified(ast, node)) found.push({ node, hidden });
+      if (hidden || !(isMinified(ast, node) || runsInertCode(ast, node))) found.push({ node, hidden });
       return;
     }
     const isTimer = ts.isIdentifier(callee) && /^set(?:Timeout|Interval|Immediate)$/.test(callee.text);
