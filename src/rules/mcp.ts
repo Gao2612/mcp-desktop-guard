@@ -7,6 +7,7 @@ import { collectUncheckedRequests } from "../outboundRequests.js";
 import { isPinnedManifestRequest } from "../pinnedDownload.js";
 import { collectShellCalls, hasVariableCommand } from "../shellCalls.js";
 import { collectDisguisedEvaluation } from "../dynamicCode.js";
+import { evaluatesInertCode, usesFixedPaths } from "../fixedInputs.js";
 import { collectSecretLeaks, describeLeak } from "../secretLeaks.js";
 import { AuditRule, Finding } from "../types.js";
 import { collectLineMatches } from "./electron.js";
@@ -175,7 +176,7 @@ export const mcpRules: AuditRule[] = [
         "Filesystem operation using `path.join`/`path.resolve` without visible root directory containment check.",
         (_line, idx, context) => {
           const nearby = context.lines.slice(Math.max(0, idx - 6), idx + 1).join("\n");
-          return !/startsWith\s*\(|path\.relative\s*\(|assertWithinRoot|isPathAllowed/i.test(nearby);
+          return !/startsWith\s*\(|path\.relative\s*\(|assertWithinRoot|isPathAllowed/i.test(nearby) && !usesFixedPaths(context.ast, idx);
         }
       );
       const streamVarFs = collectLineMatches(
@@ -187,7 +188,8 @@ export const mcpRules: AuditRule[] = [
           const nearby = context.lines.slice(Math.max(0, idx - 12), idx + 1).join("\n");
           return (
             /\bpath\.(?:join|resolve)\s*\(/.test(nearby) &&
-            !/startsWith\s*\(|path\.relative\s*\(|assertWithinRoot|isPathAllowed/i.test(nearby)
+            !/startsWith\s*\(|path\.relative\s*\(|assertWithinRoot|isPathAllowed/i.test(nearby) &&
+            !usesFixedPaths(context.ast, idx)
           );
         }
       );
@@ -389,7 +391,8 @@ export const mcpRules: AuditRule[] = [
         /(?<![\w.])eval\s*\(|\bnew\s+Function\s*\(/,
         "Dynamic JavaScript code evaluation (`eval` / `new Function`) detected.",
         // Ignore regex literals inside security validators/linters (e.g. `{ pattern: /eval\s*\(/ }`)
-        (line) => !/\/[^/\n]*(?:eval|Function)[^/\n]*\/[gimsuy]*/.test(line.replace(/\/\*.*?\*\//g, " "))
+        (line, idx) =>
+          !/\/[^/\n]*(?:eval|Function)[^/\n]*\/[gimsuy]*/.test(line.replace(/\/\*.*?\*\//g, " ")) && !evaluatesInertCode(ctx.ast, idx)
       ).map((finding) =>
         /\batob\s*\(|\bBuffer\.from\s*\([^)]{0,500}["'](?:base64|base64url|hex)["']/.test(
           ctx.lines[finding.line - 1].slice(finding.column - 1)

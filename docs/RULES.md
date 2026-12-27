@@ -18,10 +18,10 @@
 | Rule ID | Severity | CWE | Standards | Risk Summary |
 | :--- | :--- | :--- | :--- | :--- |
 | `MCP-001` | Critical | CWE-78 | OWASP-ASI02, ASI05 | Unsafe shell execution (`exec`/`execSync` under any import name or alias, `spawn` with `shell: true` or `bash -c`, `os.system`, `subprocess(..., shell=True)`). Commands written out in full, with nothing that could steer them, are skipped. |
-| `MCP-002` | High | CWE-22 | OWASP-ASI02, ASI03 | Local file read/write without canonical root directory containment. |
+| `MCP-002` | High | CWE-22 | OWASP-ASI02, ASI03 | Local file read/write without canonical root directory containment. Paths that are fixed in the source are not reported. |
 | `MCP-003` | High | CWE-918 | OWASP-ASI02, ASI07 | Outbound HTTP request to an address a caller controls (Node `http`/`https`, `fetch`, axios, got, node-fetch and others; Python `requests`/`httpx`), without a visible check of the host. |
 | `MCP-004` | High | CWE-798 | OWASP-ASI03 | Hardcoded AI provider keys or plaintext logging of API keys/tokens. |
-| `MCP-005` | Critical | CWE-95 | OWASP-ASI05 | Dynamic code evaluation (`eval`, `new Function`, Python `exec`); the message says when the code is decoded at runtime (`b64decode`, `atob`, …) Also finds both under other names, and decoded or downloaded text run through timers, `vm`, `import("data:...")` or `pickle`. |
+| `MCP-005` | Critical | CWE-95 | OWASP-ASI05 | Dynamic code evaluation (`eval`, `new Function`, Python `exec`); the message says when the code is decoded at runtime (`b64decode`, `atob`, …). Constant code that calls nothing, such as `return this`, and a package running its own version file are not reported. Also finds both under other names, and decoded or downloaded text run through timers, `vm`, `import("data:...")` or `pickle`. |
 | `MCP-006` | Critical | CWE-74 | OWASP-ASI01, ASI04 | **MCP Tool Poisoning**: hidden prompt-injection directives (`<IMPORTANT>`, concealing actions, `.ssh`/`.env` exfiltration) inside tool metadata. Low for sample visitor questions in demo data. |
 | `MCP-007` | High | CWE-250 | OWASP-ASI02, ASI03 | Unrestricted wildcard auto-approval (`autoApprove: ["*"]`) or full-system root directory exposure. |
 | `MCP-008` | High (Critical with code-execution tool in same file) | CWE-306 | OWASP-ASI02, ASI07 | Remote HTTP/SSE MCP server bound to `0.0.0.0` in code, Dockerfile/compose/startup args, or env-var default, or listening with no host specified, without auth/Origin check; or wildcard CORS `*` paired with `credentials: true`. |
@@ -38,7 +38,7 @@
 
 | Rule ID | Severity | CWE | Standards | Risk Summary |
 | :--- | :--- | :--- | :--- | :--- |
-| `CFG-001` | Critical | CWE-798 | OWASP-ASI03 | Plaintext API keys/secrets embedded in `mcp.json` or `claude_desktop_config.json`. |
+| `CFG-001` | Critical | CWE-798 | OWASP-ASI03 | Plaintext API keys/secrets embedded in `mcp.json` or `claude_desktop_config.json`: in a server's environment, headers or arguments. References to a password manager or variable, and paths of secret files, are not reported. |
 | `CFG-002` | High | CWE-494 | OWASP-ASI04 | Unpinned `npx`/`uvx`/`bunx` package execution in MCP manifests (upstream Rug Pull risk). |
 | `CFG-003` | Medium | CWE-693 | Electron-Checklist-16 | Unsafe Chromium/Electron launch flags (`--no-sandbox`, `--remote-debugging-port`, etc.) in `package.json`. |
 | `CFG-004` | Medium | CWE-1104 | Electron-Checklist-15, 16 | Outdated (EOL < 30) Electron dependency or missing `@electron/fuses` packaging hardening in `package.json`. |

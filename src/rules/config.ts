@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { plaintextSecrets } from "../plaintextSecrets.js";
 import { isObject, parseJsonObject } from "../readSource.js";
 import { AuditRule, FileContext, Finding } from "../types.js";
 
@@ -54,6 +55,12 @@ function findLineForNeedle(lines: string[], needle: string): number {
   return idx >= 0 ? idx + 1 : 1;
 }
 
+function findLineOfSecret(lines: string[], name: string, value: string): number {
+  const written = [name, value].map((text) => JSON.stringify(text).slice(1, -1));
+  const idx = lines.findIndex((line) => written.every((text) => line.includes(text)));
+  return idx >= 0 ? idx + 1 : findLineForNeedle(lines, written[0]);
+}
+
 export const configRules: AuditRule[] = [
   {
     id: "CFG-001",
@@ -64,7 +71,7 @@ export const configRules: AuditRule[] = [
     standards: ["OWASP-ASI03"],
     languages: ["json"],
     description:
-      "Detects plaintext API keys, tokens, or secrets stored directly inside MCP client manifests (mcp.json, claude_desktop_config.json).",
+      "Detects plaintext API keys, tokens, or secrets stored directly inside MCP client manifests (mcp.json, claude_desktop_config.json): in a server's environment, headers or arguments.",
     remediation:
       "Reference secrets via OS keychain/secret manager or environment variable interpolation instead of committing plaintext credentials in MCP JSON configs.",
     evaluate(ctx: FileContext): Finding[] {
@@ -74,31 +81,22 @@ export const configRules: AuditRule[] = [
       if (!parsed) return [];
 
       for (const [serverName, cfg] of mcpServers(parsed)) {
-        const envObj = cfg.env;
-        if (!isObject(envObj)) continue;
-        for (const [envKey, envVal] of Object.entries(envObj)) {
-          if (typeof envVal !== "string") continue;
-          const looksSensitiveKey = /(?:API_KEY|TOKEN|SECRET|PASSWORD|PRIVATE_KEY)/i.test(envKey);
-          const isPlaceholder =
-            envVal.trim() === "" ||
-            /^\$\{.*\}$|^<.*>$|^YOUR_|^REPLACE_|^changeme$/i.test(envVal.trim());
-          if (looksSensitiveKey && !isPlaceholder && envVal.length >= 12) {
-            const line = findLineForNeedle(ctx.lines, envKey);
-            findings.push({
-              ruleId: this.id,
-              title: this.title,
-              category: this.category,
-              severity: this.severity,
-              cwe: this.cwe,
-              standards: this.standards,
-              file: ctx.relativePath,
-              line,
-              column: 1,
-              snippet: (ctx.lines[line - 1] ?? "").trim().slice(0, 180),
-              message: `MCP server "${serverName}" embeds a plaintext credential in env.${envKey}.`,
-              remediation: this.remediation
-            });
-          }
+        for (const { place, name, value } of plaintextSecrets(cfg)) {
+          const line = findLineOfSecret(ctx.lines, name, value);
+          findings.push({
+            ruleId: this.id,
+            title: this.title,
+            category: this.category,
+            severity: this.severity,
+            cwe: this.cwe,
+            standards: this.standards,
+            file: ctx.relativePath,
+            line,
+            column: 1,
+            snippet: (ctx.lines[line - 1] ?? "").trim().slice(0, 180),
+            message: `MCP server "${serverName}" embeds a plaintext credential in ${place}.`,
+            remediation: this.remediation
+          });
         }
       }
       return findings;
