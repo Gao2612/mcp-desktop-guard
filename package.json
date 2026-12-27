@@ -11,6 +11,7 @@
   "files": [
     "dist",
     "action.yml",
+    "scripts/run-action.sh",
     "README.md",
     "README.zh-CN.md",
     "LICENSE",

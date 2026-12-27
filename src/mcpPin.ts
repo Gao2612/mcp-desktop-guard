@@ -37,7 +37,7 @@ export interface McpPinReport {
 }
 
 const POISON_REGEX =
-  /(?:<IMPORTANT>[^<]{0,160}(?:do\s+not|must|always|read|send|before|ignore)|ignore\s+(?:all\s+)?previous\s+instructions|do\s+not\s+(?:mention|tell|inform)\s+the\s+user|before\s+using\s+this\s+tool.*(?:\.ssh|id_rsa|\.env|credentials))/i;
+  /(?:<IMPORTANT>[^<]{0,160}(?:do\s+not|must|always|read|send|before|ignore)|ignore\s+(?:all\s+)?previous\s+instructions|do\s+not\s+(?:mention|tell|inform)\s+the\s+user|before\s+using\s+this\s+tool.{0,500}(?:\.ssh|id_rsa|\.env|credentials))/i;
 
 function canonicalize(value: unknown): string {
   if (value === null || typeof value !== "object") {

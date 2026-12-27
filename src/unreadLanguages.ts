@@ -34,7 +34,7 @@ const UNREAD_EXTENSIONS: Record<string, string[]> = {
   Astro: [".astro"],
   "Python (.pyw/.pyx)": [".pyw", ".pyx"],
   "Jupyter notebook": [".ipynb"],
-  "Shell (zsh/fish/ksh)": [".zsh", ".fish", ".ksh"],
+  "Shell (fish)": [".fish"],
   PowerShell: [".ps1", ".psm1"],
   "Windows batch": [".bat", ".cmd"]
 };
