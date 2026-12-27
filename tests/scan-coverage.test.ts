@@ -164,3 +164,42 @@ test("data, docs, declarations and dependency directories are not unread source 
     assert.equal(result.summary.securityScore, 100);
   });
 });
+
+const PACKAGE = (fields: object) => JSON.stringify({ name: "tool", version: "1.0.0", ...fields });
+
+test("a package whose program sits in skipped build output is not graded", () => {
+  const targets: Array<[Record<string, string>, string]> = [
+    [{ "README.md": "# Tool\n", "package.json": PACKAGE({ bin: { tool: "dist/cli.js" } }), "dist/cli.js": VULNERABLE }, "dist/cli.js"],
+    [{ "package.json": PACKAGE({ main: "./build" }), "build/index.js": VULNERABLE, "postinstall.js": "log();\n" }, "build/index.js"],
+    [{ "package.json": PACKAGE({ exports: { ".": { types: "./out/a.d.ts", import: "./out/a.mjs" } } }), "out/a.mjs": VULNERABLE, "b.js": "log();\n" }, "out/a.mjs"],
+    [{ "package.json": PACKAGE({ main: "lib.min.js" }), "lib.min.js": VULNERABLE }, "lib.min.js"],
+    [{ "a.js": "log();\n", "packages/a/package.json": PACKAGE({ main: "dist/x.js" }), "packages/a/dist/x.js": VULNERABLE }, "packages/a/dist/x.js"],
+    [{ "README.md": "# Tool\n", "dist/deep/server.py": "print(1)\n" }, "dist/deep/server.py"]
+  ];
+  for (const [files, unread] of targets)
+    withTarget(files, (dir) => {
+      const result = scanDirectory({ targetDir: dir });
+      assert.equal(result.summary.securityScore, null, unread);
+      assert.deepEqual(result.skippedFiles, [{ file: unread, reason: "build-output", sourceCode: true }]);
+      for (const format of [formatConsole, formatMarkdown]) assert.match(format(result), /Not graded.*build output was not read.*scan that directory itself/);
+      const gated = runCli(dir, "--fail-on", "high");
+      assert.equal(gated.status, 1);
+      assert.match(gated.stderr, /build output was not read/);
+    });
+});
+
+test("skipped build output keeps the grade when its source was read, it holds no code, or the caller excludes it", () => {
+  const build = { "package.json": PACKAGE({ bin: "dist/cli.js" }), "dist/cli.js": VULNERABLE };
+  for (const files of [
+    { ...build, "cli.ts": "log();\n" },
+    { ...build, "src/main.ts": "log();\n" },
+    { "package.json": PACKAGE({ bin: "dist/cli.js" }), "README.md": "# Not built yet\n" },
+    { "README.md": "# Site\n", "dist/style.css": "a {}\n", "dist/data.json": "{}\n" }
+  ] as Array<Record<string, string>>)
+    withTarget(files, (dir) => {
+      const result = scanDirectory({ targetDir: dir });
+      assert.equal(result.summary.securityScore, 100, JSON.stringify(Object.keys(files)));
+      assert.deepEqual(result.skippedFiles, []);
+    });
+  withTarget(build, (dir) => assert.equal(scanDirectory({ targetDir: dir, exclude: ["dist"] }).summary.securityScore, 100));
+});
