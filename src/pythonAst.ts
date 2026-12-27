@@ -199,8 +199,14 @@ def joined_texts(parts, joiner):
         texts = [text + (joiner if index else "") + choice for text in texts for choice in choices]
     return texts
 
+# Names built from names that are built from names fan out; a command that takes this long is not worth following.
+steps_left = [0]
+
 def settled_texts(value):
     """Every text an expression can have when it is made of literals, numbers and facts about the machine alone."""
+    steps_left[0] -= 1
+    if steps_left[0] < 0:
+        return None
     if isinstance(value, ast.Constant):
         return [str(value.value)] if isinstance(value.value, (str, int, float)) else None
     if isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add):
@@ -245,6 +251,7 @@ def with_command(hit, call):
     text = constant_text(call.args[0]) if len(call.args) == 1 and fixed else None
     if text is not None:
         hit["command"] = text
+    steps_left[0] = 400
     commands = settled_texts(call.args[0]) if len(call.args) == 1 and fixed else None
     if commands:
         hit["commands"] = commands

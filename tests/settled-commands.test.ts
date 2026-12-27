@@ -67,6 +67,8 @@ test("MCP-001 still reports a list that something else can fill or shadow", () =
   assert.ok(py('for name in ["npx", sys.argv[1]]:\n    subprocess.run([name, "--version"], shell=True)\n'));
   assert.ok(py('for name in ["npx"]:\n    name += sys.argv[1]\n    subprocess.run([name, "--version"], shell=True)\n'));
   assert.ok(py('def show(name):\n    os.system(f"{name} --version")\nshow("npx")\n'));
+  const doubled = Array.from({ length: 60 }, (_, i) => `    a${i + 1} = a${i} + a${i}\n`).join("");
+  assert.ok(py(`def show():\n    a0 = "x"\n${doubled}    os.system(a60)\n`), "too many steps to follow");
   assert.ok(py('def int(text):\n    return text\nos.system(f"ps -p {int(sys.argv[1])}")\n'));
 });
 
