@@ -5,6 +5,7 @@ import { isSelfContainedCommand } from "../constantCommand.js";
 import { isDemoVisitorText } from "../demoData.js";
 import { collectUncheckedRequests } from "../outboundRequests.js";
 import { isPinnedManifestRequest } from "../pinnedDownload.js";
+import { looksUpState } from "../oauthState.js";
 import { isSettledCommand } from "../settledCommand.js";
 import { collectShellCalls, hasVariableCommand } from "../shellCalls.js";
 import { collectDisguisedEvaluation } from "../dynamicCode.js";
@@ -668,7 +669,7 @@ export const mcpRules: AuditRule[] = [
         ctx.content
       );
       const missingStateFindings =
-        readsAuthCode && exchangesToken && !checksState
+        readsAuthCode && exchangesToken && !checksState && !(ctx.ast && looksUpState(ctx.ast))
           ? collectLineMatches(
               ctx,
               this,
