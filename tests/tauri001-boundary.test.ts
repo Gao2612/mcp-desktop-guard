@@ -12,7 +12,7 @@ import { scanDirectory } from "../src/scanner.js";
  * where keys may be unquoted or single-quoted; that file must be scanned
  * and its grants reported, not silently skipped.
  */
-function scanTauri001(files: Record<string, string>): number[] {
+function scanTauri001(files: Record<string, string>, ruleId = "TAURI-001"): number[] {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mdg-tauri001-"));
   try {
     for (const [name, source] of Object.entries(files)) {
@@ -20,7 +20,7 @@ function scanTauri001(files: Record<string, string>): number[] {
       fs.mkdirSync(path.dirname(full), { recursive: true });
       fs.writeFileSync(full, source, "utf8");
     }
-    const result = scanDirectory({ targetDir: dir, ruleIds: ["TAURI-001"] });
+    const result = scanDirectory({ targetDir: dir, ruleIds: [ruleId] });
     return result.findings.map((f) => f.line).sort((a, b) => a - b);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -70,4 +70,29 @@ test("TAURI-001 stays silent on an empty dangerousRemoteDomainIpcAccess array", 
 test("TAURI-001 stays silent outside Tauri config files", () => {
   const json = JSON.stringify({ dangerousRemoteDomainIpcAccess: [{ domain: "untrusted.example.com" }] });
   assert.deepEqual(scanTauri001({ "other.json": json }), []);
+});
+
+test("TAURI-001 is not misled by comments in tauri.conf.json5", () => {
+  const conf = (body: string) => ({ "tauri.conf.json5": `{\n${body}\n}\n` });
+  assert.deepEqual(scanTauri001(conf("  dangerousRemoteDomainIpcAccess: [ /* none */ ]")), []);
+  assert.deepEqual(scanTauri001(conf("  dangerousRemoteDomainIpcAccess: [\n    // none yet\n  ]")), []);
+  assert.deepEqual(scanTauri001(conf(`  // dangerousRemoteDomainIpcAccess: [${grant}]`)), []);
+  assert.deepEqual(scanTauri001(conf(`  /* dangerousRemoteDomainIpcAccess */\n  dangerousRemoteDomainIpcAccess /* old */ : [${grant}]`)), [3]);
+  assert.deepEqual(scanTauri001(conf(`  url: "https://example.com", dangerousRemoteDomainIpcAccess: [${grant}]`)), [2]);
+});
+
+test("TAURI-001 reads shell grants written the JSON5 way", () => {
+  const shell = (body: string) => scanTauri001({ "capabilities/main.json5": `{\n  permissions: [\n    ${body}\n  ],\n}\n` });
+  assert.deepEqual(shell("'shell:allow-execute',"), [3]);
+  assert.deepEqual(shell("{ identifier: 'shell:allow-execute', allow: [{ name: 'sh', cmd: 'sh', args: true }] }"), [3]);
+  assert.deepEqual(shell("{ identifier: 'shell:allow-execute', allow: [ /* nothing */ ], }"), []);
+  assert.deepEqual(shell("// 'shell:allow-execute',"), []);
+  assert.deepEqual(scanTauri001({ "tauri.conf.json5": "{\n  tauri: { allowlist: { shell: {\n    scope: true,\n  } } }\n}\n" }), [3]);
+});
+
+test("TAURI-002 reads filesystem scopes written the JSON5 way", () => {
+  const scope = (body: string) => scanTauri001({ "tauri.conf.json5": `{\n  fs: {\n    ${body}\n  }\n}\n` }, "TAURI-002");
+  assert.deepEqual(scope("scope: ['$HOME/**'],"), [3]);
+  assert.deepEqual(scope("scope: ['$APPDATA/**'], // never '**'"), []);
+  assert.deepEqual(scope("// scope: ['**'],"), []);
 });

@@ -547,7 +547,7 @@
     ],
     "description": "Detects dangerous Tauri desktop AI client configurations: `dangerousRemoteDomainIpcAccess`, wildcard `shell:allow-execute` without command allowlists, or `shell.scope: true`.",
     "remediation": "Remove `dangerousRemoteDomainIpcAccess` and restrict Tauri shell capabilities to explicit, non-wildcard binary allowlists.",
-    "evaluateHash": "401718c06d326335704faf1ef03b5cbf37e867ba5dcf6a32f690659da1075883"
+    "evaluateHash": "f041526fc60ce7eac8d2c80aa5df17b63dda703d5e44f01043e7698b079fdd33"
   },
   {
     "id": "TAURI-002",
@@ -564,7 +564,7 @@
     ],
     "description": "Detects Tauri desktop client filesystem scopes granting wildcard access to the entire filesystem (`\"**\"`, `\"/**\"`, or `\"$HOME/**\"`).",
     "remediation": "Scope Tauri filesystem capabilities strictly to `$APPDATA/**` or user-selected workspace directories rather than `**` or `$HOME/**`.",
-    "evaluateHash": "fa5873f80d4453aed5acd59f3391fc70f80fdbbf9583c809d45858dda981008e"
+    "evaluateHash": "6d04df119112ad48d72a9d8265459f2698d5d4f570faa015deeddd7e1757db0a"
   },
   {
     "id": "XL-001",
