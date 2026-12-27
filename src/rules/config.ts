@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isPinnedPackage, launchedPackages } from "../packageLaunch.js";
 import { plaintextSecrets } from "../plaintextSecrets.js";
 import { isObject, parseJsonObject } from "../readSource.js";
 import { AuditRule, FileContext, Finding } from "../types.js";
@@ -48,36 +49,6 @@ function mcpServers(parsed: Record<string, unknown>): Array<[string, Record<stri
   const nested = isObject(parsed.mcp) ? parsed.mcp.servers : undefined;
   const servers = [parsed.mcpServers, parsed.servers, nested].find(isObject) ?? {};
   return Object.entries(servers).filter((entry): entry is [string, Record<string, unknown>] => isObject(entry[1]));
-}
-
-/**
- * The package spec an npx/uvx/bunx/pnpm-dlx launch installs, skipping flag
- * values: `npx --prefix / -y pkg@1.2.3` installs pkg, not `/` (audit round
- * 13 false positive). `--package`/`-p` (npx, pnpm dlx) and `--from` (uvx)
- * name the package themselves, with the command following as a positional.
- */
-function packageArgOf(args: string[]): string | undefined {
-  const packageFlags = new Set(["--package", "-p", "--from"]);
-  const valueFlags = new Set([
-    "--prefix", "--cache", "--registry", "--userconfig", "--globalconfig",
-    "--node-options", "--python", "--index-url", "--extra-index-url",
-    "--find-links", "--with", "--with-requirements", "--constraint",
-    "--env-file", "--directory", "--project", "--config-file"
-  ]);
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === "--") return args[i + 1];
-    if (arg === "dlx") continue;
-    if (!arg.startsWith("-")) return arg;
-    const eq = arg.indexOf("=");
-    if (eq > 0) {
-      if (packageFlags.has(arg.slice(0, eq))) return arg.slice(eq + 1);
-      continue;
-    }
-    if (packageFlags.has(arg)) return args[i + 1];
-    if (valueFlags.has(arg)) i++;
-  }
-  return undefined;
 }
 
 function findLineForNeedle(lines: string[], needle: string): number {
@@ -141,7 +112,7 @@ export const configRules: AuditRule[] = [
     standards: ["OWASP-ASI04"],
     languages: ["json"],
     description:
-      "Detects MCP server configs invoking npx -y / uvx / bunx without pinning an exact package version, exposing users to silent upstream Rug Pull attacks.",
+      "Detects MCP server configs invoking npx -y / uvx / bunx without pinning an exact package version, exposing users to silent upstream Rug Pull attacks. Every package that the command installs is checked, including the ones added with `--package` or `--with`.",
     remediation:
       "Pin an exact audited version (e.g., `package@1.2.3`) and verify package integrity before running third-party MCP servers.",
     evaluate(ctx: FileContext): Finding[] {
@@ -155,11 +126,8 @@ export const configRules: AuditRule[] = [
         const args = Array.isArray(cfg.args) ? cfg.args.filter((a): a is string => typeof a === "string") : [];
         if (!/^(?:npx|uvx|bunx|pnpm)$/.test(cmd)) continue;
 
-        const pkgArg = packageArgOf(args);
-        if (!pkgArg) continue;
-
-        const hasPinnedVersion = /@(?:[0-9]+\.[0-9]+\.[0-9]+)|==[0-9]+\.[0-9]+/.test(pkgArg);
-        if (!hasPinnedVersion && !isOwnPackage(ctx.filePath, pkgArg)) {
+        for (const pkgArg of launchedPackages(cmd, args)) {
+          if (isPinnedPackage(pkgArg) || isOwnPackage(ctx.filePath, pkgArg)) continue;
           const line = findLineForNeedle(ctx.lines, pkgArg);
           findings.push({
             ruleId: this.id,
