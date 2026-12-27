@@ -115,9 +115,9 @@
     "languages": [
       "json"
     ],
-    "description": "Detects plaintext API keys, tokens, or secrets stored directly inside MCP client manifests (mcp.json, claude_desktop_config.json).",
+    "description": "Detects plaintext API keys, tokens, or secrets stored directly inside MCP client manifests (mcp.json, claude_desktop_config.json): in a server's environment, headers or arguments.",
     "remediation": "Reference secrets via OS keychain/secret manager or environment variable interpolation instead of committing plaintext credentials in MCP JSON configs.",
-    "evaluateHash": "b72c29d9e2e1390d995da3d8ba5ba03e138193a9aed64a68198dd302ed479e75"
+    "evaluateHash": "a7ef212e571577c2559b507e2647f77d6adb15b06e974af52f1b086b05fb9926"
   },
   {
     "id": "CFG-002",
@@ -316,7 +316,7 @@
     ],
     "description": "Detects dynamic filesystem access via path.join/resolve or Python open() without visible root-directory boundary enforcement.",
     "remediation": "Canonicalize paths with `path.resolve()` + `fs.realpathSync()` (or `Path.resolve()` in Python) and verify the resolved path stays inside an explicit allowlisted root directory.",
-    "evaluateHash": "715be37379f23ffc98f267f24f0283e793bd9e8aadfeed61cc8305dbecff1da9"
+    "evaluateHash": "7f200ffacd155176e3875cafdb04fc6ad4173f55db57c4a48073f4ca53bfe769"
   },
   {
     "id": "MCP-003",
@@ -374,7 +374,7 @@
     ],
     "description": "Detects eval(), new Function(), or Python exec() calls that allow prompt-injected or untrusted payloads to execute arbitrary code.",
     "remediation": "Replace `eval`/`exec`/`new Function` with safe parsers (e.g., `JSON.parse`, `ast.literal_eval`) or an isolated sandbox runtime.",
-    "evaluateHash": "5bb1f00f1669ad67619a8a5465e31f99b3c7cb47c122262856c0eabbceefc771"
+    "evaluateHash": "773388d52bc4909bfc5970f6f547953ac6ce57091ca926235135554cb539c928"
   },
   {
     "id": "MCP-006",

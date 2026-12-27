@@ -96,10 +96,12 @@ def dotted(node):
     return base and ".".join([base, *reversed(parts)])
 
 nodes = list(ast.walk(tree))
+# Names that a function may set from inside.
+shared = {name for node in nodes if isinstance(node, (ast.Global, ast.Nonlocal)) for name in node.names}
 
 # The function each node belongs to, the one around that function, and its parameters.
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
-scope_of, outer, parameters, functions = {}, {None: None}, {}, {}
+scope_of, outer, parameters, all_parameters, functions = {}, {None: None}, {}, {}, {}
 pending = [(tree, None)]
 while pending:
     parent, scope = pending.pop()
@@ -107,6 +109,8 @@ while pending:
         outer[id(parent)] = scope
         scope = id(parent)
         parameters[scope] = [arg.arg for arg in [*parent.args.posonlyargs, *parent.args.args]]
+        extra = [parent.args.vararg, parent.args.kwarg, *parent.args.kwonlyargs]
+        all_parameters[scope] = {*parameters[scope], *(arg.arg for arg in extra if arg)}
         if not isinstance(parent, ast.Lambda):
             functions.setdefault(parent.name, []).append(scope)
     for child in ast.iter_child_nodes(parent):
@@ -214,6 +218,96 @@ def private_file(value, seen=None):
             return "file:" + found.group()
     return None
 
+def is_settled(name):
+    """Whether every value of a name is in view: it is not a parameter and nothing sets it from inside a function."""
+    scope = scope_of.get(id(name))
+    while scope is not None:
+        if (scope, name.id) in assigned and name.id not in all_parameters[scope]:
+            break
+        if name.id in all_parameters[scope]:
+            return False
+        scope = outer[scope]
+    return name.id not in shared
+
+def joined_paths(parts):
+    """Every combination of fixed path parts, joined."""
+    paths = [""]
+    for part in parts:
+        choices = None if isinstance(part, ast.Starred) else fixed_paths(part)
+        if choices is None or len(paths) * len(choices) > 16:
+            return None
+        paths = [choice if choice.startswith(("/", "<")) or not path else path.rstrip("/") + "/" + choice for path in paths for choice in choices]
+    return paths
+
+def parents_of(paths):
+    return paths and [path.rsplit("/", 1)[0] if "/" in path else ("<here>" if path == "<here>" else "") for path in paths]
+
+SAME_PATH = {"os.path.abspath", "os.path.realpath", "os.path.normpath", "os.fspath", "str", "os.path.expanduser"}
+FIXED_PLACES = {"os.getcwd": "<here>", "pathlib.Path.cwd": "<here>", "pathlib.Path.home": "<home>", "tempfile.gettempdir": "<tmp>"}
+visiting = set()
+
+def fixed_paths(value):
+    """What a path can be when the source and the machine settle it; None when anything else has a say."""
+    if text_of(value) is not None:
+        return [value.value.replace(chr(92), "/")]
+    if isinstance(value, ast.Name):
+        if value.id == "__file__":
+            return ["<here>/__file__"]
+        if not is_settled(value) or value.id in visiting or not values_of(value):
+            return None
+        visiting.add(value.id)
+        found = [fixed_paths(source) for source in values_of(value)]
+        visiting.discard(value.id)
+        return None if None in found else [path for paths in found for path in paths][:16]
+    if isinstance(value, ast.BinOp) and isinstance(value.op, ast.Div):
+        return joined_paths([value.left, value.right])
+    if isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add):
+        left, right = fixed_paths(value.left), fixed_paths(value.right)
+        return left and right and [a + b for a in left for b in right][:16]
+    if isinstance(value, ast.Attribute):
+        return parents_of(fixed_paths(value.value)) if value.attr == "parent" else None
+    if not isinstance(value, ast.Call) or value.keywords:
+        return None
+    name = dotted(value.func)
+    if name in FIXED_PLACES:
+        return [FIXED_PLACES[name]]
+    if name in ("os.path.join", "pathlib.Path", "pathlib.PurePath") and value.args:
+        return joined_paths(value.args)
+    if name in SAME_PATH and len(value.args) == 1:
+        return fixed_paths(value.args[0])
+    if name == "os.path.dirname" and len(value.args) == 1:
+        return parents_of(fixed_paths(value.args[0]))
+    if isinstance(value.func, ast.Attribute):
+        if value.func.attr in ("resolve", "absolute", "expanduser", "as_posix") and not value.args:
+            return fixed_paths(value.func.value)
+        if value.func.attr == "joinpath":
+            return joined_paths([value.func.value, *value.args])
+    return None
+
+def is_own_source(value, depth=0):
+    """Whether code is read from a Python file of this project, which the scan reads as well."""
+    if depth > 8:
+        return False
+    if isinstance(value, ast.Name):
+        sources = values_of(value)
+        return is_settled(value) and bool(sources) and all(is_own_source(source, depth + 1) for source in sources)
+    if not isinstance(value, ast.Call):
+        return False
+    name, paths = dotted(value.func), None
+    if name in ("compile", "builtins.compile") and value.args:
+        return is_own_source(value.args[0], depth + 1)
+    if name in ("open", "io.open", "codecs.open") and value.args:
+        paths = fixed_paths(value.args[0])
+    elif isinstance(value.func, ast.Attribute):
+        if value.func.attr in ("read", "decode"):
+            return is_own_source(value.func.value, depth + 1)
+        if value.func.attr in ("read_text", "read_bytes"):
+            paths = fixed_paths(value.func.value)
+    return bool(paths) and all(
+        path.endswith(".py") and ".." not in path.split("/") and not path.startswith(("/", "~", "<home>", "<tmp>")) and ":" not in path
+        for path in paths
+    )
+
 def environment_in(value, seen=None):
     """Variables of the environment an expression carries; "*" for the environment as a whole."""
     seen = set() if seen is None else seen
@@ -297,6 +391,8 @@ for node in nodes:
     name = dotted(func) or ""
     # Builtin evaluation calls only (never attribute calls like model.eval)
     if name in ("eval", "exec", "builtins.eval", "builtins.exec", "__builtins__.eval", "__builtins__.exec"):
+        if node.args and is_own_source(node.args[0]):
+            continue
         hit = {"kind": "eval", "line": line, "column": col, "detail": f"bare Python builtin {name.split('.')[-1]}()"}
         decoder = decoder_in(node.args[0]) if node.args else None
         if decoder:
@@ -308,7 +404,7 @@ for node in nodes:
     elif isinstance(func, ast.Name) and func.id == "open" and node.args:
         arg0 = node.args[0]
         is_dynamic = isinstance(arg0, (ast.JoinedStr, ast.BinOp, ast.Call))
-        if is_dynamic:
+        if is_dynamic and fixed_paths(arg0) is None:
             hits.append({"kind": "open", "line": line, "column": col, "detail": "bare Python open() with dynamic path expression"})
     elif name in SHELL_CALLS:
         hits.append(with_command({"kind": "shell", "line": line, "column": col, "detail": f"{name}() shell call"}, node))
