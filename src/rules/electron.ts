@@ -1,6 +1,7 @@
 import ts from "typescript";
 import { collectBooleanConstants, createAstFinding, getPropertyName, resolveBooleanExpr, visitAst } from "../ast.js";
 import { lowestElectronMajor } from "../electronVersion.js";
+import { opensCheckedUrls, opensOnlyCheckedUrls } from "../externalUrl.js";
 import { AuditRule, FileContext, Finding } from "../types.js";
 
 function isCommentLine(line: string, language: FileContext["language"]): boolean {
@@ -244,7 +245,7 @@ export const electronRules: AuditRule[] = [
     standards: ["Electron-Checklist-14", "OWASP-ASI02"],
     languages: ["javascript", "typescript"],
     description:
-      "Detects calls to shell.openExternal() with dynamic arguments where no explicit http/https protocol allowlist is visible nearby.",
+      "Detects calls to shell.openExternal() with dynamic arguments where no explicit http/https protocol allowlist is visible nearby. A helper such as `isSafeExternalUrl(url)` counts when its body, in the same file, limits the protocol; one that is imported is reported, because its check cannot be seen.",
     remediation:
       "Parse the URL with `new URL(input)` and strictly allow only `https:` (or `http:`) before calling `shell.openExternal()`, rejecting `file:`, `smb:`, `ms-msdt:`, etc.",
     evaluate(ctx) {
@@ -254,9 +255,10 @@ export const electronRules: AuditRule[] = [
         /\bshell\.openExternal\s*\(\s*(?!["']https?:\/\/)[^)]{1,500}\)/,
         "Dynamic argument passed to `shell.openExternal()` without visible protocol allowlist validation.",
         (_line, idx, context) => {
+          if (opensCheckedUrls(context.ast, idx)) return false;
           const windowStart = Math.max(0, idx - 6);
           const nearby = context.lines.slice(windowStart, idx + 1).join("\n");
-          return !/\.protocol\s*(?:===|!==|==)|startsWith\s*\(\s*["']https?:\/\/|parseAllowedExternalUrl|isAllowedHttpUrl|is(?:Safe|Allowed)(?:External)?(?:Http)?Url|safeOpenExternal|SAFE_LINK/i.test(
+          return !/\.protocol\s*(?:===|!==|==)|startsWith\s*\(\s*["']https?:\/\/|parseAllowedExternalUrl|safeOpenExternal|SAFE_LINK/i.test(
             nearby
           );
         }
@@ -328,22 +330,23 @@ export const electronRules: AuditRule[] = [
           callbackDefs.set(node.name.text, node.initializer);
         }
       });
-      const resolveCallbackText = (arg: ts.Node, seen = new Set<string>()): string => {
-        if (!ts.isIdentifier(arg)) return arg.getText(sf);
-        if (seen.has(arg.text)) return "";
+      const resolveCallback = (arg: ts.Node, seen = new Set<string>()): ts.Node | undefined => {
+        if (!ts.isIdentifier(arg)) return arg;
+        if (seen.has(arg.text)) return undefined;
         seen.add(arg.text);
         const def = callbackDefs.get(arg.text);
-        return def ? resolveCallbackText(def, seen) : "";
+        return def && resolveCallback(def, seen);
       };
       visitAst(sf, (node) => {
         if (!ts.isCallExpression(node)) return;
         const callee = node.expression.getText(sf);
         if (!callee.endsWith("setWindowOpenHandler") || node.arguments.length === 0) return;
-        const callbackText = resolveCallbackText(node.arguments[0]);
-        if (!/\bshell\.openExternal\s*\(/.test(callbackText)) return;
+        const callback = resolveCallback(node.arguments[0]);
+        const callbackText = callback?.getText(sf) ?? "";
+        if (!callback || !/\bshell\.openExternal\s*\(/.test(callbackText)) return;
         const hasProtocolGuard =
-          /\.protocol\b|allowedProtocols|openSafeExternal|is(?:Safe|Allowed)(?:External)?(?:Http)?Url|startsWith\s*\(\s*["']https?:\/\//i.test(callbackText);
-        if (!hasProtocolGuard) {
+          /\.protocol\b|allowedProtocols|openSafeExternal|startsWith\s*\(\s*["']https?:\/\//i.test(callbackText);
+        if (!hasProtocolGuard && !opensOnlyCheckedUrls(sf, callback)) {
           findings.push(
             createAstFinding(
               ctx,
