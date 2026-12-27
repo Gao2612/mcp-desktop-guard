@@ -54,7 +54,7 @@ type AnyCall = ts.CallExpression | ts.NewExpression;
 const callsByLine = new WeakMap<ts.SourceFile, Map<number, AnyCall[]>>();
 
 /** Calls by the line their arguments open on, which is where a text pattern sees them. */
-function callsOnLine(ast: ts.SourceFile, line: number): AnyCall[] {
+export function callsOnLine(ast: ts.SourceFile, line: number): AnyCall[] {
   let known = callsByLine.get(ast);
   if (!known) {
     known = new Map();
