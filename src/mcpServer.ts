@@ -2,6 +2,7 @@ import readline from "node:readline";
 import { generateAutofixDiff } from "./autofix.js";
 import { filterBaselineFindings } from "./baseline.js";
 import { loadCustomRules } from "./customRules.js";
+import { EXCLUDE_TESTS_PATTERNS } from "./excludeTests.js";
 import { verifyOrPinMcpTools } from "./mcpPin.js";
 import { scanDirectory, TOOL_VERSION } from "./scanner.js";
 import { Severity } from "./types.js";
@@ -128,28 +129,7 @@ export function handleMcpJsonRpcRequest(req: JsonRpcRequest): JsonRpcResponse | 
         const minSeverity = typeof args.minSeverity === "string" ? (args.minSeverity as Severity) : undefined;
         const baselinePath = typeof args.baselinePath === "string" ? args.baselinePath : undefined;
         const customRulesPath = typeof args.customRulesPath === "string" ? args.customRulesPath : undefined;
-        const exclude = excludeTests
-          ? [
-              "test",
-              "tests",
-              "__tests__",
-              "spec",
-              "fixtures",
-              "__fixtures__",
-              "scripts",
-              "evals",
-              "examples",
-              "example",
-              "e2e",
-              "*-tests",
-              "*-tester",
-              "test_*.py",
-              "*_test.py",
-              "*.test.*",
-              "*.spec.*",
-              "*_test.go"
-            ]
-          : [];
+        const exclude = excludeTests ? [...EXCLUDE_TESTS_PATTERNS] : [];
         const customRules = customRulesPath ? loadCustomRules(customRulesPath) : undefined;
         let result = scanDirectory({
           targetDir,
