@@ -19,6 +19,7 @@ import {
   SkippedFile,
   SupportedLanguage
 } from "./types.js";
+import { findUnreadBuilds } from "./unreadBuild.js";
 import { UnreadLanguageCounter } from "./unreadLanguages.js";
 
 export const TOOL_VERSION = "1.6.0";
@@ -368,6 +369,19 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     }
     if (tooComplex) skippedFiles.push({ file: relativePath, reason: "too-complex", sourceCode: true });
   }
+
+  if (stat.isDirectory())
+    skippedFiles.push(
+      ...findUnreadBuilds({
+        rootDir: targetDir,
+        files: fileContexts,
+        skippedDirs: skippedBuildDirs,
+        isSource: (language) => language !== null && SOURCE_LANGUAGES.has(language),
+        languageOf,
+        isPassedOver: isExcludedByDefault,
+        isExcluded: (relative) => relative.split("/").some((name, i, names) => isExcludedByCaller(names.slice(0, i + 1).join("/"), name, extraExcludes))
+      })
+    );
 
   // Project-wide cross-file taint pass (TAINT-003)
   const allowTaint003 =

@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { visitAst } from "./ast.js";
 import { constantTexts } from "./constantCommand.js";
-import { resolveCallee } from "./moduleCalls.js";
+import { resolveCallee, resolveName, unwrap } from "./moduleCalls.js";
 
 /** A call that hands text to a command interpreter. */
 export interface ShellCall {
@@ -14,7 +14,7 @@ export interface ShellCall {
   explicit: boolean;
 }
 
-const EXEC = /^(?:(?:child_process|child-process-promise|shelljs)\.exec(?:Sync)?|unresolved\.(?:(?:child_process|childProcess|cp)\.)?exec|unresolved\.(?:.*\.)?execSync)$/;
+const EXEC = /^(?:(?:child_process|child-process-promise|shelljs)\.exec(?:Sync|Async)?|unresolved\.(?:(?:child_process|childProcess|cp)\.)?exec|unresolved\.(?:.*\.)?execSync)$/;
 const SPAWN = /^(?:(?:child_process|child-process-promise|cross-spawn|unresolved)\.(?:.*\.)?(?:spawn|execFile)(?:Sync)?|cross-spawn)$/;
 const INTERPRETER = /^(?:.*[\\/])?(?:(?:ba|z|da|k|a)?sh|cmd|powershell|pwsh)(?:\.exe)?$/i;
 /** The next argument is a program for the interpreter, as in `-c`, `-lc`, `/c` and `-Command`. */
@@ -28,16 +28,18 @@ export function collectShellCalls(ast: ts.SourceFile): ShellCall[] {
   const found: ShellCall[] = [];
   visitAst(ast, (node) => {
     if (!ts.isCallExpression(node) || node.arguments.length === 0) return;
-    const target = resolveCallee(ast, node);
+    const indirect = calledIndirectly(ast, node);
+    const target = indirect ? indirect.target : resolveCallee(ast, node);
     if (target === undefined) return;
     const callee = node.expression.getText(ast);
-    const [first, second] = node.arguments;
+    const [first, second] = indirect ? indirect.args : node.arguments;
+    if (first === undefined) return;
     // An unknown `exec(definition).execute` builds something to run later; it is not a shell.
     if (target === "unresolved.exec" && ts.isPropertyAccessExpression(node.parent) && node.parent.name.text === "execute") return;
     if (EXEC.test(target)) found.push({ call: node, callee, command: [first], explicit: false });
     if (!SPAWN.test(target)) return;
     const args = second && ts.isArrayLiteralExpression(second) ? [...second.elements] : [];
-    if (node.arguments.some(turnsShellOn)) {
+    if ((indirect?.args ?? node.arguments).some(turnsShellOn)) {
       const rest = second && !ts.isObjectLiteralExpression(second) && args.length === 0 ? [second] : args;
       found.push({ call: node, callee, command: [first, ...rest], explicit: false });
     } else if (constantTexts(ast, first)?.some((name) => INTERPRETER.test(name))) {
@@ -47,6 +49,18 @@ export function collectShellCalls(ast: ts.SourceFile): ShellCall[] {
   });
   callsByFile.set(ast, found);
   return found;
+}
+
+/** `exec.call(null, command)`, `exec.apply(null, [command])` and `Reflect.apply(exec, null, [command])`. */
+function calledIndirectly(ast: ts.SourceFile, call: ts.CallExpression): { target: string | undefined; args: readonly ts.Expression[] } | undefined {
+  const callee = unwrap(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) || !/^(?:call|apply)$/.test(callee.name.text)) return undefined;
+  const isReflect = callee.expression.getText(ast) === "Reflect";
+  const target = resolveName(ast, isReflect ? call.arguments[0] : callee.expression);
+  if (target === undefined || !(EXEC.test(target) || SPAWN.test(target))) return undefined;
+  const passed = call.arguments.slice(isReflect ? 2 : 1);
+  if (callee.name.text === "call") return { target, args: passed };
+  return { target, args: passed[0] && ts.isArrayLiteralExpression(passed[0]) ? passed[0].elements : passed };
 }
 
 function turnsShellOn(arg: ts.Expression): boolean {

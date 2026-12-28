@@ -18,7 +18,7 @@
     ],
     "description": "Detects invisible zero-width characters, bidirectional text overrides (Trojan Source), or Unicode Tag-block smuggling commonly used to hide malicious instructions in AI rules, skills, or source files.",
     "remediation": "Strip invisible Unicode control characters and inspect the raw codepoints before trusting third-party skills, rules files, or MCP servers.",
-    "evaluateHash": "7639f1f95e345923e99215d09d5a56b563072392b1932038cdbac2cda29825a4"
+    "evaluateHash": "d48c9138ce8562fbf18c5c1b4b5298a208fa0ff1efc2064e9dc5be9fa202d7fc"
   },
   {
     "id": "AG-002",
@@ -131,9 +131,9 @@
     "languages": [
       "json"
     ],
-    "description": "Detects MCP server configs invoking npx -y / uvx / bunx without pinning an exact package version, exposing users to silent upstream Rug Pull attacks.",
+    "description": "Detects MCP server configs invoking npx -y / uvx / bunx without pinning an exact package version, exposing users to silent upstream Rug Pull attacks. Every package that the command installs is checked, including the ones added with `--package` or `--with`.",
     "remediation": "Pin an exact audited version (e.g., `package@1.2.3`) and verify package integrity before running third-party MCP servers.",
-    "evaluateHash": "0a7872b1836efd53f412880cfb3b429c070196ed3bc6f93b793ec8ace5dbde4b"
+    "evaluateHash": "cd5e32ce54dedd5b1825f4796c991e1ef8266a605a2437cf34270117426a279f"
   },
   {
     "id": "CFG-003",
@@ -147,9 +147,9 @@
     "languages": [
       "json"
     ],
-    "description": "Detects dangerous Chromium/Electron CLI flags (--no-sandbox, --disable-web-security, --remote-debugging-port, --inspect-brk) in package.json scripts.",
-    "remediation": "Remove `--no-sandbox`, `--disable-web-security`, and remote debugging flags from production Electron launch scripts and enable `@electron/fuses` hardening.",
-    "evaluateHash": "a2e7a803612f88e4de90b84ce0bc8b293a8de78070df6c54d295b12f7648ac59"
+    "description": "Detects dangerous Chromium/Electron CLI flags (--no-sandbox, --disable-web-security, --remote-debugging-port, and --inspect or --inspect-brk where they start Electron) in package.json scripts, and a Node.js debugger that any script opens to other machines.",
+    "remediation": "Remove `--no-sandbox`, `--disable-web-security`, and remote debugging and `--inspect` flags from production Electron launch scripts and enable `@electron/fuses` hardening. Keep a debugger on `127.0.0.1`.",
+    "evaluateHash": "371a067733439b47425cf8d8b2051cadb3f743d18e5c9b7a52cbb6a9a3964788"
   },
   {
     "id": "CFG-004",
@@ -296,7 +296,7 @@
     ],
     "description": "Detects shell-invoking command execution APIs (child_process.exec, execSync, subprocess with shell=True, os.system) prone to command injection from LLM tool arguments.",
     "remediation": "Use argument arrays without a shell (`execFile` / `spawn` with `shell: false` in Node.js, or `subprocess.run([...], shell=False)` in Python) and validate all tool parameters against strict allowlists.",
-    "evaluateHash": "fc575fc29301953e4230123f7d470fc4c0056824bb105a1f6ce09c3ba9974683"
+    "evaluateHash": "4ee9258c962a42c7b34c8c1693c68f53cc97f422ad45fdb7b78eb4e69bf6646a"
   },
   {
     "id": "MCP-002",
@@ -475,7 +475,7 @@
     ],
     "description": "Detects MCP OAuth/auth callback handlers that redirect directly to an unvalidated request-supplied `redirect_uri`/`returnTo` parameter (open redirect / token theft) or exchange an OAuth authorization `code` without visible CSRF `state` verification.",
     "remediation": "Validate `redirect_uri` against an exact pre-registered allowlist (or strict same-origin relative path) before redirecting, and bind every OAuth authorization flow to a single-use cryptographic `state` + PKCE `code_verifier`.",
-    "evaluateHash": "74af4c1cf11b3462ef5e64b34bcf73e468da36d06f9e2b39ec0b92a1e4b399d9"
+    "evaluateHash": "1458b025eabf22d626645893e5f18a183270b70f0ec5448b5e12b0b4191cf7a4"
   },
   {
     "id": "MCP-011",

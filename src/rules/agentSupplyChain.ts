@@ -6,6 +6,7 @@ import {
   installHookCommands,
   runsDownloadedCode
 } from "../hostileCommands.js";
+import { findHiddenCharacter, markHiddenCharacter } from "../hiddenUnicode.js";
 import { AuditRule, FileContext, Finding } from "../types.js";
 
 function isAgentRuleOrSkillFile(relativePath: string): boolean {
@@ -22,37 +23,6 @@ function isAgentRuleOrSkillFile(relativePath: string): boolean {
     lower.includes("skills/") ||
     lower.includes("rules/")
   );
-}
-
-// Zero-width chars, Bidi Trojan Source overrides, and Unicode Tag smuggling block (U+E0000..U+E007F)
-const HIDDEN_UNICODE_REGEX = /[\u200B-\u200D\u202A-\u202E\u2066-\u2069]|\uDB40[\uDC00-\uDC7F]/;
-
-function isBenignLocalizedOrEmojiJoiner(line: string, matchIndex: number, relativePath: string): boolean {
-  const trimmed = line.trim();
-  // Ignore regex literals that explicitly match emoji/unicode classes
-  if (/^\/.*\/[gimsuy]*[,;]?$/.test(trimmed)) {
-    return true;
-  }
-  const codeUnit = line.charCodeAt(matchIndex);
-  // Allow ZWJ (U+200D) inside standard multi-codepoint emoji sequences (e.g. 👨‍💻)
-  if (codeUnit === 0x200d) {
-    const around = line.slice(Math.max(0, matchIndex - 2), Math.min(line.length, matchIndex + 3));
-    if (/\p{Extended_Pictographic}/u.test(around)) {
-      return true;
-    }
-  }
-  // Allow Unicode Tag sequences immediately following black flag U+1F3F4 (standard subdivision flags like 🏴󠁧󠁢󠁳󠁣󠁴󠁿)
-  if (codeUnit === 0xdb40 && line.slice(Math.max(0, matchIndex - 4), matchIndex).includes("\uD83C\uDFF4")) {
-    return true;
-  }
-  // Allow ZWNJ (U+200C) inside Persian/Arabic i18n locale dictionaries
-  if (codeUnit === 0x200c) {
-    const lowerPath = relativePath.toLowerCase();
-    if (/(?:^|\/)(?:i18n|locales?)\//.test(lowerPath) || /[\u0600-\u06FF]/.test(line)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /** HTML comments in order. One that is never closed runs to the end of the file, as it does when rendered. */
@@ -84,16 +54,9 @@ export const agentSupplyChainRules: AuditRule[] = [
       const findings: Finding[] = [];
       for (let i = 0; i < ctx.lines.length; i++) {
         const line = ctx.lines[i];
-        const match = HIDDEN_UNICODE_REGEX.exec(line);
-        if (!match) continue;
-        if (isBenignLocalizedOrEmojiJoiner(line, match.index, ctx.relativePath)) continue;
-        // Explicit sanitizer use: inserting/replacing with a zero-width char
-        // inside a .replace(...) call in source code is visible, intentional
-        // tag-breaking (e.g. neutralising "</content>" in untrusted text),
-        // not concealed instructions.
-        if (/\.replace\s*\(/.test(line)) continue;
-        const cp = line.codePointAt(match.index);
-        const hex = cp ? `U+${cp.toString(16).toUpperCase().padStart(4, "0")}` : "unknown";
+        const hidden = findHiddenCharacter(line, ctx.relativePath);
+        if (!hidden) continue;
+        const hex = `U+${hidden.codePoint.toString(16).toUpperCase().padStart(4, "0")}`;
         findings.push({
           ruleId: this.id,
           title: this.title,
@@ -103,8 +66,8 @@ export const agentSupplyChainRules: AuditRule[] = [
           standards: this.standards,
           file: ctx.relativePath,
           line: i + 1,
-          column: match.index + 1,
-          snippet: line.replace(HIDDEN_UNICODE_REGEX, `[${hex}]`).trim().slice(0, 180),
+          column: hidden.index + 1,
+          snippet: markHiddenCharacter(line, hidden.index, `[${hex}]`).trim().slice(0, 180),
           message: `Invisible Unicode control or smuggling character (${hex}) detected; may conceal hidden instructions from human reviewers.`,
           remediation: this.remediation
         });

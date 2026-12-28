@@ -27,11 +27,13 @@ export function describeUngraded(result: ScanResult): string | undefined {
   if (result.summary.grade !== "N/A") return undefined;
   const reasons: string[] = [];
   if (result.summary.totalFilesScanned === 0) reasons.push("no files were scanned");
-  const skipped = result.skippedFiles.filter((f) => f.sourceCode).map((f) => `${f.file} (${f.reason})`);
+  const builds = result.skippedFiles.filter((f) => f.reason === "build-output").map((f) => f.file);
+  if (builds.length > 0) reasons.push(`build output was not read and its source is not here: ${listSome(builds)} (scan that directory itself to check it)`);
+  const skipped = result.skippedFiles.filter((f) => f.sourceCode && f.reason !== "build-output").map((f) => `${f.file} (${f.reason})`);
   if (skipped.length > 0) reasons.push(`source files were skipped: ${listSome(skipped)}`);
   const unread = result.unreadLanguages.map((l) => `${l.language} (${l.files} file${l.files === 1 ? "" : "s"}, e.g. ${l.example})`);
   if (unread.length > 0) reasons.push(`no rule covers source code in ${listSome(unread)}`);
-  if (skipped.length + unread.length === 0) return reasons.join("; ");
+  if (builds.length + skipped.length + unread.length === 0) return reasons.join("; ");
   const pattern = unread.length > 0 ? `, such as --exclude "*${result.unreadLanguages[0].extensions[0]}"` : "";
   return `${reasons.join("; ")}; use --exclude for files you have reviewed another way${pattern}`;
 }

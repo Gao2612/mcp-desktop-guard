@@ -112,8 +112,9 @@ export interface SkippedFile {
   /**
    * `symlink`: points at code outside the target or in an excluded directory.
    * `too-complex`: nested too deeply for some rules; the others did run.
+   * `build-output`: a program in a build directory whose source is not in the target.
    */
-  reason: "symlink" | "too-large" | "unreadable" | "too-complex";
+  reason: "symlink" | "too-large" | "unreadable" | "too-complex" | "build-output";
   /** Source code (as opposed to data or docs) withholds the grade when skipped. */
   sourceCode: boolean;
 }

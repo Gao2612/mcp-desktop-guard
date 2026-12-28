@@ -91,7 +91,14 @@ async function main(): Promise<void> {
     return;
   }
 
-  const printPinReport = (report: McpPinReport) => {
+  const printPinReport = async (check: () => McpPinReport | Promise<McpPinReport>) => {
+    let report: McpPinReport;
+    try {
+      report = await check();
+    } catch (error) {
+      console.error(`Nothing was checked: ${error instanceof Error ? error.message : String(error)}`);
+      process.exit(1);
+    }
     console.log(`mcp-desktop-guard v${TOOL_VERSION} — MCP Tool Hash Pinning (${report.mode})`);
     console.log(`Tools inspected: ${report.totalTools} | Lockfile: ${report.lockfilePath}`);
     if (report.alerts.length === 0) {
@@ -114,7 +121,7 @@ async function main(): Promise<void> {
       console.error("Missing path after --pin-mcp");
       process.exit(2);
     }
-    printPinReport(verifyOrPinMcpTools(toolsFile, lockfile));
+    await printPinReport(() => verifyOrPinMcpTools(toolsFile, lockfile));
   }
 
   const pinCmdIdx = args.indexOf("--pin-mcp-cmd");
@@ -124,7 +131,7 @@ async function main(): Promise<void> {
       console.error("Missing command after --pin-mcp-cmd");
       process.exit(2);
     }
-    printPinReport(await verifyOrPinLiveMcpCommand(cmd, lockfile));
+    await printPinReport(() => verifyOrPinLiveMcpCommand(cmd, lockfile));
   }
 
   const pinUrlIdx = args.indexOf("--pin-mcp-url");
@@ -134,7 +141,7 @@ async function main(): Promise<void> {
       console.error("Missing URL after --pin-mcp-url");
       process.exit(2);
     }
-    printPinReport(await verifyOrPinLiveMcpUrl(url, lockfile));
+    await printPinReport(() => verifyOrPinLiveMcpUrl(url, lockfile));
   }
 
   let targetDir = ".";

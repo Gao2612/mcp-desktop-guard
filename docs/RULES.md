@@ -17,7 +17,7 @@
 
 | Rule ID | Severity | CWE | Standards | Risk Summary |
 | :--- | :--- | :--- | :--- | :--- |
-| `MCP-001` | Critical | CWE-78 | OWASP-ASI02, ASI05 | Unsafe shell execution (`exec`/`execSync` under any import name or alias, `spawn` with `shell: true` or `bash -c`, `os.system`, `subprocess(..., shell=True)`). Commands written out in full, with nothing that could steer them, are skipped. |
+| `MCP-001` | Critical | CWE-78 | OWASP-ASI02, ASI05 | Unsafe shell execution (`exec`/`execSync` under any import name or alias, also through `promisify`, objects and bundler helpers, `spawn` with `shell: true` or `bash -c`, `os.system`, `subprocess(..., shell=True)`). Commands written out in full, with nothing that could steer them, are skipped; so are commands that only add a number, a fact about the machine, an entry of a written-out list or the package's own name and version. |
 | `MCP-002` | High | CWE-22 | OWASP-ASI02, ASI03 | Local file read/write without canonical root directory containment. Paths that are fixed in the source are not reported. |
 | `MCP-003` | High | CWE-918 | OWASP-ASI02, ASI07 | Outbound HTTP request to an address a caller controls (Node `http`/`https`, `fetch`, axios, got, node-fetch and others; Python `requests`/`httpx`), without a visible check of the host. |
 | `MCP-004` | High | CWE-798 | OWASP-ASI03 | Hardcoded AI provider keys or plaintext logging of API keys/tokens. |
@@ -40,7 +40,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `CFG-001` | Critical | CWE-798 | OWASP-ASI03 | Plaintext API keys/secrets embedded in `mcp.json` or `claude_desktop_config.json`: in a server's environment, headers or arguments. References to a password manager or variable, and paths of secret files, are not reported. |
 | `CFG-002` | High | CWE-494 | OWASP-ASI04 | Unpinned `npx`/`uvx`/`bunx` package execution in MCP manifests (upstream Rug Pull risk). |
-| `CFG-003` | Medium | CWE-693 | Electron-Checklist-16 | Unsafe Chromium/Electron launch flags (`--no-sandbox`, `--remote-debugging-port`, etc.) in `package.json`. |
+| `CFG-003` | Medium | CWE-693 | Electron-Checklist-16 | Unsafe Chromium/Electron launch flags (`--no-sandbox`, `--remote-debugging-port`, `--inspect` where it starts Electron, etc.) in `package.json`, and a Node.js debugger that any script opens to other machines. |
 | `CFG-004` | Medium | CWE-1104 | Electron-Checklist-15, 16 | Outdated (EOL < 30) Electron dependency or missing `@electron/fuses` packaging hardening in `package.json`. |
 | `TAURI-001` | Critical | CWE-269 | OWASP-ASI02, ASI05 | Tauri `dangerousRemoteDomainIpcAccess` or wildcard `shell:allow-execute` / `shell.scope: true`. |
 | `TAURI-002` | High | CWE-22 | OWASP-ASI02, ASI03 | Overly broad Tauri filesystem capability scope (`**`, `/**`, `$HOME/**`). |
@@ -49,7 +49,7 @@
 
 | Rule ID | Severity | CWE | Standards | Risk Summary |
 | :--- | :--- | :--- | :--- | :--- |
-| `AG-001` | Critical | CWE-116 | OWASP-ASI01, ASI04 | Hidden zero-width Unicode, Bidi Trojan Source overrides, or Unicode Tag-block smuggling in rules/skills/code. |
+| `AG-001` | Critical | CWE-116 | OWASP-ASI01, ASI04 | Hidden zero-width Unicode, Bidi Trojan Source overrides, or Unicode Tag-block smuggling in rules/skills/code. Joiners that Indic, Persian or Arabic spelling and emoji need are skipped, one at a time. |
 | `AG-002` | High | CWE-74 | OWASP-ASI01, ASI04 | Hidden prompt-injection or exfiltration directives inside Markdown HTML comments of `CLAUDE.md`/`AGENTS.md`/`SKILL.md`/`.cursorrules`. |
 | `AG-003` | Critical | CWE-78 | OWASP-ASI04, ASI05 | Unsafe remote pipe-to-shell (`curl \| sh`, `wget \| bash`, encoded PowerShell) inside agent hooks or settings, MCP server commands and package install scripts. |
 | `AG-004` | Critical | CWE-506 | OWASP-ASI04, ASI05 | Reverse shells, decoded commands run unseen (`base64 -d \| sh`), and keys or environment variables piped to the network. Reads scripts, Dockerfiles, workflows, JSON configuration and what code hands to a shell. |
@@ -69,3 +69,4 @@
 - **`shadow_tool_added` (High)**: Unapproved new tool appeared in `tools/list` that is absent from `mcp-lock.json`.
 - **`tool_poisoning` (Critical)**: Hidden prompt-injection or credential-exfiltration directives detected in tool metadata.
 - **`tool_removed` (Medium)**: Previously pinned tool disappeared from `tools/list`.
+- A server that lists no tools, refuses `tools/list` or answers without a list fails the check, and no lockfile is written.

@@ -4,8 +4,13 @@ import { visitAst } from "./ast.js";
 /** `module.member` behind each local name, e.g. `cp` is `child_process.*` and `run` is `child_process.exec`. */
 const originsByFile = new WeakMap<ts.SourceFile, Map<string, string>>();
 
-/** Wrappers that return a function which behaves like the one passed in. */
-const TRANSPARENT_WRAPPERS = /^(?:util\.)?promisify$/;
+/** Wrappers that return a function, or a module, which behaves like the one passed in: by what they are, or by name where that is not known. */
+const PROMISIFY = /^(?:util\.promisify|bluebird\.promisify(?:All)?|pify|es6-promisify(?:\.promisify)?|util-promisify)(?:\.\*)?$/;
+const PROMISIFY_NAME = /^(?:util\.)?promisify$/;
+/** What compilers and bundlers put around `require` so that it reads like an import. */
+const MODULE_INTEROP = /^(?:tslib(?:_\d+)?\.)?(?:__toESM|__importStar|__importDefault|_{0,2}interop(?:Require)?(?:Default|Wildcard|Namespace)\w*)$/;
+/** Stands for a function made by `createRequire`. */
+const REQUIRE = "#require";
 
 function moduleName(node: ts.Node | undefined): string | undefined {
   return node && ts.isStringLiteralLike(node) ? node.text.replace(/^node:/, "") : undefined;
@@ -31,7 +36,141 @@ function member(origin: string, name: string): string | undefined {
   return name === "default" || name === "promises" ? origin : `${origin.slice(0, -1)}${name}`;
 }
 
-function originOf(expr: ts.Expression, names: ReadonlyMap<string, string>): string | undefined {
+/**
+ * Where a function kept in an object or on `this` is remembered: by the
+ * declaration of that object, or by the class, so that a method of the same
+ * name on something else is not taken for it.
+ */
+function holderKey(expr: ts.Expression): string | undefined {
+  if (!ts.isPropertyAccessExpression(expr)) return undefined;
+  const owner = unwrap(expr.expression);
+  if (owner.kind === ts.SyntaxKind.ThisKeyword) {
+    const made = thisOwner(owner);
+    return made && memberKey(made.owner, made.isStatic, expr.name.text);
+  }
+  if (!ts.isIdentifier(owner) || blockDeclaring(owner)) return undefined;
+  const binding = lookupBinding(owner, owner.text);
+  if (binding === "parameter") return undefined;
+  if (binding) return `@${binding.pos}.${expr.name.text}`;
+  return owner.text === "exports" ? `exports.${expr.name.text}` : undefined;
+}
+
+function memberKey(owner: ts.Node, isStatic: boolean, name: string): string {
+  return `${isStatic ? "static" : "this"}@${owner.pos}.${name}`;
+}
+
+/** What `this` stands for: the class around it, or else the function or object literal. */
+function thisOwner(at: ts.Node): { owner: ts.Node; isStatic: boolean } | undefined {
+  for (let node = at.parent; node; node = node.parent) {
+    if (ts.isClassElement(node) && ts.isClassLike(node.parent)) return { owner: node.parent, isStatic: isStaticMember(node) };
+    if (ts.isObjectLiteralElement(node) && !ts.isPropertyAssignment(node)) return { owner: node.parent, isStatic: false };
+    if (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) return { owner: node, isStatic: false };
+  }
+  return undefined;
+}
+
+function isStaticMember(node: ts.Node): boolean {
+  return (
+    ts.isClassStaticBlockDeclaration(node) ||
+    (ts.canHaveModifiers(node) && ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) === true)
+  );
+}
+
+/** The function kept under a key; for `this.run` also one that a parent class in the same file keeps. */
+function heldOrigin(expr: ts.Expression, names: ReadonlyMap<string, string>): string | undefined {
+  const key = holderKey(expr);
+  const kept = key && names.get(key);
+  if (kept || !ts.isPropertyAccessExpression(expr) || unwrap(expr.expression).kind !== ts.SyntaxKind.ThisKeyword) return kept;
+  const made = thisOwner(unwrap(expr.expression));
+  let owner = made?.owner;
+  for (let depth = 0; owner && ts.isClassLike(owner) && depth < 10; depth++) {
+    if (owner.members.some((own) => own.name?.getText() === expr.name.text && isStaticMember(own) === made!.isStatic)) return undefined;
+    const parent: ts.Expression | undefined = owner.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+    owner = parent && ts.isIdentifier(parent) ? classesOf(expr.getSourceFile()).get(parent.text) : undefined;
+    const inherited = owner && names.get(memberKey(owner, made!.isStatic, expr.name.text));
+    if (inherited) return inherited;
+  }
+  return undefined;
+}
+
+const classesByFile = new WeakMap<ts.SourceFile, Map<string, ts.ClassLikeDeclaration>>();
+function classesOf(ast: ts.SourceFile): Map<string, ts.ClassLikeDeclaration> {
+  let known = classesByFile.get(ast);
+  if (!known) {
+    const found = new Map<string, ts.ClassLikeDeclaration>();
+    visitAst(ast, (node) => void (ts.isClassLike(node) && node.name && found.set(node.name.text, node)));
+    classesByFile.set(ast, (known = found));
+  }
+  return known;
+}
+
+const blockNamesByNode = new WeakMap<ts.Node, Set<string>>();
+
+/** Names that a loop, `catch` or `switch` declares for what is inside it. */
+function blockNames(node: ts.Node): Set<string> | undefined {
+  const isLoop = ts.isForOfStatement(node) || ts.isForInStatement(node) || ts.isForStatement(node);
+  if (!isLoop && !ts.isCatchClause(node) && !ts.isCaseBlock(node)) return undefined;
+  let known = blockNamesByNode.get(node);
+  if (known) return known;
+  known = new Set();
+  const names = known;
+  const add = (binding: ts.BindingName): void => {
+    if (ts.isIdentifier(binding)) names.add(binding.text);
+    else for (const element of binding.elements) if (ts.isBindingElement(element)) add(element.name);
+  };
+  const addList = (list: ts.Node | undefined): void => {
+    if (list && ts.isVariableDeclarationList(list)) for (const declaration of list.declarations) add(declaration.name);
+  };
+  if (ts.isCatchClause(node)) node.variableDeclaration && add(node.variableDeclaration.name);
+  else if (ts.isCaseBlock(node)) {
+    for (const clause of node.clauses) for (const statement of clause.statements) if (ts.isVariableStatement(statement)) addList(statement.declarationList);
+  } else addList(node.initializer);
+  blockNamesByNode.set(node, names);
+  return names;
+}
+
+/** The loop, `catch` or `switch` that gives a name its meaning, unless something closer to the name does. */
+export function blockDeclaring(name: ts.Identifier): ts.Node | undefined {
+  for (let at: ts.Node = name.parent; at; at = at.parent) {
+    if (blockNames(at)?.has(name.text)) return at;
+    if ((ts.isFunctionLike(at) || ts.isBlock(at)) && declaredNames(at).has(name.text)) return undefined;
+  }
+  return undefined;
+}
+
+/** Whether a name or property is given a new value where it stands: assigned, counted up, or a target of destructuring or a loop. */
+export function isWriteTarget(expr: ts.Node): boolean {
+  let at = expr;
+  for (let parent = at.parent; parent; at = parent, parent = parent.parent) {
+    if (ts.isBinaryExpression(parent)) {
+      const { kind } = parent.operatorToken;
+      return parent.left === at && kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
+    }
+    if (ts.isForOfStatement(parent) || ts.isForInStatement(parent)) return parent.initializer === at;
+    if (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent))
+      return parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken;
+    if (ts.isDeleteExpression(parent)) return true;
+    if (ts.isPropertyAssignment(parent) ? parent.initializer !== at : ts.isShorthandPropertyAssignment(parent) && parent.name !== at) return false;
+    const isPattern =
+      ts.isPropertyAssignment(parent) ||
+      ts.isShorthandPropertyAssignment(parent) ||
+      ts.isSpreadAssignment(parent) ||
+      ts.isSpreadElement(parent) ||
+      ts.isObjectLiteralExpression(parent) ||
+      ts.isArrayLiteralExpression(parent) ||
+      ts.isParenthesizedExpression(parent) ||
+      ts.isAsExpression(parent) ||
+      ts.isNonNullExpression(parent) ||
+      ts.isSatisfiesExpression(parent) ||
+      ts.isTypeAssertionExpression(parent);
+    if (!isPattern) return false;
+  }
+  return false;
+}
+
+function originOf(expr: ts.Expression, names: ReadonlyMap<string, string>, depth = 0): string | undefined {
+  if (depth > 50) return undefined;
+  const again = (next: ts.Expression) => originOf(next, names, depth + 1);
   const inner = unwrap(expr);
   if (ts.isIdentifier(inner)) return names.get(inner.text);
   if (ts.isPropertyAccessExpression(inner) || ts.isElementAccessExpression(inner)) {
@@ -40,21 +179,33 @@ function originOf(expr: ts.Expression, names: ReadonlyMap<string, string>): stri
       : ts.isStringLiteralLike(inner.argumentExpression)
         ? inner.argumentExpression.text
         : undefined;
-    const base = name === undefined ? undefined : originOf(inner.expression, names);
-    return base && member(base, name!);
+    const base = name === undefined ? undefined : again(inner.expression);
+    if (base) return member(base, name!);
+    return heldOrigin(inner, names);
   }
+  // `process.env.SYNC ? execSync : exec`, `options.exec ?? exec`
+  if (ts.isConditionalExpression(inner)) return again(inner.whenTrue) ?? again(inner.whenFalse);
+  if (ts.isBinaryExpression(inner) && CHOICES.has(inner.operatorToken.kind)) return again(inner.left) ?? again(inner.right);
+  // `{ ...cp }`
+  if (ts.isObjectLiteralExpression(inner))
+    return inner.properties.map((p) => (ts.isSpreadAssignment(p) ? again(p.expression) : undefined)).find((origin) => origin?.endsWith(".*"));
   if (ts.isCallExpression(inner) && inner.arguments.length > 0) {
-    const callee = inner.expression;
-    if ((ts.isIdentifier(callee) && callee.text === "require") || callee.kind === ts.SyntaxKind.ImportKeyword) {
+    const callee = unwrap(inner.expression);
+    const wrapper = again(callee);
+    if ((ts.isIdentifier(callee) && callee.text === "require") || callee.kind === ts.SyntaxKind.ImportKeyword || wrapper === REQUIRE) {
       const name = moduleName(inner.arguments[0]);
       return name && `${name}.*`;
     }
-    if (TRANSPARENT_WRAPPERS.test(callee.getText())) return originOf(inner.arguments[0], names);
+    if (wrapper === "module.createRequire") return REQUIRE;
+    const isWrapper = wrapper !== undefined ? PROMISIFY.test(wrapper) : PROMISIFY_NAME.test(callee.getText()) || MODULE_INTEROP.test(callee.getText());
+    if (isWrapper) return again(inner.arguments[0]);
     // `fn.bind(...)` is still that function.
-    if (ts.isPropertyAccessExpression(callee) && callee.name.text === "bind") return originOf(callee.expression, names);
+    if (ts.isPropertyAccessExpression(callee) && callee.name.text === "bind") return again(callee.expression);
   }
   return undefined;
 }
+
+const CHOICES = new Set([ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.AmpersandAmpersandToken]);
 
 function collectOrigins(ast: ts.SourceFile): Map<string, string> {
   const known = originsByFile.get(ast);
@@ -68,6 +219,16 @@ function collectOrigins(ast: ts.SourceFile): Map<string, string> {
         const inner = ts.isIdentifier(key) || ts.isStringLiteral(key) ? member(origin, key.text) : undefined;
         if (inner) bind(element.name, inner);
       }
+  };
+  // `const sh = { run: exec }`
+  const keep = (declaration: ts.VariableDeclaration, value: ts.Expression): void => {
+    const object = unwrap(value);
+    if (!ts.isObjectLiteralExpression(object)) return;
+    for (const property of object.properties) {
+      const held = ts.isPropertyAssignment(property) ? property.initializer : ts.isShorthandPropertyAssignment(property) ? property.name : undefined;
+      const origin = held && originOf(held, names);
+      if (origin && property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) names.set(`@${declaration.pos}.${property.name.text}`, origin);
+    }
   };
   visitAst(ast, (node) => {
     if (ts.isImportDeclaration(node) && node.importClause) {
@@ -85,13 +246,14 @@ function collectOrigins(ast: ts.SourceFile): Map<string, string> {
     } else if (ts.isVariableDeclaration(node) && node.initializer) {
       const origin = originOf(node.initializer, names);
       if (origin) bind(node.name, origin);
-    } else if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isIdentifier(node.left)
-    ) {
-      const origin = originOf(node.right, names);
-      if (origin) names.set(node.left.text, origin);
+      else if (ts.isIdentifier(node.name)) keep(node, node.initializer);
+    } else if (ts.isPropertyDeclaration(node) && node.initializer && (ts.isIdentifier(node.name) || ts.isPrivateIdentifier(node.name))) {
+      const origin = originOf(node.initializer, names);
+      if (origin) names.set(memberKey(node.parent, isStaticMember(node), node.name.text), origin);
+    } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const key = ts.isIdentifier(node.left) ? node.left.text : holderKey(node.left);
+      const origin = key && originOf(node.right, names);
+      if (origin) names.set(key, origin);
     }
   });
   originsByFile.set(ast, names);
@@ -163,7 +325,8 @@ function isShadowed(call: ts.Node, name: string, names: ReadonlyMap<string, stri
 
 /**
  * What a call invokes, as `module.member`: follows imports under any name,
- * `require`, dynamic imports, aliases and `promisify`. For a name the file
+ * `require`, dynamic imports, aliases, `promisify` under any name, bundler
+ * helpers, and functions kept in an object or on `this`. For a name the file
  * does not define anywhere, `unresolved.<name>`; undefined for local helpers
  * and methods of unknown objects.
  */
@@ -171,6 +334,8 @@ export function resolveCallee(ast: ts.SourceFile, call: ts.CallExpression): stri
   const names = collectOrigins(ast);
   const callee = unwrap(call.expression);
   const root = rootName(callee);
+  const held = heldOrigin(callee, names);
+  if (held) return held.replace(/\.\*$/, "");
   if (root !== undefined && isShadowed(call, root, names)) return undefined;
   const origin = originOf(callee, names);
   if (origin) return origin.replace(/\.\*$/, "");

@@ -13,6 +13,21 @@ function splitCommandArgs(commandLine: string): string[] {
   return args;
 }
 
+/** More pages of tools than any real server has. */
+const MAX_PAGES = 100;
+
+const listRequest = (id: number, cursor?: string) => ({ jsonrpc: "2.0", id, method: "tools/list", params: cursor === undefined ? {} : { cursor } });
+
+/** Reads one answer to `tools/list`. A refusal or an answer without a list is not a server without tools. */
+function readToolsPage(message: Record<string, unknown>): { tools: McpToolDefinition[]; nextCursor?: string } {
+  const error = message.error as { message?: unknown } | null | undefined;
+  if (error) throw new Error(`MCP server refused tools/list: ${String(error.message ?? "no reason given").slice(0, 200)}`);
+  const result = message.result as { tools?: unknown; nextCursor?: unknown } | null | undefined;
+  if (!Array.isArray(result?.tools)) throw new Error("MCP server answered tools/list without a list of tools.");
+  const nextCursor = typeof result.nextCursor === "string" && result.nextCursor !== "" ? result.nextCursor : undefined;
+  return { tools: result.tools as McpToolDefinition[], nextCursor };
+}
+
 /**
  * Connects directly to a local stdio MCP server (shell: false), performs the JSON-RPC 2.0
  * initialize + tools/list handshake, and returns the live exposed tool definitions.
@@ -35,6 +50,8 @@ export async function probeStdioMcpTools(
     let buffer = "";
     let settled = false;
     let initAck = false;
+    let page = 1;
+    const collected: McpToolDefinition[] = [];
 
     const finish = (err?: Error, tools?: McpToolDefinition[]) => {
       if (settled) return;
@@ -80,13 +97,17 @@ export async function probeStdioMcpTools(
         if (msg.id === 1 && !initAck) {
           initAck = true;
           const initialized = JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" });
-          const listReq = JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
-          child.stdin.write(`${initialized}\n${listReq}\n`);
-        } else if (msg.id === 2) {
-          const result = msg.result as { tools?: McpToolDefinition[] } | undefined;
-          const tools = Array.isArray(result?.tools) ? result.tools : [];
-          finish(undefined, tools);
-          return;
+          child.stdin.write(`${initialized}\n${JSON.stringify(listRequest(page + 1))}\n`);
+        } else if (msg.id === page + 1 && initAck) {
+          try {
+            const { tools, nextCursor } = readToolsPage(msg);
+            collected.push(...tools);
+            if (nextCursor === undefined) return finish(undefined, collected);
+            if (++page > MAX_PAGES) return finish(new Error(`MCP server lists more than ${MAX_PAGES} pages of tools.`));
+            child.stdin.write(`${JSON.stringify(listRequest(page + 1, nextCursor))}\n`);
+          } catch (error) {
+            return finish(error as Error);
+          }
         }
       }
     });
@@ -109,7 +130,33 @@ function commandLineOrEmpty(cmd: string): string {
   return cmd.trim();
 }
 
-function postJsonRpc(endpoint: URL, body: unknown, timeoutMs: number): Promise<Record<string, unknown>> {
+interface RpcRequest {
+  jsonrpc: string;
+  id: number;
+  method: string;
+  params: object;
+}
+
+interface RpcAnswer {
+  message: Record<string, unknown>;
+  /** Given by servers that keep a session; they turn away requests without it. */
+  session?: string;
+}
+
+/** The answer to a request, from a JSON body or from an event stream that may carry other messages first. */
+function readAnswer(body: string, id: number): Record<string, unknown> {
+  const text = body.trim();
+  if (text === "") return {};
+  if (!/^(?:data|event|id|retry)?:/m.test(text) || text.startsWith("{")) return JSON.parse(text) as Record<string, unknown>;
+  const messages = text
+    .split(/\r?\n\r?\n/)
+    .map((event) => event.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n"))
+    .filter((data) => data !== "")
+    .map((data) => JSON.parse(data) as Record<string, unknown>);
+  return messages.find((message) => message.id === id) ?? {};
+}
+
+function postJsonRpc(endpoint: URL, body: RpcRequest, timeoutMs: number, session?: string): Promise<RpcAnswer> {
   const payload = JSON.stringify(body);
   const client = endpoint.protocol === "https:" ? https : http;
   return new Promise((resolve, reject) => {
@@ -121,7 +168,8 @@ function postJsonRpc(endpoint: URL, body: unknown, timeoutMs: number): Promise<R
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json, text/event-stream",
-          "Content-Length": Buffer.byteLength(payload)
+          "Content-Length": Buffer.byteLength(payload),
+          ...(session !== undefined && { "Mcp-Session-Id": session })
         }
       },
       (res) => {
@@ -130,18 +178,8 @@ function postJsonRpc(endpoint: URL, body: unknown, timeoutMs: number): Promise<R
         res.on("data", (chunk) => (data += chunk));
         res.on("end", () => {
           try {
-            // Support both plain JSON and SSE `data: {...}` responses
-            const trimmed = data.trim();
-            if (trimmed.startsWith("data:")) {
-              const jsonLine = trimmed
-                .split(/\r?\n/)
-                .find((l) => l.startsWith("data:"))
-                ?.slice(5)
-                .trim();
-              resolve(jsonLine ? (JSON.parse(jsonLine) as Record<string, unknown>) : {});
-            } else {
-              resolve(trimmed ? (JSON.parse(trimmed) as Record<string, unknown>) : {});
-            }
+            const given = res.headers["mcp-session-id"];
+            resolve({ message: readAnswer(data, body.id), session: typeof given === "string" ? given : session });
           } catch (err) {
             reject(err);
           }
@@ -166,7 +204,7 @@ export async function probeHttpMcpTools(endpointUrl: string, timeoutMs = 15_000)
     throw new Error(`Unsupported MCP URL protocol: ${parsed.protocol}`);
   }
 
-  await postJsonRpc(
+  const { session } = await postJsonRpc(
     parsed,
     {
       jsonrpc: "2.0",
@@ -181,13 +219,16 @@ export async function probeHttpMcpTools(endpointUrl: string, timeoutMs = 15_000)
     timeoutMs
   );
 
-  const listResp = await postJsonRpc(
-    parsed,
-    { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
-    timeoutMs
-  );
-  const result = listResp.result as { tools?: McpToolDefinition[] } | undefined;
-  return Array.isArray(result?.tools) ? result.tools : [];
+  const collected: McpToolDefinition[] = [];
+  let cursor: string | undefined;
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const { message } = await postJsonRpc(parsed, listRequest(page + 1, cursor), timeoutMs, session);
+    const { tools, nextCursor } = readToolsPage(message);
+    collected.push(...tools);
+    if (nextCursor === undefined) return collected;
+    cursor = nextCursor;
+  }
+  throw new Error(`MCP server lists more than ${MAX_PAGES} pages of tools.`);
 }
 
 export async function verifyOrPinLiveMcpCommand(

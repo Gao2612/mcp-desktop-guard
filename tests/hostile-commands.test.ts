@@ -121,6 +121,7 @@ test("MCP-005 finds evaluation under other names, and code that is decoded or do
     ["a.js", "(() => {}).constructor.constructor(text)();"],
     ["a.js", `fetch("${SITE}/a.js").then((r) => r.text()).then(eval);`],
     ["a.js", "setTimeout(atob('MQ=='), 0);"],
+    ["a.js", "setTimeout(eval, 0, atob('MQ=='));"],
     ["a.js", "const code = Buffer.from('MQ==', 'base64').toString(); require('vm').runInThisContext(code);"],
     ["a.js", 'import("data:text/javascript;base64,MQ==");'],
     ["a.js", "global[atob('ZXZhbA==')](x);"],
@@ -131,6 +132,7 @@ test("MCP-005 finds evaluation under other names, and code that is decoded or do
   for (const [file, source] of [
     ["a.js", "redis.eval(script, 1, key); client['eval'](script);"],
     ["a.js", "setTimeout(async () => { const r = await fetch('/x'); atob(await r.text()); }, 5);"],
+    ["a.js", "async function poll() { const r = await fetch('/x'); setTimeout(() => poll(), r.busy ? 500 : 1200); }"],
     ["a.js", "const poll = async () => { await fetch('/x'); }; setInterval(poll, 5);"],
     ["a.js", "require('vm').runInNewContext(template, {});"],
     ["a.js", "this.constructor.name; list.filter(Function); Function.prototype.call(x);"],
