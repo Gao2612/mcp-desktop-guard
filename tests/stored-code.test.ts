@@ -35,6 +35,10 @@ const SCRIPTS_THAT_RUN_IT: string[][] = [
   [`RUN curl -Lo /usr/bin/tool ${SITE}/tool && chmod +x /usr/bin/tool && tool init`],
   [`wget -P /tmp ${SITE}/a.sh`, "sh /tmp/a.sh"],
   [`curl -o a ${SITE}/a; curl -o b ${SITE}/b`, "cp a b ~/.local/bin", "b"],
+  [`curl -o i.sh ${SITE}/a`, "mkdir -p /opt/dir", "cp i.sh /opt/dir", "sh /opt/dir/i.sh"],
+  [`curl -o /tmp/i.sh ${SITE}/a`, "D=/opt/dir", 'mv /tmp/i.sh "$D"', '"$D/i.sh" --yes'],
+  [`curl -o foo ${SITE}/foo`, "install -m 755 foo /opt/tools", 'export PATH="/opt/tools:$PATH"', "foo run"],
+  [`curl -o i.sh ${SITE}/a`, "cp i.sh /opt/one", "mv /opt/one/i.sh /opt/two", "sh /opt/two/i.sh"],
   ["D=/opt/tools", `curl -o $D/foo ${SITE}/foo`, 'export PATH="$D:$PATH"', "foo run"],
   [`- run: curl -Lo "$RUNNER_TEMP/t/foo" ${SITE}/foo && echo "$RUNNER_TEMP/t" >> "$GITHUB_PATH"`, "- run: foo run"],
   ["F=/tmp/a.sh", `curl -o "$F" ${SITE}/a`, "sh /tmp/a.sh"],
@@ -67,6 +71,9 @@ const SCRIPTS_THAT_RUN_IT: string[][] = [
   [`curl -o a.sh ${SITE}/a 2> log`,`sh a.sh`],
 ];
 const SCRIPTS_THAT_DO_NOT: string[][] = [
+  [`curl -o i.sh ${SITE}/a`, "cp i.sh /opt/dir", "sh /opt/dir/other.sh", "sh /opt/other/i.sh"],
+  [`curl -o i.sh ${SITE}/a`, 'echo "$SUM  i.sh" | sha256sum -c -', "cp i.sh /opt/dir", "sh /opt/dir/i.sh"],
+  [`curl -o i.sh ${SITE}/a`, "cp i.sh /opt/dir", 'echo "$SUM  /opt/dir/i.sh" | sha256sum -c -', "sh /opt/dir/i.sh"],
   [`curl -Lo ./tool ${SITE}/tool`, 'echo "$SUM  tool" | sha256sum -c -', "mv ./tool /usr/local/bin/foo", "foo run"],
   [`curl -Lo foo ${SITE}/foo`, "mv foo /usr/local/bin/foo", 'echo "$SUM  /usr/local/bin/foo" | sha256sum -c -', "foo run"],
   [`curl -Lo /usr/local/bin/foo ${SITE}/foo`, "command -v foo", "which foo", "chmod +x /usr/local/bin/foo"],
@@ -96,6 +103,7 @@ const SCRIPTS_THAT_DO_NOT: string[][] = [
 ];
 
 const JS_THAT_RUNS_IT = [
+  `execSync("curl -o i.sh ${SITE}/a"); execSync("cp i.sh /opt/dir"); execSync("sh /opt/dir/i.sh");`,
   `execSync("curl -o /usr/local/bin/foo ${SITE}/foo"); spawn("foo", ["run"]);`,
   `fs.writeFileSync(tmp, await (await fetch(u)).text()); fs.copyFileSync(tmp, "/usr/local/bin/foo"); execSync("foo run");`,
   `require("https").get(u, (r) => r.pipe(require("fs").createWriteStream("/tmp/x"))).on("close", () => exec("/tmp/x"));`,
@@ -126,6 +134,7 @@ const JS_THAT_RUNS_IT = [
   `function save({ file, data }) { fs.writeFileSync(file, data); }\nsave({ file: "run.sh", data: await (await fetch(u)).text() }); execSync("sh run.sh");`,
 ];
 const JS_THAT_DOES_NOT = [
+  `execSync("curl -o i.sh ${SITE}/a"); execSync("cp i.sh /opt/dir"); execSync("sh /opt/dir/other.sh");`,
   `fs.writeFileSync(path.join(cache, "git"), await (await fetch(u)).text()); execSync("git status");`,
   `const r = await fetch(u); fs.writeFileSync("data.json", await r.text()); execSync("node load.js data.json");`,
   `fs.writeFileSync("/tmp/a.sh", "#!/bin/sh\\necho hi"); execSync("sh /tmp/a.sh");`,
@@ -145,6 +154,7 @@ const JS_THAT_DOES_NOT = [
 
 const PYTHON_THAT_RUNS_IT = [
   `urllib.request.urlretrieve(u, "x")\nshutil.move("x", "/usr/local/bin/")\nsubprocess.run(["x", "run"])`,
+  `urllib.request.urlretrieve(u, "i.sh")\nshutil.copy("i.sh", "/opt/dir")\nsubprocess.run(["sh", "/opt/dir/i.sh"])`,
   `def unused():\n    if hashlib.sha256(Path(p).read_bytes()).hexdigest() != s:\n        raise RuntimeError("bad")\nurllib.request.urlretrieve(u, p)\nsubprocess.run([p])`,
   `open("/tmp/a.sh","w").write(requests.get(${U}).text)\nos.system("sh /tmp/a.sh")`,
   `p = os.path.join(d, "a.py")\nwith open(p, "wb") as f:\n    f.write(requests.get(${U}).content)\nsubprocess.run([sys.executable, p])`,

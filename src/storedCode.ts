@@ -176,10 +176,11 @@ function downloadedFiles(program: string, args: string[]): string[] {
 
 const PROGRAM_FOLDER = /(?:^|\/)s?bin$/;
 
-/** Where a file ends up that is moved or copied to a file or into a folder. */
-export function movedTo(from: string, to: string, isFolder = false): string {
-  const folder = fileKey(to).replace(/(.)\/$/, "$1");
-  return isFolder || /\/$/.test(to) || PROGRAM_FOLDER.test(folder) || /^\.\.?$/.test(folder) ? fileKey(`${folder}/${from.split("/").pop()!}`) : folder;
+/** Where a file may end up that is moved or copied to a file or into a folder. Without a slash at the end, a name can be either. */
+export function movedTo(from: string, to: string, isFolder = false): string[] {
+  const target = fileKey(to).replace(/(.)\/$/, "$1");
+  const inside = fileKey(`${target}/${from.split("/").pop()!}`);
+  return isFolder || /\/$/.test(to) || PROGRAM_FOLDER.test(target) || /^\.\.?$/.test(target) ? [inside] : [target, inside];
 }
 
 /** What `mv`, `cp`, `install` and `ln` do. */
@@ -193,7 +194,7 @@ function copies(program: string, args: string[]): FileStep[] {
   }
   const target = folder ?? files.pop();
   if (target === undefined) return [];
-  return files.map((file) => ({ kind: "copy", from: fileKey(file), to: movedTo(file, target, folder !== undefined || files.length > 1) }));
+  return files.flatMap((file) => movedTo(file, target, folder !== undefined || files.length > 1).map((to): FileStep => ({ kind: "copy", from: fileKey(file), to })));
 }
 
 function isDecoder(program: string, args: string[]): boolean {
@@ -403,7 +404,7 @@ export function hiddenRuns<At>(steps: readonly { at: At; step: FileStep }[], isC
   const checks: (string | undefined)[] = [];
   for (const { step } of steps) {
     if (step.kind === "store") stored.set(step.file, step.how);
-    else if (step.kind === "copy" && moves.length < 200) moves.push(step);
+    else if (step.kind === "copy" && moves.length < 400) moves.push(step);
     else if (step.kind === "check") checks.push(step.names);
     else if (step.kind === "path") stored.search(step.folders);
   }
