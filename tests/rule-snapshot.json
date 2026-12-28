@@ -583,7 +583,7 @@
     ],
     "description": "Uses TypeScript AST inspection to detect preload scripts exposing raw ipcRenderer, child_process, or fs modules via contextBridge.exposeInMainWorld.",
     "remediation": "Expose only task-specific, parameter-validated wrapper functions through `contextBridge.exposeInMainWorld` rather than forwarding raw `ipcRenderer` or Node modules.",
-    "evaluateHash": "65014650ef40e7f1447196bcef2cfd0d54b3e18a7572ce50ff1ff9a80dd051d2"
+    "evaluateHash": "fdc996f1a178105ebe81be4f9b9e43bba1a4f4a5cc1c5dec5fad5e71dca09f28"
   },
   {
     "id": "XL-002",

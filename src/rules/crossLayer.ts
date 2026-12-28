@@ -46,6 +46,11 @@ export const crossLayerRules: AuditRule[] = [
           return;
         }
 
+        if (/^require\s*\(\s*["'](?:node:)?(?:fs(?:\/promises)?|child_process)["']\s*\)$/.test(argText)) {
+          findings.push(createAstFinding(ctx, this, node, "Preload bridge exposes raw Node.js module directly to the renderer, breaking Electron isolation boundaries."));
+          return;
+        }
+
         if (ts.isObjectLiteralExpression(exposedArg)) {
           for (const prop of exposedArg.properties) {
             if (ts.isShorthandPropertyAssignment(prop) && /^(?:ipcRenderer|child_process|fs)$/.test(prop.name.text)) {
@@ -61,7 +66,7 @@ export const crossLayerRules: AuditRule[] = [
               const initText = prop.initializer.getText(sf);
               if (
                 /^(?:ipcRenderer|child_process|fs)$/.test(initText) ||
-                /require\s*\(\s*["'](?:node:)?(?:fs|child_process)["']\s*\)/.test(initText)
+                /require\s*\(\s*["'](?:node:)?(?:fs(?:\/promises)?|child_process)["']\s*\)/.test(initText)
               ) {
                 findings.push(
                   createAstFinding(
