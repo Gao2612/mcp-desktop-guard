@@ -29,6 +29,14 @@ from pathlib import Path
 
 /** Each sample is the lines of a script that stops at the first error. */
 const SCRIPTS_THAT_RUN_IT: string[][] = [
+  ['D="$(mktemp -d)"', `curl -fsSL ${SITE}/x -o "$D/x"`, 'mv "$D/x" /usr/local/bin/foo', "foo --version"],
+  [`curl -Lo ./tool ${SITE}/tool`, "chmod +x ./tool", "sudo mv ./tool /usr/local/bin/", "tool create"],
+  [`curl -Lo tool ${SITE}/tool`, "sudo install -o root -g root -m 0755 tool /usr/local/bin/tool", "tool version"],
+  [`RUN curl -Lo /usr/bin/tool ${SITE}/tool && chmod +x /usr/bin/tool && tool init`],
+  [`wget -P /tmp ${SITE}/a.sh`, "sh /tmp/a.sh"],
+  [`curl -o a ${SITE}/a; curl -o b ${SITE}/b`, "cp a b ~/.local/bin", "b"],
+  ["D=/opt/tools", `curl -o $D/foo ${SITE}/foo`, 'export PATH="$D:$PATH"', "foo run"],
+  [`- run: curl -Lo "$RUNNER_TEMP/t/foo" ${SITE}/foo && echo "$RUNNER_TEMP/t" >> "$GITHUB_PATH"`, "- run: foo run"],
   ["F=/tmp/a.sh", `curl -o "$F" ${SITE}/a`, "sh /tmp/a.sh"],
   ["D=/opt/x F=$D/a.sh", `curl -o "$F" ${SITE}/a`, "timeout 10 /opt/x/a.sh"],
   ['T="$(mktemp)"', `curl -o "$T" ${SITE}/a`, "nice -n 5 bash $T"],
@@ -59,6 +67,12 @@ const SCRIPTS_THAT_RUN_IT: string[][] = [
   [`curl -o a.sh ${SITE}/a 2> log`,`sh a.sh`],
 ];
 const SCRIPTS_THAT_DO_NOT: string[][] = [
+  [`curl -Lo ./tool ${SITE}/tool`, 'echo "$SUM  tool" | sha256sum -c -', "mv ./tool /usr/local/bin/foo", "foo run"],
+  [`curl -Lo foo ${SITE}/foo`, "mv foo /usr/local/bin/foo", 'echo "$SUM  /usr/local/bin/foo" | sha256sum -c -', "foo run"],
+  [`curl -Lo /usr/local/bin/foo ${SITE}/foo`, "command -v foo", "which foo", "chmod +x /usr/local/bin/foo"],
+  [`curl -Lo /usr/share/data/foo ${SITE}/foo`, "foo run"],
+  [`curl -Lo /tmp/foo ${SITE}/foo`, "mv /tmp/foo /usr/local/bin/bar", "foo run"],
+  [`curl -Lo /usr/local/bin/foo ${SITE}/foo`, "foobar run", "./foo run"],
   ["F=/tmp/a.json", `curl -o "$F" ${SITE}/a`, "F=./build.sh", "sh $F"],
   ["F=/tmp/a.sh", `curl -o "$F" ${SITE}/a`, 'echo "$SUM  $F" | sha256sum -c -', "sh /tmp/a.sh"],
   [`curl -s ${SITE}/a > /dev/null`,`{ tr a b < /dev/null; }; sh </dev/null`],
@@ -82,6 +96,8 @@ const SCRIPTS_THAT_DO_NOT: string[][] = [
 ];
 
 const JS_THAT_RUNS_IT = [
+  `execSync("curl -o /usr/local/bin/foo ${SITE}/foo"); spawn("foo", ["run"]);`,
+  `fs.writeFileSync(tmp, await (await fetch(u)).text()); fs.copyFileSync(tmp, "/usr/local/bin/foo"); execSync("foo run");`,
   `require("https").get(u, (r) => r.pipe(require("fs").createWriteStream("/tmp/x"))).on("close", () => exec("/tmp/x"));`,
   `const res = await axios({ url, responseType: "stream" }); const w = fs.createWriteStream(p); res.data.pipe(w); w.on("close", () => spawn("sh", [p]));`,
   `function unused() { if (crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex") !== sum) throw new Error("bad"); }\nfs.writeFileSync(f, await (await fetch(u)).text()); spawn("sh", [f]);`,
@@ -110,6 +126,7 @@ const JS_THAT_RUNS_IT = [
   `function save({ file, data }) { fs.writeFileSync(file, data); }\nsave({ file: "run.sh", data: await (await fetch(u)).text() }); execSync("sh run.sh");`,
 ];
 const JS_THAT_DOES_NOT = [
+  `fs.writeFileSync(path.join(cache, "git"), await (await fetch(u)).text()); execSync("git status");`,
   `const r = await fetch(u); fs.writeFileSync("data.json", await r.text()); execSync("node load.js data.json");`,
   `fs.writeFileSync("/tmp/a.sh", "#!/bin/sh\\necho hi"); execSync("sh /tmp/a.sh");`,
   `const r = await fetch(u); fs.writeFileSync(a, await r.text()); spawn("sh", [b]);`,
@@ -127,6 +144,7 @@ const JS_THAT_DOES_NOT = [
 ];
 
 const PYTHON_THAT_RUNS_IT = [
+  `urllib.request.urlretrieve(u, "x")\nshutil.move("x", "/usr/local/bin/")\nsubprocess.run(["x", "run"])`,
   `def unused():\n    if hashlib.sha256(Path(p).read_bytes()).hexdigest() != s:\n        raise RuntimeError("bad")\nurllib.request.urlretrieve(u, p)\nsubprocess.run([p])`,
   `open("/tmp/a.sh","w").write(requests.get(${U}).text)\nos.system("sh /tmp/a.sh")`,
   `p = os.path.join(d, "a.py")\nwith open(p, "wb") as f:\n    f.write(requests.get(${U}).content)\nsubprocess.run([sys.executable, p])`,
@@ -167,6 +185,11 @@ const script = (lines: string[]) => rules(scriptFile(lines), ["#!/bin/sh -e", ..
 test("a script that is downloaded or decoded to a file and run from there is reported where it runs", () => {
   for (const lines of SCRIPTS_THAT_RUN_IT) assert.deepEqual(script(lines), [lines[0].includes("base64") ? "AG-004" : "AG-005"], lines.join(" / "));
   assert.deepEqual(found("a.sh", `curl -o a.sh ${SITE}/a\n# next\nsh a.sh\n`), ["AG-005:3"]);
+});
+
+test("a download that is run many times is one finding, and a second download is another", () => {
+  const lines = [`curl -Lo /usr/local/bin/foo ${SITE}/foo`, "foo init", "foo run", "/usr/local/bin/foo stop", `curl -Lo /usr/local/bin/foo ${SITE}/v2/foo`, "foo run"];
+  assert.deepEqual(found("a.sh", lines.join("\n")), ["AG-005:2", "AG-005:6"]);
 });
 
 test("a file that is checked, only read, or not the one that runs is not reported", () => {

@@ -10,7 +10,10 @@ export type Hidden = "decoded" | "downloaded";
 export type FileStep =
   | { kind: "store"; file: string; how: Hidden }
   | { kind: "copy"; from: string; to: string }
-  | { kind: "run"; file: string }
+  /** With `isCommand`, a file without a folder is looked up as a program. */
+  | { kind: "run"; file: string; isCommand?: boolean }
+  /** A folder that is added to the search path of programs. */
+  | { kind: "path"; folders: string }
   /** `NAME=value`; without a value when that is not written out. */
   | { kind: "name"; name: string; value?: string }
   /** A checksum that is only worked out; `compare` is a test that may use it. */
@@ -129,6 +132,8 @@ function commandsOf(text: string): Command[] {
 function withoutPrefix(words: string[]): string[] {
   let at = 0;
   for (; at < words.length && PREFIX.test(words[at]); at++) {
+    // `command -v tool` only asks where it is.
+    if (words[at] === "command" && /^-[vV]$/.test(words[at + 1] ?? "")) return ["which"];
     // `sudo -u name`, `nice -n 5`, `timeout 10`: options of the prefix itself.
     if (/^(?:sudo|doas|env|nice|setsid|timeout|stdbuf|exec|command)$/.test(words[at])) while (/^(?:-|\d+[smhd]?$)/.test(words[at + 1] ?? "")) at += /^-[ugks]$/.test(words[at + 1]) ? 2 : 1;
   }
@@ -143,6 +148,7 @@ function downloadedFiles(program: string, args: string[]): string[] {
   const isCurl = program === "curl";
   let named = false;
   let remoteName = false;
+  let folder = "";
   const addresses: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -155,7 +161,8 @@ function downloadedFiles(program: string, args: string[]): string[] {
     } else if ((isCurl && /^-o./.test(arg)) || (program === "wget" && /^-O./.test(arg))) {
       named = true;
       if (arg !== "-O-") files.push(arg.slice(2));
-    } else if (isCurl && (/^-[a-zA-Z#]*O[a-zA-Z#]*$/.test(arg) || /^--remote-name/.test(arg))) remoteName = true;
+    } else if (isCurl ? arg === "--output-dir" : program === "wget" && /^(?:-[a-zA-Z]*P|--directory-prefix)$/.test(arg)) folder = `${args[++i] ?? ""}/`;
+    else if (isCurl && (/^-[a-zA-Z#]*O[a-zA-Z#]*$/.test(arg) || /^--remote-name/.test(arg))) remoteName = true;
     else if (isCurl && CURL_VALUE.test(arg)) i++;
     else if (isAddress(arg)) addresses.push(arg);
   }
@@ -164,7 +171,29 @@ function downloadedFiles(program: string, args: string[]): string[] {
       const name = address.replace(/[?#].*$/, "").split("/").slice(3).pop();
       if (name) files.push(name);
     }
-  return files;
+  return folder === "/" ? files : files.map((file) => folder + file);
+}
+
+const PROGRAM_FOLDER = /(?:^|\/)s?bin$/;
+
+/** Where a file ends up that is moved or copied to a file or into a folder. */
+export function movedTo(from: string, to: string, isFolder = false): string {
+  const folder = fileKey(to).replace(/(.)\/$/, "$1");
+  return isFolder || /\/$/.test(to) || PROGRAM_FOLDER.test(folder) || /^\.\.?$/.test(folder) ? fileKey(`${folder}/${from.split("/").pop()!}`) : folder;
+}
+
+/** What `mv`, `cp`, `install` and `ln` do. */
+function copies(program: string, args: string[]): FileStep[] {
+  const files: string[] = [];
+  let folder: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    if (/^-\w*t$|^--target-directory$/.test(args[i])) folder = args[++i];
+    else if (program === "install" && /^-\w*[mog]$/.test(args[i])) i++;
+    else if (!args[i].startsWith("-")) files.push(args[i]);
+  }
+  const target = folder ?? files.pop();
+  if (target === undefined) return [];
+  return files.map((file) => ({ kind: "copy", from: fileKey(file), to: movedTo(file, target, folder !== undefined || files.length > 1) }));
 }
 
 function isDecoder(program: string, args: string[]): boolean {
@@ -211,7 +240,8 @@ export function fileSteps(text: string, depth = 0): FileStep[] {
     const named = /^(?:export|local|readonly|declare)$/.test(words[0] ?? "") ? command.words.slice(1) : words.length === 0 ? command.words : [];
     for (const word of named) {
       const [, name, value] = /^([A-Za-z_]\w*)=(.*)$/s.exec(word) ?? [];
-      if (name) steps.push({ kind: "name", name, value: value && !/[$`*?]/.test(value.replace(/\$\{?\w+\}?/g, "")) ? fileKey(value) : undefined });
+      if (name === "PATH") steps.push({ kind: "path", folders: value });
+      else if (name) steps.push({ kind: "name", name, value: value && !/[$`*?]/.test(value.replace(/\$\{?\w+\}?/g, "")) ? fileKey(value) : undefined });
     }
     const program = (words[0] ?? "").replace(/\\/g, "/").split("/").pop()!.replace(/\.exe$/i, "");
     const args = words.slice(1);
@@ -223,8 +253,7 @@ export function fileSteps(text: string, depth = 0): FileStep[] {
       if (files.length === 0) flowing = "downloaded";
     } else if (isDecoder(program, args)) flowing = "decoded";
     else if (/^(?:mv|cp|install|ln)$/.test(program)) {
-      const files = args.filter((arg) => !arg.startsWith("-"));
-      if (files.length >= 2) steps.push({ kind: "copy", from: fileKey(files[files.length - 2]), to: fileKey(files[files.length - 1]) });
+      steps.push(...copies(program, args));
     } else if (program === "ADD") {
       const files = args.filter((arg) => !arg.startsWith("--"));
       if (files.length === 2 && isAddress(files[0]) && !args.some((arg) => arg.startsWith("--checksum="))) steps.push({ kind: "store", file: fileKey(files[1]), how: "downloaded" });
@@ -241,15 +270,17 @@ export function fileSteps(text: string, depth = 0): FileStep[] {
       if (compares && !isIgnored) steps.push({ kind: "compare", isLoose });
     } else if (/^(?:gpgv?2?|cosign|minisign|openssl|slsa-verifier|signify|gh)$/.test(program)) {
       if ((program.startsWith("gpgv") || args.some((arg) => /^-{0,2}(?:verify(?:-blob|-artifact)?|V|attestation)$/.test(arg))) && !isIgnored) steps.push({ kind: "check", names: fileKey(args.join(" ")), isLoose });
-    } else if (/^(?:echo|printf|cat)$/.test(program)) fed = args.join(" ");
-    else if (INTERPRETER.test(program)) {
+    } else if (/^(?:echo|printf|cat)$/.test(program)) {
+      fed = args.join(" ");
+      if (/\bGITHUB_PATH\b/.test(command.output ?? "")) steps.push({ kind: "path", folders: fed });
+    } else if (INTERPRETER.test(program)) {
       const run = runBy(program, args);
       // `sh < a.sh`, `cat a.sh | sh`
       const sent = command.input ?? (isPiped && commands[index - 1].words[0] === "cat" ? commands[index - 1].words[1] : undefined);
       if (sent && !run.file && run.program === undefined) steps.push({ kind: "run", file: fileKey(sent) });
       if (run.file) steps.push({ kind: "run", file: fileKey(run.file) });
       if (run.program) steps.push(...fileSteps(run.program, depth + 1));
-    } else if (words[0]) steps.push({ kind: "run", file: fileKey(words[0]) });
+    } else if (words[0]) steps.push({ kind: "run", file: fileKey(words[0]), isCommand: !/[\\/]/.test(words[0]) });
     if (flowing && command.output) steps.push({ kind: "store", file: fileKey(command.output), how: flowing });
     if (flowing && program === "tee") for (const file of args.filter((arg) => !arg.startsWith("-"))) steps.push({ kind: "store", file: fileKey(file), how: flowing });
   });
@@ -265,6 +296,49 @@ export function covers(names: string | undefined, file: string): boolean {
   return false;
 }
 
+/** Files that were stored unseen, also by the name that starts them. */
+class StoredFiles {
+  private readonly files = new Map<string, Hidden>();
+  /** Programs by name; a shell finds these without their folder. */
+  private readonly programs = new Map<string, Set<string>>();
+  private readonly searched = new Set<string>();
+
+  get names(): string[] {
+    return [...this.files.keys()];
+  }
+
+  get(file: string): Hidden | undefined {
+    return this.files.get(file);
+  }
+
+  set(file: string, how: Hidden): void {
+    this.files.set(file, how);
+    const name = file.slice(file.lastIndexOf("/") + 1);
+    const known = this.programs.get(name);
+    if (known) known.add(file);
+    else this.programs.set(name, new Set([file]));
+  }
+
+  delete(file: string): void {
+    this.files.delete(file);
+  }
+
+  /** `PATH="$D:$PATH"` */
+  search(folders: string): void {
+    for (const folder of folders.split(":")) if (folder && !/^\$\{?PATH\}?$/.test(folder)) this.searched.add(fileKey(folder).replace(/(.)\/$/, "$1"));
+  }
+
+  /** The stored file that a run starts, if it starts one. */
+  startedBy(file: string, isCommand: boolean | undefined): string | undefined {
+    if (this.files.has(file)) return file;
+    if (!isCommand || file.includes("/")) return undefined;
+    return [...(this.programs.get(file) ?? [])].find((stored) => {
+      const folder = stored.slice(0, Math.max(0, stored.lastIndexOf("/")));
+      return this.files.has(stored) && (PROGRAM_FOLDER.test(folder) || this.searched.has(folder));
+    });
+  }
+}
+
 export interface StoredRun {
   /** Which of the given texts runs the file. */
   at: number;
@@ -273,33 +347,41 @@ export interface StoredRun {
 
 /**
  * Files that these commands, in this order, store unseen and later run without
- * a check in between. Where a failing command does not end the script, a check
- * counts only when something is made of its result.
+ * a check in between; each download counts once, however often it is run after
+ * that. Where a failing command does not end the script, a check counts only
+ * when something is made of its result.
  */
 export function storedRuns(texts: readonly string[], stopsOnError = true): StoredRun[] {
-  const stored = new Map<string, Hidden>();
+  const stored = new StoredFiles();
   const hashed = new Set<string>();
   const values = new Map<string, string>();
   // `F=/tmp/a.sh; curl -o $F ...; sh /tmp/a.sh`
   const settled = (text: string) => fileKey(text.replace(/\$(\w+)/g, (whole, name: string) => values.get(name) ?? whole).slice(0, MAX_LENGTH));
   const found: StoredRun[] = [];
+  const reported = new Set<string>();
   const clear = (names: string | undefined) => {
-    for (const file of [...stored.keys()]) if (covers(names, file)) stored.delete(file);
+    for (const file of stored.names) if (covers(names, file)) stored.delete(file);
   };
   texts.forEach((text, at) => {
     for (const step of fileSteps(text)) {
-      if (step.kind === "store") stored.set(settled(step.file), step.how);
-      else if (step.kind === "copy") {
+      if (step.kind === "store") {
+        const file = settled(step.file);
+        stored.set(file, step.how);
+        reported.delete(file);
+      } else if (step.kind === "copy") {
         const how = stored.get(settled(step.from));
         if (how) stored.set(settled(step.to), how);
       } else if (step.kind === "name") {
         // A name that changes is not the file it was before.
         if (step.value === undefined) values.delete(step.name);
         else values.set(step.name, settled(step.value));
-      } else if (step.kind === "hash") hashed.add(settled(step.names));
+      } else if (step.kind === "path") stored.search(settled(step.folders));
+      else if (step.kind === "hash") hashed.add(settled(step.names));
       else if (step.kind === "run") {
-        const how = stored.get(settled(step.file));
-        if (how) found.push({ at, how });
+        const file = stored.startedBy(settled(step.file), step.isCommand);
+        if (file === undefined || reported.has(file)) continue;
+        reported.add(file);
+        found.push({ at, how: stored.get(file)! });
       } else if (step.isLoose && !stopsOnError) continue;
       else if (step.kind === "check") clear(step.names === undefined ? undefined : settled(step.names));
       else {
@@ -316,22 +398,23 @@ export function storedRuns(texts: readonly string[], stopsOnError = true): Store
  * places that run a file which some step stores unseen.
  */
 export function hiddenRuns<At>(steps: readonly { at: At; step: FileStep }[], isChecked: (file: string) => boolean): { at: At; how: Hidden }[] {
-  const stored = new Map<string, Hidden>();
+  const stored = new StoredFiles();
   const moves: { from: string; to: string }[] = [];
   const checks: (string | undefined)[] = [];
   for (const { step } of steps) {
     if (step.kind === "store") stored.set(step.file, step.how);
     else if (step.kind === "copy" && moves.length < 200) moves.push(step);
     else if (step.kind === "check") checks.push(step.names);
+    else if (step.kind === "path") stored.search(step.folders);
   }
-  if (stored.size === 0) return [];
+  if (stored.names.length === 0) return [];
   // A file that is moved is the same code under another name.
-  const origins = new Map([...stored.keys()].map((file) => [file, [file]]));
+  const origins = new Map(stored.names.map((file) => [file, [file]]));
   for (let changed = true; changed; ) {
     changed = false;
     for (const { from, to } of moves) {
       const how = stored.get(from);
-      if (!how || stored.has(to)) continue;
+      if (!how || stored.get(to)) continue;
       stored.set(to, how);
       origins.set(to, [to, ...origins.get(from)!]);
       changed = true;
@@ -340,8 +423,8 @@ export function hiddenRuns<At>(steps: readonly { at: At; step: FileStep }[], isC
   const found = new Map<At, Hidden>();
   for (const { at, step } of steps) {
     if (step.kind !== "run" || found.has(at)) continue;
-    const how = stored.get(step.file);
-    if (how && !origins.get(step.file)!.some((file) => isChecked(file) || checks.some((names) => covers(names, file)))) found.set(at, how);
+    const started = stored.startedBy(step.file, step.isCommand);
+    if (started !== undefined && !origins.get(started)!.some((file) => isChecked(file) || checks.some((names) => covers(names, file)))) found.set(at, stored.get(started)!);
   }
   return [...found].map(([at, how]) => ({ at, how }));
 }
