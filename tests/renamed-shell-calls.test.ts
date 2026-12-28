@@ -60,3 +60,40 @@ test("MCP-001 stays silent when the renamed function starts no shell, or the com
   ])
     assert.ok(!isReported(source), source);
 });
+
+const PROMISIFIED = `${EXEC}import { promisify } from "node:util";\n`;
+
+test("MCP-001 keeps a function on `this` to the class that holds it", () => {
+  const database = "class Database {\n  find(s) { return this.exec('select ' + s); }\n}\n";
+  for (const source of [
+    `${PROMISIFIED}class Git {\n  exec = promisify(exec);\n}\n${database}`,
+    `${PROMISIFIED}class Git {\n  constructor() { this.exec = promisify(exec); }\n}\n${database}`,
+    `${PROMISIFIED}class Git {\n  static exec = promisify(exec);\n  find(s) { return this.exec("select " + s); }\n}\n`,
+    `${PROMISIFIED}class Git {\n  exec = promisify(exec);\n}\nclass Database extends Git {\n  exec(s) { return query(s); }\n  find(s) { return this.exec("select " + s); }\n}\n`,
+    `${PROMISIFIED}class Git {\n  exec = promisify(exec);\n}\nconst database = {\n  find(s) { return this.exec("select " + s); }\n};\n`,
+    `${EXEC}function Git() { this.run = exec; }\nfunction Database() { this.find = (s) => this.run("select " + s); }\n`
+  ])
+    assert.ok(!isReported(source), source);
+  for (const source of [
+    `${PROMISIFIED}class Git {\n  exec = promisify(exec);\n  show(r) { return this.exec("git show " + r); }\n}\n${database}`,
+    `${PROMISIFIED}class Shell {\n  exec = promisify(exec);\n}\nclass Git extends Shell {\n  show(r) { return this.exec("git show " + r); }\n}\n`,
+    `${PROMISIFIED}class Git {\n  static run = promisify(exec);\n  static show(r) { return this.run("git show " + r); }\n}\n`,
+    `${PROMISIFIED}class Git {\n  #run = promisify(exec);\n  show(r) { return [1].map(() => this.#run("git show " + r)); }\n}\n`,
+    `${EXEC}function Git() {\n  this.run = exec;\n  this.show = (r) => this.run("git show " + r);\n}\n`
+  ])
+    assert.ok(isReported(source), source);
+});
+
+test("MCP-001 keeps a function on an object to that object", () => {
+  for (const source of [
+    `${EXEC}function git() {\n  const sh = { run: exec };\n  return sh;\n}\nexport function find(s) {\n  const sh = connect();\n  return sh.run("select " + s);\n}\n`,
+    `${EXEC}const sh = { run: exec };\nexport function find(all, s) {\n  for (const sh of all) sh.run("select " + s);\n}\n`,
+    `${EXEC}const sh = { run: exec };\nexport function find(s) {\n  try {\n    open();\n  } catch (sh) {\n    sh.run("select " + s);\n  }\n}\n`
+  ])
+    assert.ok(!isReported(source), source);
+  for (const source of [
+    `${EXEC}export function show(r) {\n  const sh = { run: exec };\n  return sh.run("git show " + r);\n}\nfunction find() {\n  const sh = connect();\n}\n`,
+    `${EXEC}let sh = {};\nfunction start() { sh.run = exec; }\nexport const show = (r) => sh.run("git show " + r);\n`
+  ])
+    assert.ok(isReported(source), source);
+});
