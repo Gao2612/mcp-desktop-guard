@@ -234,6 +234,9 @@ let ranInCircle = false;
 let parameterSteps = 0;
 /** Callers of callers fan out; a parameter that takes this many steps is not worth following. */
 const MAX_PARAMETER_STEPS = 5000;
+/** A function that calls itself with a part of what it was given adds a key each time round, so no question comes up twice. */
+const MAX_KEYS = 8;
+const MAX_OPEN_QUESTIONS = 60;
 
 /**
  * What a parameter stands for when this file itself hands a function over: as
@@ -248,7 +251,7 @@ function parameterOrigin(name: ts.Identifier, path: readonly string[], names: Re
   if (!known) parameterOrigins.set(ast, (known = new Map()));
   const key = [owner.pos, name.text, ...path].join(".");
   if (known.has(key)) return known.get(key);
-  if (asking.has(key)) {
+  if (asking.has(key) || path.length > MAX_KEYS || asking.size >= MAX_OPEN_QUESTIONS) {
     ranInCircle = true;
     return undefined;
   }
@@ -261,7 +264,7 @@ function parameterOrigin(name: ts.Identifier, path: readonly string[], names: Re
   try {
     let origin: string | undefined;
     for (const given of givenValues(owner, name.text)) {
-      if (++parameterSteps > MAX_PARAMETER_STEPS) break;
+      if (parameterSteps > MAX_PARAMETER_STEPS) break;
       origin = originAt(given.value, [...given.path, ...path], names);
       if (origin) break;
     }
@@ -279,6 +282,7 @@ function functionDeclaring(name: ts.Identifier): FunctionWithBody | undefined {
 
 /** What `value.a.b` stands for. */
 function originAt(value: ts.Expression, path: readonly string[], names: ReadonlyMap<string, string>): string | undefined {
+  if (++parameterSteps > MAX_PARAMETER_STEPS) return undefined;
   const inner = unwrap(value);
   if (ts.isIdentifier(inner)) {
     if (isParameterName(inner)) return parameterOrigin(inner, path, names);

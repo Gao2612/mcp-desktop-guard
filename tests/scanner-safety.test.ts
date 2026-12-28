@@ -65,6 +65,21 @@ test("source that is too deeply nested for the parser is named and withholds the
   });
 });
 
+test("functions that call themselves with a part of what they were given are followed to an end", () => {
+  const files = {
+    "schema.ts": "function strip({ items }) {\n  items('x');\n  strip(items);\n}\nexport function start(input) {\n  strip(input);\n}\n",
+    "mutual.ts": 'function left({ x }) {\n  right({ y: x });\n  x("ls");\n}\nfunction right({ y }) {\n  left(y);\n  left({ x: y.z });\n}\nexport const start = left;\n',
+    "stored.mjs": 'import fs from "node:fs";\nimport { spawn } from "node:child_process";\nfunction save({ file, data }) {\n  fs.writeFileSync(file, data);\n  spawn(file);\n  save(file);\n  save({ file: data.file, data: data.data });\n}\n',
+    "walk.py": "import os\ndef left(x):\n    os.system(x)\n    return right(x + '1')\ndef right(y):\n    return left(y.z)\n",
+    "tool.ts": SHELL_TOOL
+  };
+  withTarget(files, (dir) => {
+    const result = scanDirectory({ targetDir: dir });
+    assert.deepEqual(result.skippedFiles, []);
+    assert.ok(found(result).includes("MCP-001:tool.ts:2"));
+  });
+});
+
 test("encodings and line terminators that programs accept do not hide code", () => {
   const manifest = '{ "mcpServers": { "a": { "command": "npx", "args": ["-y", "unpinned"] } } }';
   const utf16 = (text: string) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")]);
