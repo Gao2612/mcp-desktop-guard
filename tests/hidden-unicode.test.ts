@@ -52,6 +52,39 @@ test("AG-001 is not switched off by a pattern on the same line", () => {
     assert.notEqual(at(line), undefined, JSON.stringify(line));
 });
 
+test("AG-001 knows joiners between letters of the scripts that use them", () => {
+  for (const line of [
+    `"\u0905${ZWJ}\u0945\u092A"`, // Marathi: ZWJ after a vowel letter
+    `"\u1021\u102C\u1038${ZWNJ}\u101C\u103B"`, // Burmese: ZWNJ after a tone mark
+    `"\u1004\u103A\u1038${ZWNJ}\u1005\u1031\u102C"`,
+    `"\u0645\u06CC${ZWNJ}\u062E\u0648\u0627\u0647\u0645"`, // Persian
+    `"\u0626\u06D5${ZWJ}\u0645"`, // Kurdish
+    `"API${ZWNJ}\u0647\u0627 \u06F3${ZWNJ}\u0645\u0627\u0647\u0647"`, // Persian ending on a Latin word and on a digit
+    `"\u0995\u09BE${ZWNJ}\u0995\u09C7"` // Bengali
+  ])
+    for (const file of ["src/lang/xx.json", "src/text.js"]) assert.equal(at(line, file), undefined, JSON.stringify(line));
+});
+
+test("AG-001 still reports joiners in Latin words, between scripts, in runs and in every gap", () => {
+  const marathi = "\u0905\u092A\u0932\u094B\u0921";
+  for (const line of [
+    `"${marathi}" ig${ZWJ}nore`,
+    `"\u0645\u06CC${ZWNJ}\u062E" ig${ZWNJ}nore`, // Persian elsewhere on the line is no excuse
+    `"\u0645\u06CC" 1${ZWNJ}2`,
+    `"\u0905${ZWJ}a"`,
+    `"a${ZWNJ}\u1021"`,
+    `"\u0905${ZWJ}\u1021"`,
+    `"\u0905${ZWJ}${ZWJ}\u092A"`,
+    `"\u1021${ZWNJ}${ZWJ}\u101C"`,
+    `"\u1021${ZWNJ}\u202E\u101C"`,
+    `"\u0905${ZWSP}\u092A"`,
+    `"${[...marathi].join(ZWJ)}"`, // one in every gap spells something else
+    `"\u4E2D${ZWJ}\u6587"`,
+    `"\u0438${ZWNJ}\u0433"`
+  ])
+    assert.notEqual(at(line, "src/lang/xx.json"), undefined, JSON.stringify(line));
+});
+
 test("AG-001 allows ZWNJ in translation files, one at a time", () => {
   assert.equal(at(`"Auf${ZWNJ}lage"`, "src/locales/de.json"), undefined);
   assert.notEqual(at(`"Auf${ZWNJ}${ZWNJ}lage"`, "src/locales/de.json"), undefined);
