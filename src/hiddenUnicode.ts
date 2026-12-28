@@ -106,7 +106,7 @@ function isSpelling(line: string, index: number, relativePath: string): boolean 
   const after = firstCharacter(line.slice(index + 1, index + 3));
   // Spelling never needs two in a row; hidden text is made of runs.
   if (HIDDEN_CHARACTER.test(before) || HIDDEN_CHARACTER.test(after)) return false;
-  if (char === ZWSP) return UNSPACED.test(before) && UNSPACED.test(after);
+  if (char === ZWSP) return UNSPACED.test(before) ? UNSPACED.test(after) || !LETTER_OR_DIGIT.test(after) : UNSPACED.test(after) && !LETTER_OR_DIGIT.test(before);
   if (char !== ZWJ && char !== ZWNJ) return false;
   if (VIRAMA.test(before)) return true;
   if (JOINING.some((script) => script.test(before) && script.test(after))) return isSparse(line, index);

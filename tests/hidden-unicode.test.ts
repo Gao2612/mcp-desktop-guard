@@ -161,3 +161,11 @@ test("AG-001 still reports isolates that are open, nested, empty, inside a word,
   const value = `"a": "${HEBREW} ${FSI}{{name}}${PDI}"`;
   for (const other of ["src/text.js", "SKILL.md", "locales/README.md", "src/he.json"]) assert.notEqual(at(value, other), undefined, other);
 });
+
+test("AG-001 knows zero-width spaces between a word of an unspaced script and punctuation", () => {
+  const lao = "\u0E95\u0EAD\u0E9A";
+  for (const line of [`"a": "${lao}${ZWSP})",`, `"a": "${lao}${ZWSP}, ${lao}"`, `"a": "\u1787\u17B6-${ZWSP}\u179A"`, `${lao}${ZWSP}`, `"\u0E01 ${ZWSP}\u0E02"`])
+    assert.equal(at(line, "src/i18n/lo.ts"), undefined, JSON.stringify(line));
+  for (const line of [`"${lao}${ZWSP}a"`, `"1${ZWSP}${lao}"`, `"${lao}${ZWSP}${ZWSP})"`, `"${lao}${ZWSP}${ZWNJ})"`, `"${lao}" (${ZWSP})`, `"${lao}" a${ZWSP}.`, `"${lao}${ZWSP}\u0438"`])
+    assert.notEqual(at(line, "src/i18n/lo.ts"), undefined, JSON.stringify(line));
+});
