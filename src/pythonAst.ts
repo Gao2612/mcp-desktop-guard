@@ -1,8 +1,9 @@
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import path from "node:path";
+import { PY_STORED_CODE } from "./pythonStoredCode.js";
 
 export interface PythonAstHit {
-  kind: "shell" | "open" | "eval" | "leak" | "remote-shell";
+  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "start" | "checked";
   line: number;
   column: number;
   detail: string;
@@ -14,15 +15,28 @@ export interface PythonAstHit {
   commands?: string[];
   /** The data comes from an HTTP response. */
   downloads?: boolean;
+  /**
+   * What the code does with files, as texts in which `⟦...⟧` stands for a part
+   * the source does not settle: the files it writes, `[from, to]` of a move,
+   * the command lines it starts, and the files whose hash it insists on.
+   */
+  texts?: string[];
   /** Environment variables a request carries (`*`: all of them), and the fixed start of its address. */
   variables?: string[];
   address?: string;
 }
 
+/** Exit code for a file that this Python cannot parse, such as one for Python 2. */
+const NOT_THIS_PYTHON = 3;
+
 const PY_AST_SCRIPT = `
 import ast, json, re, sys
 
-tree = ast.parse(sys.stdin.buffer.read())
+sys.setrecursionlimit(5000)
+try:
+    tree = ast.parse(sys.stdin.buffer.read())
+except (SyntaxError, ValueError):
+    sys.exit(${NOT_THIS_PYTHON})
 
 DECODERS = {
     "b64decode", "urlsafe_b64decode", "standard_b64decode", "b32decode", "b16decode", "b85decode", "a85decode",
@@ -466,7 +480,8 @@ def is_socket(value):
         value = value.func.value
     return dotted(value) == "socket:connection"
 
-hits = []
+${PY_STORED_CODE}
+hits = stored_steps()
 for node in nodes:
     if not isinstance(node, ast.Call):
         continue
@@ -552,13 +567,17 @@ function getPythonBin(): string | null {
 /**
  * Parses Python source via Python's built-in `ast` module when available.
  * Returns `undefined` if Python is unavailable or cannot parse the file, so callers fall back to
- * text heuristics instead of taking a file nobody could read for a clean one.
+ * text heuristics instead of taking a file nobody could read for a clean one. `onError` hears of
+ * files that parse and still could not be followed to the end.
  */
-export function inspectPythonAst(content: string): PythonAstHit[] | undefined {
+export function inspectPythonAst(content: string, onError?: () => void): PythonAstHit[] | undefined {
   const py = getPythonBin();
   if (!py) return undefined;
   const res = runPython(py, PY_AST_SCRIPT, content);
-  if (res.status !== 0 || !res.stdout) return undefined;
+  if (res.status !== 0 || !res.stdout) {
+    if (res.status !== NOT_THIS_PYTHON) onError?.();
+    return undefined;
+  }
   try {
     const parsed = JSON.parse(res.stdout) as PythonAstHit[];
     if (!Array.isArray(parsed)) return undefined;

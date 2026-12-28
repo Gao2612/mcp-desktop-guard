@@ -111,12 +111,16 @@ export function originOfText(ast: ts.SourceFile, expr: ts.Node, depth: number): 
       continue;
     }
     if (!ts.isCallExpression(node)) continue;
-    const callee = node.expression.getText(ast);
-    if (/(?:^|\.)atob$/.test(callee)) origin = "decoded";
-    else if (/(?:^|\.)Buffer\.from$/.test(callee) && node.arguments.slice(1).some((arg) => constantTexts(ast, arg)?.some((text) => /^(?:base64|base64url|hex)$/i.test(text))))
-      origin = "decoded";
-    else if (/(?:^|\.)String\.from(?:CharCode|CodePoint)$/.test(callee)) origin = "decoded";
-    else if (HTTP_CLIENT.test(resolveCallee(ast, node) ?? "")) origin = "downloaded";
+    origin = originOfCall(ast, node);
   }
   return origin;
+}
+
+/** Whether a call decodes text or fetches it. */
+export function originOfCall(ast: ts.SourceFile, call: ts.CallExpression): CodeRun["hidden"] {
+  const callee = call.expression.getText(ast);
+  if (/(?:^|\.)(?:atob|String\.from(?:CharCode|CodePoint))$/.test(callee)) return "decoded";
+  if (/(?:^|\.)Buffer\.from$/.test(callee) && call.arguments.slice(1).some((arg) => constantTexts(ast, arg)?.some((text) => /^(?:base64|base64url|hex)$/i.test(text))))
+    return "decoded";
+  return HTTP_CLIENT.test(resolveCallee(ast, call) ?? "") ? "downloaded" : undefined;
 }

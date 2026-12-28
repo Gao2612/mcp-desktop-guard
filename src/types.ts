@@ -50,6 +50,8 @@ export interface Finding {
   snippet: string;
   message: string;
   remediation: string;
+  /** Where the same code is once more, in a build for another module format. */
+  alsoAt?: { file: string; line: number }[];
 }
 
 export interface FileContext {
@@ -112,9 +114,10 @@ export interface SkippedFile {
   /**
    * `symlink`: points at code outside the target or in an excluded directory.
    * `too-complex`: nested too deeply for some rules; the others did run.
+   * `rule-failed`: a rule stopped with an error on it; the others did run.
    * `build-output`: a program in a build directory whose source is not in the target.
    */
-  reason: "symlink" | "too-large" | "unreadable" | "too-complex" | "build-output";
+  reason: "symlink" | "too-large" | "unreadable" | "too-complex" | "rule-failed" | "build-output";
   /** Source code (as opposed to data or docs) withholds the grade when skipped. */
   sourceCode: boolean;
 }

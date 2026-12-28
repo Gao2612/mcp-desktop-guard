@@ -222,7 +222,7 @@ function givenMember(expr: ts.Expression): { parameter: ts.Identifier; path: str
 
 type FunctionWithBody = ts.FunctionLikeDeclaration;
 /** One value a parameter can have, and the way from that value to what the name stands for. */
-interface Given {
+export interface Given {
   value: ts.Expression;
   path: string[];
 }
@@ -234,6 +234,9 @@ let ranInCircle = false;
 let parameterSteps = 0;
 /** Callers of callers fan out; a parameter that takes this many steps is not worth following. */
 const MAX_PARAMETER_STEPS = 5000;
+/** A function that calls itself with a part of what it was given adds a key each time round, so no question comes up twice. */
+const MAX_KEYS = 8;
+const MAX_OPEN_QUESTIONS = 60;
 
 /**
  * What a parameter stands for when this file itself hands a function over: as
@@ -248,7 +251,7 @@ function parameterOrigin(name: ts.Identifier, path: readonly string[], names: Re
   if (!known) parameterOrigins.set(ast, (known = new Map()));
   const key = [owner.pos, name.text, ...path].join(".");
   if (known.has(key)) return known.get(key);
-  if (asking.has(key)) {
+  if (asking.has(key) || path.length > MAX_KEYS || asking.size >= MAX_OPEN_QUESTIONS) {
     ranInCircle = true;
     return undefined;
   }
@@ -261,7 +264,7 @@ function parameterOrigin(name: ts.Identifier, path: readonly string[], names: Re
   try {
     let origin: string | undefined;
     for (const given of givenValues(owner, name.text)) {
-      if (++parameterSteps > MAX_PARAMETER_STEPS) break;
+      if (parameterSteps > MAX_PARAMETER_STEPS) break;
       origin = originAt(given.value, [...given.path, ...path], names);
       if (origin) break;
     }
@@ -279,6 +282,7 @@ function functionDeclaring(name: ts.Identifier): FunctionWithBody | undefined {
 
 /** What `value.a.b` stands for. */
 function originAt(value: ts.Expression, path: readonly string[], names: ReadonlyMap<string, string>): string | undefined {
+  if (++parameterSteps > MAX_PARAMETER_STEPS) return undefined;
   const inner = unwrap(value);
   if (ts.isIdentifier(inner)) {
     if (isParameterName(inner)) return parameterOrigin(inner, path, names);
@@ -323,6 +327,17 @@ function givenValues(owner: FunctionWithBody, name: string): Given[] {
   for (const { left, right } of writesOf(owner.getSourceFile()).get(name) ?? [])
     if (functionDeclaring(left) === owner && isParameterName(left)) values.push({ value: right, path: [] });
   return values;
+}
+
+/** What this file passes for a parameter, each with the keys that lead from there to the name. */
+export function valuesOfParameter(name: ts.Identifier): Given[] {
+  const owner = functionDeclaring(name);
+  return owner ? givenValues(owner, name.text) : [];
+}
+
+/** The class, object or function that `this` belongs to. */
+export function ownerOfThis(at: ts.Node): ts.Node | undefined {
+  return thisOwner(at)?.owner;
 }
 
 /** The keys that lead from a parameter to a name it declares, and the default at that name. */

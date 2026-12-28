@@ -69,8 +69,9 @@ function entryPoints(manifest: string): string[] {
   const pending: unknown[] = [parsed?.main, parsed?.module, parsed?.bin, parsed?.exports];
   for (let next = pending.pop(); pending.length > 0 || next !== undefined; next = pending.pop()) {
     if (typeof next === "string") entries.push(next);
-    else if (next && typeof next === "object")
-      pending.push(...Object.entries(next).filter(([key]) => key !== "types").map(([, value]) => value));
+    else if (next && typeof next === "object") {
+      for (const [key, value] of Object.entries(next)) if (key !== "types") pending.push(value);
+    }
   }
   return entries.filter((entry) => !entry.includes("*"));
 }

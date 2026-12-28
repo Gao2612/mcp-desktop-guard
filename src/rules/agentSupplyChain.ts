@@ -3,10 +3,13 @@ import {
   collectSocketShells,
   commandTexts,
   describeHostileCommand,
+  hiddenFileRuns,
+  hiddenRunsIn,
   installHookCommands,
   runsDownloadedCode
 } from "../hostileCommands.js";
 import { findHiddenCharacter, hasOnlyStrays, markHiddenCharacter } from "../hiddenUnicode.js";
+import { collectHiddenRuns, hiddenPythonRuns } from "../storedRunsInCode.js";
 import { AuditRule, FileContext, Finding } from "../types.js";
 
 function isAgentRuleOrSkillFile(relativePath: string): boolean {
@@ -142,10 +145,18 @@ export const agentSupplyChainRules: AuditRule[] = [
           : ctx.lines.map((text, line) => ({ line, text }));
       const findings: Finding[] = [];
       for (const { line, text } of commands) {
-        if (!runsDownloadedCode(text) && !/powershell(?:\.exe)?\s+[^"\n]{0,500}-(?:enc|encodedcommand)\b/i.test(text)) continue;
+        const isStored = ctx.language === "json" && hiddenRunsIn(text).length > 0;
+        if (!isStored && !runsDownloadedCode(text) && !/powershell(?:\.exe)?\s+[^"\n]{0,500}-(?:enc|encodedcommand)\b/i.test(text)) continue;
         if (findings.some((finding) => finding.line === line + 1)) continue;
         findings.push(
-          commandFinding(ctx, this, line, "Remote pipe-to-shell or encoded PowerShell command detected in agent hook/skill configuration.")
+          commandFinding(
+            ctx,
+            this,
+            line,
+            isStored
+              ? "Downloads or decodes a file and runs it, without anyone asking for it and without a check in between."
+              : "Remote pipe-to-shell or encoded PowerShell command detected in agent hook/skill configuration."
+          )
         );
       }
       return findings;
@@ -182,6 +193,9 @@ export const agentSupplyChainRules: AuditRule[] = [
         for (const call of collectSocketShells(ctx.ast))
           reasons.set(ctx.ast.getLineAndCharacterOfPosition(call.getStart(ctx.ast)).line, remoteShell);
       }
+      const covered = reportedAsHook(ctx);
+      for (const { line, how } of hiddenFileRuns(ctx))
+        if (how === "decoded" && !reasons.has(line) && !covered.has(line)) reasons.set(line, "runs a file it decodes first, which keeps the real code out of sight");
       return [...reasons].map(([line, reason]) => commandFinding(ctx, this, line, message(reason)));
     }
   },
@@ -194,21 +208,34 @@ export const agentSupplyChainRules: AuditRule[] = [
     standards: ["OWASP-ASI04"],
     languages: ["shell", "dockerfile", "yaml", "json", "javascript", "typescript", "python", "go"],
     description:
-      "Finds scripts, Dockerfiles, workflows and code that run a script straight from the network (`curl | sh`, `eval \"$(curl ...)\"`, `bash <(curl ...)`), so that whoever controls the address controls the machine.",
+      "Finds scripts, Dockerfiles, workflows and code that run a script straight from the network (`curl | sh`, `eval \"$(curl ...)\"`, `bash <(curl ...)`), or download it to a file and run that file with no checksum or signature in between, so that whoever controls the address controls the machine.",
     remediation: "Download a pinned version to a file, compare its checksum, and only then run it.",
     evaluate(ctx: FileContext): Finding[] {
       // Install hooks and agent configuration run without anyone asking for it: AG-003.
-      const reported = new Set(ctx.language === "json" ? agentSupplyChainRules[2].evaluate(ctx).map((finding) => finding.line - 1) : []);
+      const reported = reportedAsHook(ctx);
       const findings: Finding[] = [];
       for (const { line, text } of commandTexts(ctx)) {
         if (reported.has(line) || !runsDownloadedCode(text)) continue;
         reported.add(line);
         findings.push(commandFinding(ctx, this, line, "Runs a script straight from the network without checking what was downloaded."));
       }
+      const inCode = ctx.ast
+        ? collectHiddenRuns(ctx.ast).map(({ node, how }) => ({ line: ctx.ast!.getLineAndCharacterOfPosition(node.getStart(ctx.ast)).line, how }))
+        : hiddenPythonRuns(ctx.pythonAstHits ?? []);
+      for (const { line, how } of [...hiddenFileRuns(ctx), ...inCode]) {
+        if (reported.has(line) || how !== "downloaded") continue;
+        reported.add(line);
+        findings.push(commandFinding(ctx, this, line, "Runs a file that was downloaded before, without checking what was downloaded."));
+      }
       return findings;
     }
   }
 ];
+
+/** Lines of a configuration file that AG-003 reports. */
+function reportedAsHook(ctx: FileContext): Set<number> {
+  return new Set(ctx.language === "json" ? agentSupplyChainRules[2].evaluate(ctx).map((finding) => finding.line - 1) : []);
+}
 
 function commandFinding(ctx: FileContext, rule: Omit<AuditRule, "evaluate">, line: number, message: string): Finding {
   const source = ctx.lines[line] ?? "";
