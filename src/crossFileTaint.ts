@@ -283,11 +283,22 @@ function analyzeDirectExportedSinks(ctx: FileContext): ExportedSinkSummary[] {
 /**
  * Performs project-wide multi-hop cross-file taint analysis across JS/TS files
  * (supporting named, default, namespace ES imports and CommonJS require()).
+ * With `onError`, a file that cannot be followed is handed to it and the others go on.
  */
-export function runCrossFileTaintAnalysis(contexts: FileContext[]): Finding[] {
+export function runCrossFileTaintAnalysis(contexts: FileContext[], onError?: (file: string, error: unknown) => void): Finding[] {
   const jsTsContexts = contexts.filter((c) => (c.language === "javascript" || c.language === "typescript") && c.ast);
   if (jsTsContexts.length < 2) return [];
 
+  const eachFile = (step: (ctx: FileContext) => void): void => {
+    for (const ctx of jsTsContexts) {
+      try {
+        step(ctx);
+      } catch (error) {
+        if (!onError) throw error;
+        onError(ctx.relativePath, error);
+      }
+    }
+  };
   const byAbsPath = new Map<string, FileContext>();
   const summariesByFile = new Map<string, ExportedSinkSummary[]>();
   const importsByFile = new Map<string, Map<string, ImportedRef>>();
@@ -295,23 +306,24 @@ export function runCrossFileTaintAnalysis(contexts: FileContext[]): Finding[] {
   for (const ctx of jsTsContexts) {
     byAbsPath.set(ctx.filePath, ctx);
   }
-  for (const ctx of jsTsContexts) {
+  eachFile((ctx) => {
+    importsByFile.set(ctx.filePath, new Map());
     importsByFile.set(ctx.filePath, collectImports(ctx, byAbsPath));
     const direct = analyzeDirectExportedSinks(ctx);
     if (direct.length > 0) {
       summariesByFile.set(ctx.filePath, direct);
     }
-  }
+  });
 
   if (summariesByFile.size === 0) return [];
 
   // Multi-hop fixed-point propagation (up to 4 hops: A -> B -> C -> D)
   for (let hop = 0; hop < 3; hop++) {
     let changed = false;
-    for (const ctx of jsTsContexts) {
+    eachFile((ctx) => {
       const sf = ctx.ast!;
       const imports = importsByFile.get(ctx.filePath)!;
-      if (imports.size === 0) continue;
+      if (imports.size === 0) return;
 
       for (const { fnName, params, body } of collectExportedFunctions(ctx)) {
         const paramIndexByName = new Map<string, number>();
@@ -355,17 +367,17 @@ export function runCrossFileTaintAnalysis(contexts: FileContext[]): Finding[] {
           }
         });
       }
-    }
+    });
     if (!changed) break;
   }
 
   const findings: Finding[] = [];
   const seenKey = new Set<string>();
 
-  for (const ctx of jsTsContexts) {
+  eachFile((ctx) => {
     const sf = ctx.ast!;
     const imports = importsByFile.get(ctx.filePath)!;
-    if (imports.size === 0) continue;
+    if (imports.size === 0) return;
 
     visitAst(sf, (fnNode) => {
       if (
@@ -436,7 +448,7 @@ export function runCrossFileTaintAnalysis(contexts: FileContext[]): Finding[] {
         }
       });
     });
-  }
+  });
 
   return findings;
 }

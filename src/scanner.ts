@@ -310,6 +310,11 @@ export function scanDirectory(options: ScanOptions): ScanResult {
   const minRank = options.minSeverity ? SEVERITY_RANK[options.minSeverity] : 0;
   const findings: Finding[] = [];
   const fileContexts: FileContext[] = [];
+  /** Files that some rule could not get through. They withhold the grade; what the other rules found stays. */
+  const failures = new Map<string, SkippedFile["reason"]>();
+  const failed = (file: string, error?: unknown): void => {
+    if (!failures.has(file)) failures.set(file, error === undefined || error instanceof RangeError ? "too-complex" : "rule-failed");
+  };
 
   for (const filePath of files) {
     const language = languageOf(filePath);
@@ -333,56 +338,43 @@ export function scanDirectory(options: ScanOptions): ScanResult {
       continue;
     }
 
-    const ast =
-      language === "javascript" || language === "typescript"
-        ? parseJsTsAst(filePath, content)
-        : undefined;
-    let tooComplex = ast === undefined && (language === "javascript" || language === "typescript");
-    const pythonAstHits = language === "python" ? inspectPythonAst(content) : undefined;
-
-    const ctx: FileContext = {
-      filePath,
-      relativePath,
-      language,
-      content,
-      lines: splitLines(content, language),
-      ast,
-      pythonAstHits
-    };
+    // One file or rule that fails must not take the results of all others with it.
+    let ctx: FileContext;
+    try {
+      const isScript = language === "javascript" || language === "typescript";
+      const ast = isScript ? parseJsTsAst(filePath, content) : undefined;
+      if (isScript && !ast) failed(relativePath);
+      const pythonAstHits = language === "python" ? inspectPythonAst(content, () => failed(relativePath)) : undefined;
+      ctx = { filePath, relativePath, language, content, lines: splitLines(content, language), ast, pythonAstHits };
+    } catch (error) {
+      failed(relativePath, error);
+      continue;
+    }
     fileContexts.push(ctx);
 
     for (const rule of activeRules) {
       if (!rule.languages.includes(language)) continue;
       if (SEVERITY_RANK[rule.severity] < minRank) continue;
-      let matches: Finding[];
       try {
-        matches = rule.evaluate(ctx);
+        for (const finding of rule.evaluate(ctx))
+          if (SEVERITY_RANK[finding.severity] >= minRank) findings.push(discloseHiddenCode(finding, ctx.lines[finding.line - 1]));
       } catch (error) {
-        if (!(error instanceof RangeError)) throw error;
-        tooComplex = true;
-        continue;
+        failed(relativePath, error);
       }
-      findings.push(
-        ...matches
-          .filter((f) => SEVERITY_RANK[f.severity] >= minRank)
-          .map((f) => discloseHiddenCode(f, ctx.lines[f.line - 1]))
-      );
     }
-    if (tooComplex) skippedFiles.push({ file: relativePath, reason: "too-complex", sourceCode: true });
   }
 
-  if (stat.isDirectory())
-    skippedFiles.push(
-      ...findUnreadBuilds({
-        rootDir: targetDir,
-        files: fileContexts,
-        skippedDirs: skippedBuildDirs,
-        isSource: (language) => language !== null && SOURCE_LANGUAGES.has(language),
-        languageOf,
-        isPassedOver: isExcludedByDefault,
-        isExcluded: (relative) => relative.split("/").some((name, i, names) => isExcludedByCaller(names.slice(0, i + 1).join("/"), name, extraExcludes))
-      })
-    );
+  if (stat.isDirectory()) {
+    const isSource = (language: SupportedLanguage | null) => language !== null && SOURCE_LANGUAGES.has(language);
+    const isExcluded = (relative: string) =>
+      relative.split("/").some((name, i, names) => isExcludedByCaller(names.slice(0, i + 1).join("/"), name, extraExcludes));
+    try {
+      const builds = findUnreadBuilds({ rootDir: targetDir, files: fileContexts, skippedDirs: skippedBuildDirs, isSource, languageOf, isPassedOver: isExcludedByDefault, isExcluded });
+      for (const build of builds) skippedFiles.push(build);
+    } catch (error) {
+      failed(".", error);
+    }
+  }
 
   // Project-wide cross-file taint pass (TAINT-003)
   const allowTaint003 =
@@ -390,11 +382,10 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     (!options.ruleIds || options.ruleIds.length === 0 || options.ruleIds.includes("TAINT-003"));
   if (allowTaint003) {
     const linesByFile = new Map(fileContexts.map((ctx) => [ctx.relativePath, ctx.lines]));
-    const crossFindings = runCrossFileTaintAnalysis(fileContexts)
-      .filter((f) => SEVERITY_RANK[f.severity] >= minRank)
-      .map((f) => discloseHiddenCode(f, linesByFile.get(f.file)?.[f.line - 1]));
-    findings.push(...crossFindings);
+    for (const finding of runCrossFileTaintAnalysis(fileContexts, failed))
+      if (SEVERITY_RANK[finding.severity] >= minRank) findings.push(discloseHiddenCode(finding, linesByFile.get(finding.file)?.[finding.line - 1]));
   }
+  for (const [file, reason] of failures) skippedFiles.push({ file, reason, sourceCode: true });
 
   findings.sort((a, b) => {
     const sevDiff = SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity];
