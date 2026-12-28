@@ -47,7 +47,8 @@ export function collectDisguisedEvaluation(ast: ts.SourceFile): CodeRun[] {
     const isCompile = ts.isPropertyAccessExpression(callee) && /\b_compile(?:\.(?:call|apply))?$/.test(callee.getText(ast));
     const target = ts.isCallExpression(node) ? resolveCallee(ast, node) : `${callee.getText(ast)}`;
     if (!isTimer && !isCompile && !VM.test(target ?? "")) return;
-    const hidden = args.map((arg) => originOfText(ast, arg, 0)).find(Boolean);
+    // Only the first argument of a timer runs; the others are the delay and what the function is given.
+    const hidden = (isTimer ? args.slice(0, 1) : args).map((arg) => originOfText(ast, arg, 0)).find(Boolean);
     if (hidden) found.push({ node, hidden });
   });
   return found;
