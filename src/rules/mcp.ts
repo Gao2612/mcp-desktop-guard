@@ -6,6 +6,7 @@ import { isDemoVisitorText } from "../demoData.js";
 import { collectUncheckedRequests } from "../outboundRequests.js";
 import { isPinnedManifestRequest } from "../pinnedDownload.js";
 import { looksUpState } from "../oauthState.js";
+import { isPlaceholderKey } from "../placeholderKey.js";
 import { isSettledCommand } from "../settledCommand.js";
 import { collectShellCalls, hasVariableCommand } from "../shellCalls.js";
 import { collectDisguisedEvaluation } from "../dynamicCode.js";
@@ -15,6 +16,9 @@ import { isLocalBind } from "../localExposure.js";
 import { collectSecretLeaks, describeLeak } from "../secretLeaks.js";
 import { AuditRule, Finding } from "../types.js";
 import { collectLineMatches } from "./electron.js";
+
+/** Not `task-...`, whose `sk-` belongs to a word. */
+const KEY_LITERAL = /(?<![A-Za-z0-9])(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-(?:proj-)?[A-Za-z0-9_-]{24,}|ghp_[A-Za-z0-9]{20,})/;
 
 export const mcpRules: AuditRule[] = [
   {
@@ -293,9 +297,9 @@ export const mcpRules: AuditRule[] = [
       const keyFindings = collectLineMatches(
         ctx,
         this,
-        /(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-(?:proj-)?[A-Za-z0-9_-]{24,}|ghp_[A-Za-z0-9]{20,})/,
+        KEY_LITERAL,
         "Potential hardcoded API key or token literal detected in source code.",
-        undefined,
+        (line) => [...line.matchAll(new RegExp(KEY_LITERAL, "g"))].some(([key]) => !isPlaceholderKey(key)),
         { allowPureLiteralLines: true }
       );
       const logFindings = collectLineMatches(
