@@ -222,7 +222,7 @@ function givenMember(expr: ts.Expression): { parameter: ts.Identifier; path: str
 
 type FunctionWithBody = ts.FunctionLikeDeclaration;
 /** One value a parameter can have, and the way from that value to what the name stands for. */
-interface Given {
+export interface Given {
   value: ts.Expression;
   path: string[];
 }
@@ -323,6 +323,17 @@ function givenValues(owner: FunctionWithBody, name: string): Given[] {
   for (const { left, right } of writesOf(owner.getSourceFile()).get(name) ?? [])
     if (functionDeclaring(left) === owner && isParameterName(left)) values.push({ value: right, path: [] });
   return values;
+}
+
+/** What this file passes for a parameter, each with the keys that lead from there to the name. */
+export function valuesOfParameter(name: ts.Identifier): Given[] {
+  const owner = functionDeclaring(name);
+  return owner ? givenValues(owner, name.text) : [];
+}
+
+/** The class, object or function that `this` belongs to. */
+export function ownerOfThis(at: ts.Node): ts.Node | undefined {
+  return thisOwner(at)?.owner;
 }
 
 /** The keys that lead from a parameter to a name it declares, and the default at that name. */

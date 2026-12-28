@@ -207,7 +207,7 @@ function isRewritten(ast: ts.SourceFile, owner: ts.Node, name: string): boolean 
 const writtenByFile = new WeakMap<ts.SourceFile, Set<string>>();
 
 /** Names that are given a new value after they are declared, anywhere in the file. */
-function writtenNames(ast: ts.SourceFile): Set<string> {
+export function writtenNames(ast: ts.SourceFile): Set<string> {
   let known = writtenByFile.get(ast);
   if (!known) {
     const found = new Set<string>();
@@ -220,7 +220,7 @@ function writtenNames(ast: ts.SourceFile): Set<string> {
 const mentionsByFile = new WeakMap<ts.SourceFile, Map<string, ts.Identifier[]>>();
 
 /** Every place a name is written. */
-function mentions(ast: ts.SourceFile, name: string): ts.Identifier[] {
+export function mentions(ast: ts.SourceFile, name: string): ts.Identifier[] {
   let known = mentionsByFile.get(ast);
   if (!known) {
     known = new Map();
@@ -271,7 +271,7 @@ function isDeclaration(node: ts.Node): boolean {
   );
 }
 
-function functionNamed(ast: ts.SourceFile, name: ts.Identifier): ts.FunctionDeclaration | undefined {
+export function functionNamed(ast: ts.SourceFile, name: ts.Identifier): ts.FunctionDeclaration | undefined {
   return declaredFunctions(ast).get(name.text) ?? undefined;
 }
 

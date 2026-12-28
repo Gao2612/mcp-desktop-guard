@@ -14,11 +14,14 @@ import { evaluatesInertCode, usesFixedPaths } from "../fixedInputs.js";
 import { listensOnLocalSocket } from "../ipcListen.js";
 import { isLocalBind } from "../localExposure.js";
 import { collectSecretLeaks, describeLeak } from "../secretLeaks.js";
+import { collectHiddenRuns, hiddenPythonRuns } from "../storedRunsInCode.js";
 import { AuditRule, Finding } from "../types.js";
 import { collectLineMatches } from "./electron.js";
 
 /** Not `task-...`, whose `sk-` belongs to a word. */
 const KEY_LITERAL = /(?<![A-Za-z0-9])(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-(?:proj-)?[A-Za-z0-9_-]{24,}|ghp_[A-Za-z0-9]{20,})/;
+
+const DECODED_FILE = "Runs a file that it wrote with text it decodes at runtime, which keeps the real code out of the source; decode and read it before trusting this file.";
 
 export const mcpRules: AuditRule[] = [
   {
@@ -343,27 +346,31 @@ export const mcpRules: AuditRule[] = [
     evaluate(ctx) {
       if (ctx.language === "python") {
         if (ctx.pythonAstHits !== undefined) {
-          return ctx.pythonAstHits
-            .filter((h) => h.kind === "eval")
-            .map((h) => ({
-              ruleId: this.id,
-              title: this.title,
-              category: this.category,
-              severity: this.severity,
-              confidence: "high",
-              cwe: this.cwe,
-              standards: this.standards,
-              file: ctx.relativePath,
-              line: h.line,
-              column: h.column,
-              snippet: (ctx.lines[h.line - 1] ?? "").trim().slice(0, 180),
-              message: h.decoder
+          const evaluated = ctx.pythonAstHits.filter((h) => h.kind === "eval").map((h) => ({ ...h, isFile: false }));
+          const files = hiddenPythonRuns(ctx.pythonAstHits)
+            .filter(({ how, line }) => how === "decoded" && !evaluated.some((h) => h.line === line + 1))
+            .map(({ line }) => ({ line: line + 1, column: (ctx.lines[line] ?? "").search(/\S|$/) + 1, detail: "", decoder: undefined, downloads: false, isFile: true }));
+          return [...evaluated, ...files].map((h) => ({
+            ruleId: this.id,
+            title: this.title,
+            category: this.category,
+            severity: this.severity,
+            confidence: "high",
+            cwe: this.cwe,
+            standards: this.standards,
+            file: ctx.relativePath,
+            line: h.line,
+            column: h.column,
+            snippet: (ctx.lines[h.line - 1] ?? "").trim().slice(0, 180),
+            message: h.isFile
+              ? DECODED_FILE
+              : h.decoder
                 ? `Python AST detected ${h.detail} running code it decodes at runtime (\`${h.decoder}\`), which keeps the real code out of the source; decode and read it before trusting this file.`
                 : h.downloads
                   ? `Python AST detected ${h.detail} on downloaded data, which lets whoever controls the address run code here; use JSON instead.`
                   : `Python AST detected ${h.detail}; use \`ast.literal_eval()\` or explicit dispatch maps instead.`,
-              remediation: this.remediation
-            }));
+            remediation: this.remediation
+          }));
         }
         return collectLineMatches(
           ctx,
@@ -405,6 +412,7 @@ export const mcpRules: AuditRule[] = [
             : "Reaches `eval` or `Function` under another name, so that a search for either misses it."
         )
       );
+      for (const { node, how } of collectHiddenRuns(ctx.ast)) if (how === "decoded") disguised.push(createAstFinding(ctx, this, node, DECODED_FILE));
       const lines = new Set(written.map((finding) => finding.line));
       return [...written, ...disguised.filter((finding) => !lines.has(finding.line) && lines.add(finding.line))];
     }

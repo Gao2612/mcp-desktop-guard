@@ -6,6 +6,7 @@ import { toStrictJson } from "./json5.js";
 import { isObject, parseJsonObject, splitLines } from "./readSource.js";
 import { describeLeak } from "./secretLeaks.js";
 import { collectShellCalls } from "./shellCalls.js";
+import { Hidden, storedRuns } from "./storedCode.js";
 import { FileContext } from "./types.js";
 
 const SHELL = String.raw`(?:sudo\s+(?:-\w+\s+){0,3})?(?:\/usr\/bin\/env\s+)?(?:\/\S{0,40}\/)?(?:ba|z|da|k|a)?sh(?:\.exe)?`;
@@ -143,6 +144,16 @@ export function commandTexts(ctx: FileContext): CommandText[] {
 }
 
 function scriptCommands(lines: string[]): CommandText[] {
+  return joinedLines(lines).map(({ line, text }) => ({
+    line,
+    text: /^\s*(?:-\s+(?:run:\s*)?|RUN\s+)?(?:echo|printf|print|log\w*|info|warn\w*|die|error|usage|fail)\s/.test(text)
+      ? text.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '""')
+      : text
+  }));
+}
+
+/** The lines of a script without its comments; a command that goes on over several lines is one. */
+function joinedLines(lines: string[]): CommandText[] {
   const commands: CommandText[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = i;
@@ -150,13 +161,39 @@ function scriptCommands(lines: string[]): CommandText[] {
     const pieces = [lines[i]];
     // A backslash at the end of a line continues the command.
     while (lines[i].trimEnd().endsWith("\\") && i + 1 < lines.length && pieces.length < 500) pieces.push(lines[++i]);
-    let text = pieces.map((piece, at) => (at < pieces.length - 1 ? `${piece.trimEnd().slice(0, -1)} ` : piece)).join("");
-    if (/^\s*(?:-\s+(?:run:\s*)?|RUN\s+)?(?:echo|printf|print|log\w*|info|warn\w*|die|error|usage|fail)\s/.test(text))
-      text = text.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '""');
-    commands.push({ line, text });
+    commands.push({ line, text: pieces.map((piece, at) => (at < pieces.length - 1 ? `${piece.trimEnd().slice(0, -1)} ` : piece)).join("") });
   }
   return commands;
 }
+
+const STORES = /\b(?:curl|wget|iwr|irm|invoke-(?:webrequest|restmethod)|base64|base32|xxd|openssl)\b|^\s*ADD\s/im;
+
+/** Lines that run a file which these commands downloaded or decoded before, unchecked. In code that is storedRunsInCode.ts. */
+export function hiddenFileRuns(ctx: FileContext): { line: number; how: Hidden }[] {
+  if (!STORES.test(ctx.content)) return [];
+  switch (ctx.language) {
+    case "shell":
+    case "dockerfile":
+    case "yaml": {
+      const commands = joinedLines(ctx.lines);
+      // Docker and hosted runners stop at the first command that fails; a script has to ask for it.
+      const stops = ctx.language !== "shell" || /^\s*set\s+(?:-\w+\s+)*(?:-\w*e|-o\s+errexit)|^#!.*\s-\w*e/m.test(ctx.content);
+      return storedRuns(commands.map(({ text }) => text), stops).map(({ at, how }) => ({ line: commands[at].line, how }));
+    }
+    case "json":
+      return ctx.lines.flatMap((source, line) =>
+        STORES.test(source) ? [...source.matchAll(/"((?:[^"\\]|\\.)*)"/g)].flatMap(([, text]) => hiddenRunsIn(text.replace(/\\(["\\/])/g, "$1")).map((how) => ({ line, how }))) : []
+      );
+    default:
+      return [];
+  }
+}
+
+/** The same within one command line. */
+export function hiddenRunsIn(text: string): Hidden[] {
+  return STORES.test(text) ? storedRuns([text], false).map(({ how }) => how) : [];
+}
+
 
 function jsonCommands(ctx: FileContext): CommandText[] {
   if (/\.json5$/i.test(ctx.relativePath)) return jsonCommands(asStrictJson(ctx));

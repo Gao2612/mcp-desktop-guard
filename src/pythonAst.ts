@@ -1,8 +1,9 @@
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import path from "node:path";
+import { PY_STORED_CODE } from "./pythonStoredCode.js";
 
 export interface PythonAstHit {
-  kind: "shell" | "open" | "eval" | "leak" | "remote-shell";
+  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "start" | "checked";
   line: number;
   column: number;
   detail: string;
@@ -14,6 +15,12 @@ export interface PythonAstHit {
   commands?: string[];
   /** The data comes from an HTTP response. */
   downloads?: boolean;
+  /**
+   * What the code does with files, as texts in which `⟦...⟧` stands for a part
+   * the source does not settle: the files it writes, `[from, to]` of a move,
+   * the command lines it starts, and the files whose hash it insists on.
+   */
+  texts?: string[];
   /** Environment variables a request carries (`*`: all of them), and the fixed start of its address. */
   variables?: string[];
   address?: string;
@@ -466,7 +473,8 @@ def is_socket(value):
         value = value.func.value
     return dotted(value) == "socket:connection"
 
-hits = []
+${PY_STORED_CODE}
+hits = stored_steps()
 for node in nodes:
     if not isinstance(node, ast.Call):
         continue

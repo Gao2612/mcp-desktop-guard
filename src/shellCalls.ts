@@ -14,8 +14,8 @@ export interface ShellCall {
   explicit: boolean;
 }
 
-const EXEC = /^(?:(?:child_process|child-process-promise|shelljs)\.exec(?:Sync|Async)?|unresolved\.(?:(?:child_process|childProcess|cp)\.)?exec|unresolved\.(?:.*\.)?execSync)$/;
-const SPAWN = /^(?:(?:child_process|child-process-promise|cross-spawn|unresolved)\.(?:.*\.)?(?:spawn|execFile)(?:Sync)?|cross-spawn)$/;
+export const EXEC = /^(?:(?:child_process|child-process-promise|shelljs)\.exec(?:Sync|Async)?|unresolved\.(?:(?:child_process|childProcess|cp)\.)?exec|unresolved\.(?:.*\.)?execSync)$/;
+export const SPAWN = /^(?:(?:child_process|child-process-promise|cross-spawn|unresolved)\.(?:.*\.)?(?:spawn|execFile)(?:Sync)?|cross-spawn)$/;
 const INTERPRETER = /^(?:.*[\\/])?(?:(?:ba|z|da|k|a)?sh|cmd|powershell|pwsh)(?:\.exe)?$/i;
 /** The next argument is a program for the interpreter, as in `-c`, `-lc`, `/c` and `-Command`. */
 const PROGRAM_FLAG = /^(?:-\w*c|\/[ck]|-command)$/i;
