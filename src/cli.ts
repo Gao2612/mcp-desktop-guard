@@ -4,6 +4,7 @@ import path from "node:path";
 import { generateAutofixDiff } from "./autofix.js";
 import { filterBaselineFindings } from "./baseline.js";
 import { loadCustomRules } from "./customRules.js";
+import { EXCLUDE_TESTS_PATTERNS } from "./excludeTests.js";
 import { triageFindingsWithLlm } from "./llmTriage.js";
 import { verifyOrPinLiveMcpCommand, verifyOrPinLiveMcpUrl } from "./mcpLivePin.js";
 import { McpPinReport, verifyOrPinMcpTools } from "./mcpPin.js";
@@ -175,27 +176,7 @@ async function main(): Promise<void> {
     } else if (arg === "--exclude") {
       exclude.push(valueOf(arg, args[++i]));
     } else if (arg === "--exclude-tests") {
-      exclude.push(
-        "test",
-        "tests",
-        "__tests__",
-        "spec",
-        "fixtures",
-        "__fixtures__",
-        "playground",
-        "scripts",
-        "evals",
-        "examples",
-        "example",
-        "e2e",
-        "*-tests",
-        "*-tester",
-        "test_*.py",
-        "*_test.py",
-        "*.test.*",
-        "*.spec.*",
-        "*_test.go"
-      );
+      exclude.push(...EXCLUDE_TESTS_PATTERNS);
     } else if (arg === "--use-ignore-file") {
       useIgnoreFile = true;
     } else if (arg === "--min-severity") {

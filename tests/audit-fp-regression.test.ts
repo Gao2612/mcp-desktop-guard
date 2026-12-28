@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { EXCLUDE_TESTS_PATTERNS } from "../src/excludeTests.js";
 import { scanDirectory } from "../src/scanner.js";
 
 /**
@@ -420,6 +421,42 @@ test("--exclude-tests patterns skip harness/tester packages and python tests", (
       exclude: ["examples", "example", "e2e", "*-tests", "*-tester", "test_*.py", "*_test.py"]
     });
     assert.deepEqual(result.findings.map((f) => f.file), ["src/d.ts"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Audit rounds 13-14: operator-run benchmark/spike/eval trees (eval
+ * harnesses spawning fixed tools, throwaway probes) produced only
+ * false positives under --exclude-tests because the shared pattern list
+ * covered tests/fixtures/examples but not these non-production dirs.
+ */
+test("--exclude-tests patterns skip benchmark, spike and eval trees", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mdg-excl3-"));
+  try {
+    for (const name of [
+      "benchmarks/run.ts",
+      "benchmark/run.ts",
+      "spikes/probe.ts",
+      "eval/run.ts",
+      "evals/run.ts",
+      "playground/run.ts",
+      "src/server.ts"
+    ]) {
+      const full = path.join(dir, name);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, "eval(x);\n", "utf8");
+    }
+    const result = scanDirectory({
+      targetDir: dir,
+      ruleIds: ["MCP-005"],
+      exclude: [...EXCLUDE_TESTS_PATTERNS]
+    });
+    assert.deepEqual(
+      result.findings.map((f) => f.file),
+      ["src/server.ts"]
+    );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
