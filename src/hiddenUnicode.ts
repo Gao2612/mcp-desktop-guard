@@ -49,12 +49,46 @@ function isStray(line: string, index: number): boolean {
 }
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 
+const ISOLATED = /[\u2066-\u2068]([^\u200B\u202A-\u202E\u2066-\u2069]{1,200})\u2069/g;
+const LETTER_OR_DIGIT = /^[\p{L}\p{M}\p{N}_]$/u;
+const RIGHT_TO_LEFT = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}]/u;
+/** What ends a string or starts and ends a comment. A URL is neither. */
+const DELIMITER = /["`\\]|(?<![\p{L}\p{M}])'|'(?![\p{L}\p{M}])|(?<!:)\/\/|\/\*|\*\//u;
+
+/**
+ * Where a translation wraps a value in an isolate (U+2066 to U+2068, closed by
+ * U+2069), as `{{name}}` in a Hebrew sentence. Such a pair shows its text in
+ * place and in one piece. An open or nested one, or one that splits a word or
+ * reaches past a string, does not count.
+ */
+function isolatedValues(line: string, relativePath: string): Set<number> {
+  const known = new Set<number>();
+  if (!TRANSLATIONS.test(relativePath)) return known;
+  for (const { index, 0: whole, 1: text } of line.matchAll(ISOLATED)) {
+    const end = index + whole.length;
+    const before = lastCharacter(line.slice(Math.max(0, index - 2), index));
+    const after = firstCharacter(line.slice(end, end + 2));
+    if (!/[\p{L}\p{N}]/u.test(text) || DELIMITER.test(text) || HIDDEN_CHARACTER.test(before) || HIDDEN_CHARACTER.test(after)) continue;
+    if (isOneWord(before, firstCharacter(text)) || isOneWord(lastCharacter(text), after)) continue;
+    // From right to left, Latin text and brackets would show in another order than they are written in.
+    if (whole[0] === "\u2067" && (!RIGHT_TO_LEFT.test(text) || /\p{Script=Latin}/u.test(text))) continue;
+    known.add(index).add(end - 1);
+  }
+  return known;
+}
+
+/** Two letters that belong together; a Hebrew or Arabic prefix is written straight onto a Latin name. */
+function isOneWord(left: string, right: string): boolean {
+  return LETTER_OR_DIGIT.test(left) && LETTER_OR_DIGIT.test(right) && RIGHT_TO_LEFT.test(left) === RIGHT_TO_LEFT.test(right);
+}
+
 /** Where a line first holds an invisible character that its spelling does not call for. */
 export function findHiddenCharacter(line: string, relativePath: string, allowStrays = false): { index: number; codePoint: number } | undefined {
   const matches = [...line.matchAll(HIDDEN)];
   if (matches.length === 0) return undefined;
+  const isolated = isolatedValues(line, relativePath);
   for (const { index } of matches) {
-    if (isSpelling(line, index, relativePath) || isInPattern(line, index, matches.length) || (allowStrays && isStray(line, index))) continue;
+    if (isolated.has(index) || isSpelling(line, index, relativePath) || isInPattern(line, index, matches.length) || (allowStrays && isStray(line, index))) continue;
     return { index, codePoint: line.codePointAt(index)! };
   }
   return undefined;
