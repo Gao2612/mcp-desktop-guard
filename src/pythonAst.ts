@@ -171,6 +171,15 @@ bound_otherwise |= {
     for field in ("name", "rest") if isinstance(getattr(node, field, None), str)
 }
 
+# Names that stand for something else somewhere in the file, so that "os" or "int" need not be the usual one.
+rebound = bound_otherwise | set(functions) | {name for _, name in assigned} | {name for names in all_parameters.values() for name in names}
+
+def is_usual(node):
+    """Whether the leftmost name of os.getpid or sys.platform is the module that was imported, or a builtin."""
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return isinstance(node, ast.Name) and node.id not in rebound
+
 def decoder_in(value, follow=True):
     """Name of a decoding call inside an expression, looking one assignment back."""
     for sub in ast.walk(value):
@@ -222,11 +231,11 @@ def settled_texts(value):
         return None if None in choices else choices[0] + choices[1]
     if isinstance(value, ast.Call):
         name = dotted(value.func)
-        if name in ("int", "len", "float") and getattr(value.func, "id", None) == name and (scope_of.get(id(value)), name) not in assigned and name not in functions:
+        if name in ("int", "len", "float") and getattr(value.func, "id", None) == name and is_usual(value.func):
             return ["0"]
-        return [MACHINE_CALLS[name]] if name in MACHINE_CALLS and not value.args else None
+        return [MACHINE_CALLS[name]] if name in MACHINE_CALLS and not value.args and is_usual(value.func) else None
     if isinstance(value, ast.Attribute):
-        return [MACHINE_FACTS[dotted(value)]] if dotted(value) in MACHINE_FACTS else None
+        return [MACHINE_FACTS[dotted(value)]] if dotted(value) in MACHINE_FACTS and is_usual(value) else None
     if not isinstance(value, ast.Name) or not is_settled(value) or value.id in visiting or not is_plainly_bound(value.id):
         return None
     # Another module can give a name at the top of this one a new value; a loop sets its own each time round.

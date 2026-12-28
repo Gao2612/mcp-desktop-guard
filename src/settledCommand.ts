@@ -4,7 +4,7 @@ import ts from "typescript";
 import { visitAst } from "./ast.js";
 import { parsedCleanly } from "./astQueries.js";
 import { constantTexts, isSelfContainedCommand } from "./constantCommand.js";
-import { lookupBinding, resolveCallee, resolveName, unwrap } from "./moduleCalls.js";
+import { blockDeclaring, isWriteTarget, lookupBinding, resolveCallee, resolveName, unwrap } from "./moduleCalls.js";
 
 /**
  * What a command can say when nobody outside the program has a say in it:
@@ -85,7 +85,7 @@ function settledTexts(ast: ts.SourceFile, expr: ts.Expression, depth: number): T
   }
   if (ts.isCallExpression(inner)) return callTexts(ast, inner, again);
   if (ts.isPropertyAccessExpression(inner)) {
-    const fact = MACHINE_FACTS.get(resolveName(ast, inner) ?? "");
+    const fact = isLoopVariable(inner) ? undefined : MACHINE_FACTS.get(resolveName(ast, inner) ?? "");
     return fact !== undefined ? [fact] : packageField(ast, inner);
   }
   return ts.isIdentifier(inner) ? nameTexts(ast, inner, again) : undefined;
@@ -98,10 +98,17 @@ function callTexts(ast: ts.SourceFile, call: ts.CallExpression, again: (next: ts
   const written = callee.getText(ast);
   if (NUMBER_CALL.test(written) && isGlobal(callee)) return [NUMBER];
   if (written === "String" && isGlobal(callee) && call.arguments.length === 1) return again(call.arguments[0]);
-  const fact = MACHINE_CALLS.get(resolveCallee(ast, call) ?? "");
+  const fact = isLoopVariable(callee) ? undefined : MACHINE_CALLS.get(resolveCallee(ast, call) ?? "");
   if (fact !== undefined) return call.arguments.length === 0 ? [fact] : undefined;
   const made = ts.isIdentifier(callee) ? functionNamed(ast, callee) : undefined;
   return made && either(returnedValues(made).map((value) => (value === undefined ? undefined : isNothing(value) ? [] : again(value))));
+}
+
+/** `os.platform` where `os` is what a loop or a `catch` hands out. */
+function isLoopVariable(expr: ts.Expression): boolean {
+  let root = expr;
+  while (ts.isPropertyAccessExpression(root)) root = unwrap(root.expression);
+  return ts.isIdentifier(root) && blockDeclaring(root) !== undefined;
 }
 
 function isGlobal(callee: ts.Expression): boolean {
@@ -130,37 +137,13 @@ function isConstList(node: ts.Node | undefined): node is ts.VariableDeclarationL
   return node !== undefined && ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.Const) !== 0;
 }
 
-/** The loop, `catch` or `switch` that gives a name its meaning, unless something closer to the name does. */
-function blockDeclaring(name: ts.Identifier): ts.Node | undefined {
-  const names = (list: ts.Node | undefined) =>
-    list !== undefined && ts.isVariableDeclarationList(list) && list.declarations.some((declaration) => bindsName(declaration.name, name.text));
-  const declares = (node: ts.Node): boolean => {
-    if (ts.isForOfStatement(node) || ts.isForInStatement(node) || ts.isForStatement(node)) return names(node.initializer);
-    if (ts.isCatchClause(node)) return node.variableDeclaration !== undefined && bindsName(node.variableDeclaration.name, name.text);
-    if (ts.isCaseBlock(node))
-      return node.clauses.some((clause) => clause.statements.some((statement) => ts.isVariableStatement(statement) && names(statement.declarationList)));
-    return false;
-  };
-  for (let at: ts.Node = name.parent; at; at = at.parent) {
-    if (declares(at)) return at;
-    if (ts.isFunctionLike(at) && at.parameters.some((parameter) => bindsName(parameter.name, name.text))) return undefined;
-    if (ts.isBlock(at) && at.statements.some((statement) => ts.isVariableStatement(statement) && names(statement.declarationList))) return undefined;
-  }
-  return undefined;
-}
-
-function bindsName(binding: ts.BindingName, name: string): boolean {
-  if (ts.isIdentifier(binding)) return binding.text === name;
-  return binding.elements.some((element) => ts.isBindingElement(element) && bindsName(element.name, name));
-}
-
 /** A parameter of a callback over a written list, or of a function that only this file calls. */
 function parameterTexts(ast: ts.SourceFile, name: ts.Identifier, again: (next: ts.Expression) => Texts): Texts {
   let owner: ts.Node | undefined = name.parent;
   const declares = (node: ts.Node) =>
     ts.isFunctionLike(node) && node.parameters.some((parameter) => ts.isIdentifier(parameter.name) && parameter.name.text === name.text);
   while (owner && !declares(owner)) owner = owner.parent;
-  if (!owner || !ts.isFunctionLike(owner) || isAssigned(ast, name.text)) return undefined;
+  if (!owner || !ts.isFunctionLike(owner) || isRewritten(ast, owner, name.text)) return undefined;
   const at = owner.parameters.findIndex((parameter) => ts.isIdentifier(parameter.name) && parameter.name.text === name.text);
   const { initializer, dotDotDotToken } = owner.parameters[at];
   if (dotDotDotToken) return undefined;
@@ -211,18 +194,27 @@ function isOnlyIterated(ast: ts.SourceFile, name: string): boolean {
     const read = parent.name.text;
     // Callbacks also get the list itself, as their third argument.
     if (ENTRY_CALLBACK.test(read)) return ts.isCallExpression(parent.parent) && parent.parent.arguments.every((arg) => ts.isArrowFunction(arg) && arg.parameters.length < 3);
-    return /^(?:join|includes|indexOf)$/.test(read) || (read === "length" && !(ts.isBinaryExpression(parent.parent) && parent.parent.left === parent));
+    return /^(?:join|includes|indexOf)$/.test(read) || (read === "length" && !isWriteTarget(parent));
   });
 }
 
-function isAssigned(ast: ts.SourceFile, name: string): boolean {
-  return mentions(ast, name).some(({ parent }) => isAssignmentTo(parent, name));
+/** Whether a parameter may hold something other than what it was called with. `arguments` and `eval` can change one without naming it. */
+function isRewritten(ast: ts.SourceFile, owner: ts.Node, name: string): boolean {
+  const isInside = (node: ts.Node) => node.pos >= owner.pos && node.end <= owner.end;
+  return writtenNames(ast).has(name) || ["arguments", "eval"].some((hidden) => mentions(ast, hidden).some(isInside));
 }
 
-function isAssignmentTo(node: ts.Node, name: string): boolean {
-  if (!ts.isBinaryExpression(node)) return !ts.isParameter(node) && !ts.isExpressionStatement(node) && (ts.isArrayLiteralExpression(node) || ts.isShorthandPropertyAssignment(node));
-  const { kind } = node.operatorToken;
-  return ts.isIdentifier(node.left) && node.left.text === name && kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
+const writtenByFile = new WeakMap<ts.SourceFile, Set<string>>();
+
+/** Names that are given a new value after they are declared, anywhere in the file. */
+function writtenNames(ast: ts.SourceFile): Set<string> {
+  let known = writtenByFile.get(ast);
+  if (!known) {
+    const found = new Set<string>();
+    visitAst(ast, (node) => void (ts.isIdentifier(node) && isWriteTarget(node) && found.add(node.text)));
+    writtenByFile.set(ast, (known = found));
+  }
+  return known;
 }
 
 const mentionsByFile = new WeakMap<ts.SourceFile, Map<string, ts.Identifier[]>>();
@@ -246,20 +238,37 @@ function mentions(ast: ts.SourceFile, name: string): ts.Identifier[] {
 
 const functionsByFile = new WeakMap<ts.SourceFile, Map<string, ts.FunctionDeclaration | null>>();
 
-/** Function declarations by name; null for a name that is declared more than once or assigned to. */
+/** Function declarations by name; null for a name that is also declared or written to in any other way. */
 function declaredFunctions(ast: ts.SourceFile): Map<string, ts.FunctionDeclaration | null> {
   let known = functionsByFile.get(ast);
   if (known) return known;
   known = new Map();
   const found = known;
   visitAst(ast, (node) => {
-    const name = (node as { name?: ts.Node }).name;
-    if (ts.isFunctionDeclaration(node) && node.name) found.set(node.name.text, found.has(node.name.text) ? null : node);
-    else if ((ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node)) && name && ts.isIdentifier(name)) found.set(name.text, null);
-    else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left)) found.set(node.left.text, null);
+    if (!ts.isIdentifier(node)) return;
+    const { parent } = node;
+    const declares = (parent as { name?: ts.Node }).name === node;
+    if (ts.isFunctionDeclaration(parent) && declares) found.set(node.text, found.has(node.text) ? null : parent);
+    else if ((declares && isDeclaration(parent)) || isWriteTarget(node)) found.set(node.text, null);
   });
   functionsByFile.set(ast, found);
   return found;
+}
+
+function isDeclaration(node: ts.Node): boolean {
+  return (
+    ts.isVariableDeclaration(node) ||
+    ts.isParameter(node) ||
+    ts.isBindingElement(node) ||
+    ts.isClassLike(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isImportClause(node) ||
+    ts.isImportSpecifier(node) ||
+    ts.isNamespaceImport(node) ||
+    ts.isImportEqualsDeclaration(node) ||
+    ts.isEnumDeclaration(node) ||
+    ts.isModuleDeclaration(node)
+  );
 }
 
 function functionNamed(ast: ts.SourceFile, name: ts.Identifier): ts.FunctionDeclaration | undefined {
@@ -314,7 +323,7 @@ function packageFileOf(ast: ts.SourceFile, name: ts.Identifier): string | undefi
     }
     // A field given a new value, or the object handed to something that may do so.
     if (!ts.isPropertyAccessExpression(parent)) return undefined;
-    if (ts.isBinaryExpression(parent.parent) && parent.parent.left === parent && parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) return undefined;
+    if (isWriteTarget(parent)) return undefined;
   }
   const binding = lookupBinding(name, name.text);
   if (binding && binding !== "parameter" && binding.initializer) return requiredFile(unwrap(binding.initializer));
