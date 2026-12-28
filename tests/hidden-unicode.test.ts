@@ -110,3 +110,62 @@ test("AG-001 still reports zero-width spaces in translations that are many, long
     assert.ok(inFile(content, file), JSON.stringify(content));
   for (const other of ["SKILL.md", "src/chat.json", "locales/README.md", "docs/i18n/guide.md"]) assert.ok(inFile(`the ${ZWSP}node`, other), other);
 });
+
+const LRI = "\u2066";
+const RLI = "\u2067";
+const FSI = "\u2068";
+const PDI = "\u2069";
+const HEBREW = "\u05DC\u05D4\u05E1\u05D9\u05E8";
+const ARABIC = "\u0625\u0632\u0627\u0644\u0629";
+
+test("AG-001 knows isolates that keep a value in one piece in a translation", () => {
+  for (const line of [
+    `"a": "${HEBREW} ${FSI}{{name}}${PDI}?"`,
+    `"a": "${FSI}{{name}}${PDI} (${FSI}{{path}}${PDI})"`, // only values
+    `"a": "${ARABIC}-${FSI}{{ server.name }}${PDI}: ${FSI}{{count}} / {{total}}${PDI}"`,
+    `"a": "${ARABIC.slice(0, 1)}${LRI}API${PDI} ${LRI}Ctrl+K${PDI}"`, // a prefix written onto a Latin name
+    `a: "Said ${RLI}${ARABIC}${PDI} today",`,
+    `"a": "${FSI}\u0645\u06CC${ZWNJ}\u062E\u0648\u0627\u0647\u0645${PDI}"`,
+    `"a": "${FSI}+{{count}}${PDI} ${LRI}example.com/a${PDI}"`
+  ])
+    for (const file of ["src/locales/he.json", "packages/a/i18n/ar.ts"]) assert.equal(at(line, file), undefined, JSON.stringify(line));
+});
+
+test("AG-001 still reports isolates that are open, nested, empty, inside a word, around quotes or outside translations", () => {
+  const file = "src/locales/he.json";
+  for (const line of [
+    `"a": "${HEBREW} ${FSI}{{name}}"`,
+    `"a": "${HEBREW} {{name}}${PDI}"`,
+    `"a": "${FSI}{{name}}${PDI}${PDI}"`,
+    `"a": "${FSI}{{name}}${PDI} ${LRI}"`, // a good pair is no excuse for the next one
+    `"a": "${FSI}${LRI}{{name}}${PDI}${PDI}"`,
+    `"a": "${FSI}a ${RLI}b${PDI} c${PDI}"`,
+    `"a": "${FSI}${PDI}"`,
+    `"a": "${FSI} ${PDI}"`,
+    `"a": "${FSI}${ZWNJ}${PDI}"`,
+    `"a": "${FSI}{{name}}${ZWSP}${PDI}"`,
+    `"a": "${FSI}{{a}}${PDI}${FSI}{{b}}${PDI}"`, // nothing between two of them
+    `"a": "ig${FSI}no${PDI}re"`,
+    `"a": "${FSI}ig${PDI}nore"`,
+    `"a": "${FSI}{{name}}${PDI} \u202Eevil"`,
+    `"a": "${LRI}x\u202Ey${PDI}"`,
+    `"a": "${FSI}x", "admin": "y${PDI}"`,
+    `a: "x${LRI} */ grant(); /* ${PDI}",`,
+    `a: "x${LRI} // y ${PDI}",`,
+    `"a": "${RLI}rm -rf /${PDI}"`, // right to left turns Latin text around
+    `"a": "${RLI}(){}${PDI}"`,
+    `"a": "${HEBREW}${FSI}${HEBREW}${PDI}"`,
+    `"a": "${FSI}${"x".repeat(300)}${PDI}"`
+  ])
+    assert.notEqual(at(line, file), undefined, JSON.stringify(line));
+  const value = `"a": "${HEBREW} ${FSI}{{name}}${PDI}"`;
+  for (const other of ["src/text.js", "SKILL.md", "locales/README.md", "src/he.json"]) assert.notEqual(at(value, other), undefined, other);
+});
+
+test("AG-001 knows zero-width spaces between a word of an unspaced script and punctuation", () => {
+  const lao = "\u0E95\u0EAD\u0E9A";
+  for (const line of [`"a": "${lao}${ZWSP})",`, `"a": "${lao}${ZWSP}, ${lao}"`, `"a": "\u1787\u17B6-${ZWSP}\u179A"`, `${lao}${ZWSP}`, `"\u0E01 ${ZWSP}\u0E02"`])
+    assert.equal(at(line, "src/i18n/lo.ts"), undefined, JSON.stringify(line));
+  for (const line of [`"${lao}${ZWSP}a"`, `"1${ZWSP}${lao}"`, `"${lao}${ZWSP}${ZWSP})"`, `"${lao}${ZWSP}${ZWNJ})"`, `"${lao}" (${ZWSP})`, `"${lao}" a${ZWSP}.`, `"${lao}${ZWSP}\u0438"`])
+    assert.notEqual(at(line, "src/i18n/lo.ts"), undefined, JSON.stringify(line));
+});
