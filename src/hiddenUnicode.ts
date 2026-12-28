@@ -10,6 +10,13 @@ const HIDDEN_CHARACTER = /^(?:[\u200B-\u200D\u202A-\u202E\u2066-\u2069]|[\u{E000
 const VIRAMA = /^[\u094D\u09CD\u0A4D\u0ACD\u0B4D\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA\u1039\u103A\u17D2]$/;
 /** Scripts that put no spaces between words, where U+200B marks a place to break the line. */
 const UNSPACED = /^[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]$/u;
+/** Scripts whose letters change shape next to each other, so that joiners between them are part of the spelling. */
+const JOINING = [
+  "Arabic", "Syriac", "Mongolian", "Nko", "Devanagari", "Bengali", "Gurmukhi", "Gujarati", "Oriya", "Tamil",
+  "Telugu", "Kannada", "Malayalam", "Sinhala", "Myanmar", "Khmer"
+].map((script) => new RegExp(`^(?=[\\p{L}\\p{M}])\\p{Script_Extensions=${script}}$`, "u"));
+const ARABIC = /[\u0600-\u06FF]/;
+const LATIN_OR_DIGIT = /^[\p{Script=Latin}0-9_]$/u;
 const EMOJI = /\p{Extended_Pictographic}/u;
 const EMOJI_PATTERN = /\\p\{(?:Extended_Pictographic|Emoji\w*|RGI_Emoji\w*)\}/;
 const PATTERN_PUNCTUATION = /^[\\[\](){}|?:*+^$/"'`,-]$/;
@@ -68,8 +75,21 @@ function isSpelling(line: string, index: number, relativePath: string): boolean 
   if (char === ZWSP) return UNSPACED.test(before) && UNSPACED.test(after);
   if (char !== ZWJ && char !== ZWNJ) return false;
   if (VIRAMA.test(before)) return true;
+  if (JOINING.some((script) => script.test(before) && script.test(after))) return isSparse(line, index);
   if (char === ZWJ) return EMOJI.test(line.slice(Math.max(0, index - 2), index + 3));
-  return /(?:^|\/)(?:i18n|locales?)\//i.test(relativePath) || /[\u0600-\u06FF]/.test(line);
+  if (/(?:^|\/)(?:i18n|locales?)\//i.test(relativePath)) return true;
+  // Persian endings also follow Latin words, digits and brackets, but nothing Persian is inside a Latin word.
+  return ARABIC.test(line) && !(LATIN_OR_DIGIT.test(before) && LATIN_OR_DIGIT.test(after));
+}
+
+/** Spelling needs a joiner here and there; one in nearly every gap of a word is a message of its own. */
+function isSparse(line: string, index: number): boolean {
+  const reach = 60;
+  const before = /[\p{L}\p{M}\u200C\u200D]*$/u.exec(line.slice(Math.max(0, index - reach), index))![0];
+  const after = /^[\p{L}\p{M}\u200C\u200D]*/u.exec(line.slice(index, index + reach))![0];
+  const word = [...(before + after)];
+  const joiners = word.filter((char) => char === ZWJ || char === ZWNJ).length;
+  return joiners * 2 <= word.length - joiners;
 }
 
 /** Written into a pattern that finds, strips or inserts such characters, in plain view. */

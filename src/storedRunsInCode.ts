@@ -6,7 +6,7 @@ import { blockDeclaring, lookupBinding, ownerOfThis, resolveCallee, unwrap, valu
 import { functionNamed, mentions, writtenNames } from "./settledCommand.js";
 import { PythonAstHit } from "./pythonAst.js";
 import { EXEC, SPAWN } from "./shellCalls.js";
-import { FileStep, Hidden, fileKey, fileSteps, hiddenRuns } from "./storedCode.js";
+import { FileStep, Hidden, fileKey, fileSteps, hiddenRuns, movedTo } from "./storedCode.js";
 
 export interface HiddenRun {
   node: ts.Node;
@@ -84,7 +84,7 @@ function findHiddenRuns(ast: ts.SourceFile): HiddenRun[] {
     } else if (WRITE_STREAM.test(target)) {
       store(node, first, reader.flowOf(reader.sentInto(node)));
     } else if (MOVE.test(target) && second) {
-      for (const from of reader.textsOf(first)) for (const to of reader.textsOf(second)) add(node, { kind: "copy", from: fileKey(from), to: fileKey(to) });
+      for (const from of reader.textsOf(first)) for (const to of reader.textsOf(second)) add(node, { kind: "copy", from: fileKey(from), to: movedTo(from, to) });
     } else if (EXEC.test(target) || SPAWN.test(target) || START.test(target)) {
       for (const command of reader.commandsOf(node, EXEC.test(target))) for (const step of fileSteps(command)) add(node, step);
       if (target === "child_process.fork") for (const file of reader.textsOf(first)) add(node, { kind: "run", file: fileKey(file) });
@@ -102,7 +102,7 @@ export function hiddenPythonRuns(hits: readonly PythonAstHit[]): { line: number;
   for (const { kind, line, detail, texts = [] } of hits) {
     const add = (step: FileStep) => void steps.push({ at: line - 1, step });
     if (kind === "store") for (const text of texts) add({ kind: "store", file: fileKey(text), how: detail === "decoded" ? "decoded" : "downloaded" });
-    else if (kind === "move") add({ kind: "copy", from: fileKey(texts[0]), to: fileKey(texts[1]) });
+    else if (kind === "move") add({ kind: "copy", from: fileKey(texts[0]), to: movedTo(texts[0], texts[1]) });
     else if (kind === "start") for (const text of texts) fileSteps(text).forEach(add);
     else if (kind === "checked") for (const text of texts) checked.add(fileKey(text));
   }
