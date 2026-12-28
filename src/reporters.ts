@@ -1,3 +1,4 @@
+import { describeCopies } from "./formatCopies.js";
 import { ALL_RULES } from "./rules/index.js";
 import { ScanResult, Severity } from "./types.js";
 
@@ -92,7 +93,7 @@ export function formatConsole(result: ScanResult): string {
       );
     }
     lines.push(`  Code:     ${f.snippet}`);
-    lines.push(`  Detail:   ${f.message}`);
+    lines.push(`  Detail:   ${f.message}${describeCopies(f)}`);
     lines.push(`  Fix:      ${f.remediation}`);
     lines.push("");
   }
@@ -150,7 +151,7 @@ export function formatMarkdown(result: ScanResult): string {
     lines.push(
       `- **Severity**: ${f.severity.toUpperCase()} | **Category**: ${f.category} | **Standards**: ${[f.cwe, ...f.standards].join(", ")}`
     );
-    lines.push(`- **Finding**: ${f.message}`);
+    lines.push(`- **Finding**: ${f.message}${describeCopies(f)}`);
     lines.push(`- **Snippet**: \`${f.snippet.replace(/`/g, "\\`")}\``);
     if (f.llmTriage) {
       lines.push(
@@ -226,7 +227,7 @@ export function formatSarif(result: ScanResult): string {
         results: result.findings.map((f) => ({
           ruleId: f.ruleId,
           level: severityToSarifLevel(f.severity),
-          message: { text: `${f.message} Remediation: ${f.remediation}` },
+          message: { text: `${f.message}${describeCopies(f)} Remediation: ${f.remediation}` },
           properties: f.llmTriage ? { llmTriage: f.llmTriage } : undefined,
           locations: [
             {
@@ -238,7 +239,8 @@ export function formatSarif(result: ScanResult): string {
                 }
               }
             }
-          ]
+          ],
+          relatedLocations: f.alsoAt?.map(({ file, line }) => ({ physicalLocation: { artifactLocation: { uri: file }, region: { startLine: line } } }))
         }))
       }
     ]

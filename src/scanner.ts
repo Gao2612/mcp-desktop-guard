@@ -3,6 +3,7 @@ import path from "node:path";
 import { parseJsTsAst } from "./ast.js";
 import { runCrossFileTaintAnalysis } from "./crossFileTaint.js";
 import { discloseHiddenCode } from "./hiddenCode.js";
+import { mergeFormatCopies } from "./formatCopies.js";
 import { inspectPythonAst } from "./pythonAst.js";
 import { readSource, readStart, splitLines } from "./readSource.js";
 import { ALL_RULES } from "./rules/index.js";
@@ -402,6 +403,7 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     return a.line - b.line;
   });
 
+  const counted = mergeFormatCopies(findings, fileContexts);
   const unreadLanguages = unread.list();
   return {
     toolVersion: TOOL_VERSION,
@@ -419,9 +421,9 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     skippedBuildDirs,
     summary: recalculateSummary(
       fileContexts.length,
-      findings,
+      counted,
       fileContexts.length > 0 && unreadLanguages.length === 0 && !skippedFiles.some((f) => f.sourceCode)
     ),
-    findings
+    findings: counted
   };
 }

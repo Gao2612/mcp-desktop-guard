@@ -50,6 +50,8 @@ export interface Finding {
   snippet: string;
   message: string;
   remediation: string;
+  /** Where the same code is once more, in a build for another module format. */
+  alsoAt?: { file: string; line: number }[];
 }
 
 export interface FileContext {

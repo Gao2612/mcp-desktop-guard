@@ -42,9 +42,11 @@ function suggestLineFix(ruleId: string, line: string): string | null {
 export function generateAutofixDiff(result: ScanResult): { patch: string; fixCount: number } {
   const byFile = new Map<string, Finding[]>();
   for (const f of result.findings) {
-    const arr = byFile.get(f.file) ?? [];
-    arr.push(f);
-    byFile.set(f.file, arr);
+    for (const place of [f, ...(f.alsoAt ?? [])]) {
+      const arr = byFile.get(place.file) ?? [];
+      arr.push({ ...f, file: place.file, line: place.line });
+      byFile.set(place.file, arr);
+    }
   }
 
   const diffChunks: string[] = [];
