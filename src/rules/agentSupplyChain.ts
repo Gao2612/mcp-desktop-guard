@@ -6,7 +6,7 @@ import {
   installHookCommands,
   runsDownloadedCode
 } from "../hostileCommands.js";
-import { findHiddenCharacter, markHiddenCharacter } from "../hiddenUnicode.js";
+import { findHiddenCharacter, hasOnlyStrays, markHiddenCharacter } from "../hiddenUnicode.js";
 import { AuditRule, FileContext, Finding } from "../types.js";
 
 function isAgentRuleOrSkillFile(relativePath: string): boolean {
@@ -51,10 +51,11 @@ export const agentSupplyChainRules: AuditRule[] = [
     remediation:
       "Strip invisible Unicode control characters and inspect the raw codepoints before trusting third-party skills, rules files, or MCP servers.",
     evaluate(ctx: FileContext): Finding[] {
+      const allowStrays = hasOnlyStrays(ctx.content, ctx.relativePath);
       const findings: Finding[] = [];
       for (let i = 0; i < ctx.lines.length; i++) {
         const line = ctx.lines[i];
-        const hidden = findHiddenCharacter(line, ctx.relativePath);
+        const hidden = findHiddenCharacter(line, ctx.relativePath, allowStrays);
         if (!hidden) continue;
         const hex = `U+${hidden.codePoint.toString(16).toUpperCase().padStart(4, "0")}`;
         findings.push({

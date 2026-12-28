@@ -20,12 +20,34 @@ const ZWJ = "\u200D";
 /** More of these in one pattern than anyone needs to strip them. */
 const MAX_IN_PATTERN = 24;
 
+const TRANSLATIONS = /(?:^|\/)(?:i18n|l10n|locales?|langs?|translations?)\/(?:.*\/)?[^/]+\.(?:json5?|[cm]?[jt]sx?|ya?ml)$/i;
+/** Machine translation leaves a stray U+200B or two behind. This few cannot spell anything. */
+const MAX_STRAYS = 3;
+
+/** Whether a file is a table of translations with no more than a few stray zero-width spaces in it. */
+export function hasOnlyStrays(content: string, relativePath: string): boolean {
+  return TRANSLATIONS.test(relativePath) && (content.match(/\u200B+/g) ?? []).length <= MAX_STRAYS;
+}
+
+/** Next to a space, punctuation or a letter of an unspaced script; inside a Latin word or number it splits that word. */
+function isStray(line: string, index: number): boolean {
+  let start = index;
+  let end = index;
+  while (line[start - 1] === ZWSP) start--;
+  while (line[end] === ZWSP) end++;
+  if (end - start > 2 || line[index] !== ZWSP) return false;
+  const [before, after] = [lastCharacter(line.slice(Math.max(0, start - 2), start)), firstCharacter(line.slice(end, end + 2))];
+  if (HIDDEN_CHARACTER.test(before) || HIDDEN_CHARACTER.test(after)) return false;
+  return !(/[\p{L}\p{N}_]/u.test(before) && /[\p{L}\p{N}_]/u.test(after)) || (CJK.test(before) && CJK.test(after));
+}
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+
 /** Where a line first holds an invisible character that its spelling does not call for. */
-export function findHiddenCharacter(line: string, relativePath: string): { index: number; codePoint: number } | undefined {
+export function findHiddenCharacter(line: string, relativePath: string, allowStrays = false): { index: number; codePoint: number } | undefined {
   const matches = [...line.matchAll(HIDDEN)];
   if (matches.length === 0) return undefined;
   for (const { index } of matches) {
-    if (isSpelling(line, index, relativePath) || isInPattern(line, index, matches.length)) continue;
+    if (isSpelling(line, index, relativePath) || isInPattern(line, index, matches.length) || (allowStrays && isStray(line, index))) continue;
     return { index, codePoint: line.codePointAt(index)! };
   }
   return undefined;
