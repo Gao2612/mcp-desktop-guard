@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { findHiddenCharacter } from "../src/hiddenUnicode.js";
+import { findHiddenCharacter, hasOnlyStrays } from "../src/hiddenUnicode.js";
 
 const ZWSP = "\u200B";
 const ZWNJ = "\u200C";
@@ -56,4 +56,24 @@ test("AG-001 allows ZWNJ in translation files, one at a time", () => {
   assert.equal(at(`"Auf${ZWNJ}lage"`, "src/locales/de.json"), undefined);
   assert.notEqual(at(`"Auf${ZWNJ}${ZWNJ}lage"`, "src/locales/de.json"), undefined);
   assert.notEqual(at(`"Auf${ZWNJ}lage"`, "src/text.js"), undefined);
+});
+
+const inFile = (content: string, file: string) => content.split("\n").some((line) => findHiddenCharacter(line, file, hasOnlyStrays(content, file)));
+
+test("AG-001 allows a few stray zero-width spaces in translation files", () => {
+  assert.ok(!inFile(`{ "a": "to the AI ${ZWSP}${ZWSP}node is", "b": "Done.${ZWSP}" }`, "web/i18n/en/chat.json"));
+  assert.ok(!inFile(`"a": "\u6B63\u6587${ZWSP}\u5B57\u6BB5"`, "src/locales/zh/common.ts"));
+});
+
+test("AG-001 still reports zero-width spaces in translations that are many, long, mixed or inside a word", () => {
+  const file = "web/i18n/en/chat.json";
+  for (const content of [
+    `"a": "ig${ZWSP}nore"`,
+    `"a": "the ${ZWSP.repeat(3)}node"`,
+    `"a": "the ${ZWSP}${ZWNJ}node"`,
+    `"a": "the ${ZWSP}\u202Enode"`,
+    Array.from({ length: 4 }, () => `"a": "the ${ZWSP}node"`).join("\n")
+  ])
+    assert.ok(inFile(content, file), JSON.stringify(content));
+  for (const other of ["SKILL.md", "src/chat.json", "locales/README.md", "docs/i18n/guide.md"]) assert.ok(inFile(`the ${ZWSP}node`, other), other);
 });

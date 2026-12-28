@@ -17,7 +17,7 @@
 
 | Rule ID | Severity | CWE | Standards | Risk Summary |
 | :--- | :--- | :--- | :--- | :--- |
-| `MCP-001` | Critical | CWE-78 | OWASP-ASI02, ASI05 | Unsafe shell execution (`exec`/`execSync` under any import name or alias, also through `promisify`, objects and bundler helpers, `spawn` with `shell: true` or `bash -c`, `os.system`, `subprocess(..., shell=True)`). Commands written out in full, with nothing that could steer them, are skipped; so are commands that only add a number, a fact about the machine, an entry of a written-out list or the package's own name and version. |
+| `MCP-001` | Critical | CWE-78 | OWASP-ASI02, ASI05 | Unsafe shell execution (`exec`/`execSync` under any import name or alias, also through `promisify`, objects, bundler helpers and functions of the same file that are handed it, `spawn` with `shell: true` or `bash -c`, `os.system`, `subprocess(..., shell=True)`). Commands written out in full, with nothing that could steer them, are skipped; so are commands that only add a number, a fact about the machine, an entry of a written-out list or the package's own name and version. |
 | `MCP-002` | High | CWE-22 | OWASP-ASI02, ASI03 | Local file read/write without canonical root directory containment. Paths that are fixed in the source are not reported. |
 | `MCP-003` | High | CWE-918 | OWASP-ASI02, ASI07 | Outbound HTTP request to an address a caller controls (Node `http`/`https`, `fetch`, axios, got, node-fetch and others; Python `requests`/`httpx`), without a visible check of the host. |
 | `MCP-004` | High | CWE-798 | OWASP-ASI03 | Hardcoded AI provider keys or plaintext logging of API keys/tokens. |

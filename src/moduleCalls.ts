@@ -172,7 +172,7 @@ function originOf(expr: ts.Expression, names: ReadonlyMap<string, string>, depth
   if (depth > 50) return undefined;
   const again = (next: ts.Expression) => originOf(next, names, depth + 1);
   const inner = unwrap(expr);
-  if (ts.isIdentifier(inner)) return names.get(inner.text);
+  if (ts.isIdentifier(inner)) return isParameterName(inner) ? parameterOrigin(inner, [], names) : names.get(inner.text);
   if (ts.isPropertyAccessExpression(inner) || ts.isElementAccessExpression(inner)) {
     const name = ts.isPropertyAccessExpression(inner)
       ? inner.name.text
@@ -181,7 +181,8 @@ function originOf(expr: ts.Expression, names: ReadonlyMap<string, string>, depth
         : undefined;
     const base = name === undefined ? undefined : again(inner.expression);
     if (base) return member(base, name!);
-    return heldOrigin(inner, names);
+    const given = givenMember(inner);
+    return given ? parameterOrigin(given.parameter, given.path, names) : heldOrigin(inner, names);
   }
   // `process.env.SYNC ? execSync : exec`, `options.exec ?? exec`
   if (ts.isConditionalExpression(inner)) return again(inner.whenTrue) ?? again(inner.whenFalse);
@@ -207,6 +208,242 @@ function originOf(expr: ts.Expression, names: ReadonlyMap<string, string>, depth
 
 const CHOICES = new Set([ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.AmpersandAmpersandToken]);
 
+function isParameterName(name: ts.Identifier): boolean {
+  return lookupBinding(name, name.text) === "parameter" && !blockDeclaring(name);
+}
+
+/** `opts.sh.run` where `opts` is a parameter, as the parameter and the way from it. */
+function givenMember(expr: ts.Expression): { parameter: ts.Identifier; path: string[] } | undefined {
+  const path: string[] = [];
+  let inner = expr;
+  for (; ts.isPropertyAccessExpression(inner); inner = unwrap(inner.expression)) path.unshift(inner.name.text);
+  return ts.isIdentifier(inner) && isParameterName(inner) ? { parameter: inner, path } : undefined;
+}
+
+type FunctionWithBody = ts.FunctionLikeDeclaration;
+/** One value a parameter can have, and the way from that value to what the name stands for. */
+interface Given {
+  value: ts.Expression;
+  path: string[];
+}
+
+/** What has been worked out per file, and the questions that are being answered right now. */
+const parameterOrigins = new WeakMap<ts.SourceFile, Map<string, string | undefined>>();
+const asking = new Set<string>();
+let ranInCircle = false;
+let parameterSteps = 0;
+/** Callers of callers fan out; a parameter that takes this many steps is not worth following. */
+const MAX_PARAMETER_STEPS = 5000;
+
+/**
+ * What a parameter stands for when this file itself hands a function over: as
+ * the default value, in a call, or as a fallback inside the function. Callers
+ * in other files are not seen, and add nothing.
+ */
+function parameterOrigin(name: ts.Identifier, path: readonly string[], names: ReadonlyMap<string, string>): string | undefined {
+  const owner = functionDeclaring(name);
+  if (!owner) return undefined;
+  const ast = name.getSourceFile();
+  let known = parameterOrigins.get(ast);
+  if (!known) parameterOrigins.set(ast, (known = new Map()));
+  const key = [owner.pos, name.text, ...path].join(".");
+  if (known.has(key)) return known.get(key);
+  if (asking.has(key)) {
+    ranInCircle = true;
+    return undefined;
+  }
+  const isFirst = asking.size === 0;
+  if (isFirst) {
+    ranInCircle = false;
+    parameterSteps = 0;
+  }
+  asking.add(key);
+  try {
+    let origin: string | undefined;
+    for (const given of givenValues(owner, name.text)) {
+      if (++parameterSteps > MAX_PARAMETER_STEPS) break;
+      origin = originAt(given.value, [...given.path, ...path], names);
+      if (origin) break;
+    }
+    if (origin || isFirst || !ranInCircle) known.set(key, origin);
+    return origin;
+  } finally {
+    asking.delete(key);
+  }
+}
+
+function functionDeclaring(name: ts.Identifier): FunctionWithBody | undefined {
+  for (let at: ts.Node = name.parent; at; at = at.parent) if (ts.isFunctionLike(at) && declaredNames(at).has(name.text)) return at as FunctionWithBody;
+  return undefined;
+}
+
+/** What `value.a.b` stands for. */
+function originAt(value: ts.Expression, path: readonly string[], names: ReadonlyMap<string, string>): string | undefined {
+  const inner = unwrap(value);
+  if (ts.isIdentifier(inner)) {
+    if (isParameterName(inner)) return parameterOrigin(inner, path, names);
+    if (blockDeclaring(inner)) return undefined;
+  }
+  const isHidden = ts.isIdentifier(inner) && isShadowed(inner, inner.text, names);
+  if (path.length === 0) return isHidden ? undefined : originOf(inner, names);
+  if (ts.isObjectLiteralExpression(inner)) {
+    for (const property of inner.properties) {
+      if (!property.name || !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) || property.name.text !== path[0]) continue;
+      if (ts.isPropertyAssignment(property)) return originAt(property.initializer, path.slice(1), names);
+      if (ts.isShorthandPropertyAssignment(property)) return originAt(property.name, path.slice(1), names);
+    }
+  }
+  if (ts.isBinaryExpression(inner) && CHOICES.has(inner.operatorToken.kind)) return originAt(inner.left, path, names) ?? originAt(inner.right, path, names);
+  if (ts.isIdentifier(inner)) {
+    const binding = lookupBinding(inner, inner.text);
+    if (binding && binding !== "parameter" && ts.isIdentifier(binding.name)) {
+      const kept = path.length === 1 ? names.get(`@${binding.pos}.${path[0]}`) : undefined;
+      if (kept) return kept;
+      if (binding.initializer && ts.isObjectLiteralExpression(unwrap(binding.initializer))) return originAt(binding.initializer, path, names);
+    }
+  }
+  if (isHidden) return undefined;
+  return path.reduce<string | undefined>((origin, name) => origin && member(origin, name), originOf(inner, names));
+}
+
+/** Every value this file gives a name that a function's parameters declare. */
+function givenValues(owner: FunctionWithBody, name: string): Given[] {
+  const values: Given[] = [];
+  owner.parameters.forEach((parameter, index) => {
+    const found = wayTo(parameter.name, name);
+    if (!found || parameter.dotDotDotToken) return;
+    if (found.fallback) values.push({ value: found.fallback, path: [] });
+    if (parameter.initializer) values.push({ value: parameter.initializer, path: found.path });
+    for (const args of argumentsOf(owner)) {
+      const spread = args.findIndex(ts.isSpreadElement);
+      if (args[index] && (spread === -1 || spread > index)) values.push({ value: args[index], path: found.path });
+    }
+  });
+  // `run = run ?? exec`
+  for (const { left, right } of writesOf(owner.getSourceFile()).get(name) ?? [])
+    if (functionDeclaring(left) === owner && isParameterName(left)) values.push({ value: right, path: [] });
+  return values;
+}
+
+/** The keys that lead from a parameter to a name it declares, and the default at that name. */
+function wayTo(binding: ts.BindingName, name: string): { path: string[]; fallback?: ts.Expression } | undefined {
+  if (ts.isIdentifier(binding)) return binding.text === name ? { path: [] } : undefined;
+  if (!ts.isObjectBindingPattern(binding)) return undefined;
+  for (const element of binding.elements) {
+    const key = element.propertyName ?? element.name;
+    const inner = wayTo(element.name, name);
+    if (!inner || element.dotDotDotToken || !(ts.isIdentifier(key) || ts.isStringLiteral(key))) continue;
+    return { path: [key.text, ...inner.path], fallback: inner.fallback ?? (ts.isIdentifier(element.name) ? element.initializer : undefined) };
+  }
+  return undefined;
+}
+
+interface CallSites {
+  /** `show(...)` and `new Git(...)` by the name they are written with. */
+  named: Map<string, (ts.CallExpression | ts.NewExpression)[]>;
+  /** `this.show(...)` by the class and name. */
+  own: Map<string, ts.CallExpression[]>;
+  /** `super(...)` by the name of the parent class. */
+  parent: Map<string, ts.CallExpression[]>;
+}
+const callSitesByFile = new WeakMap<ts.SourceFile, CallSites>();
+
+function callSitesOf(ast: ts.SourceFile): CallSites {
+  let known = callSitesByFile.get(ast);
+  if (known) return known;
+  known = { named: new Map(), own: new Map(), parent: new Map() };
+  const { named, own, parent } = known;
+  const add = <T>(to: Map<string, T[]>, key: string, call: T): void => {
+    const others = to.get(key);
+    if (others) others.push(call);
+    else to.set(key, [call]);
+  };
+  visitAst(ast, (node) => {
+    if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return;
+    const callee = unwrap(node.expression);
+    if (ts.isIdentifier(callee)) add(named, callee.text, node);
+    else if (ts.isNewExpression(node)) return;
+    else if (callee.kind === ts.SyntaxKind.SuperKeyword) {
+      const made = thisOwner(callee)?.owner;
+      const extended = made && ts.isClassLike(made) ? made.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression : undefined;
+      if (extended && ts.isIdentifier(extended)) add(parent, extended.text, node);
+    } else if (ts.isPropertyAccessExpression(callee) && unwrap(callee.expression).kind === ts.SyntaxKind.ThisKeyword) {
+      const made = thisOwner(callee.expression);
+      if (made) add(own, memberKey(made.owner, made.isStatic, callee.name.text), node);
+    }
+  });
+  callSitesByFile.set(ast, known);
+  return known;
+}
+
+const argumentsByFunction = new WeakMap<ts.Node, (readonly ts.Expression[])[]>();
+
+/** The arguments of each call of a function that this file makes by name, or where it is written. */
+function argumentsOf(owner: FunctionWithBody): (readonly ts.Expression[])[] {
+  const known = argumentsByFunction.get(owner);
+  if (known) return known;
+  const found = findArguments(owner);
+  argumentsByFunction.set(owner, found);
+  return found;
+}
+
+function findArguments(owner: FunctionWithBody): (readonly ts.Expression[])[] {
+  const { named, own, parent } = callSitesOf(owner.getSourceFile());
+  const listOf = (calls: readonly (ts.CallExpression | ts.NewExpression)[] = []) => calls.map((call) => call.arguments ?? []);
+  if (ts.isConstructorDeclaration(owner)) {
+    const name = ts.isClassLike(owner.parent) ? (owner.parent.name ?? variableOf(owner.parent)?.name) : undefined;
+    if (!name || !ts.isIdentifier(name)) return [];
+    const isThis = classesOf(owner.getSourceFile()).get(name.text) === owner.parent || !owner.parent.name;
+    return isThis ? [...listOf(named.get(name.text)?.filter(ts.isNewExpression)), ...listOf(parent.get(name.text))] : [];
+  }
+  if (ts.isMethodDeclaration(owner))
+    return ts.isClassLike(owner.parent) ? listOf(own.get(memberKey(owner.parent, isStaticMember(owner), owner.name.getText()))) : [];
+  if (ts.isFunctionDeclaration(owner)) return owner.name ? listOf(named.get(owner.name.text)?.filter((call) => scopeNaming(call, owner.name!.text) === owner.parent)) : [];
+  if (!ts.isArrowFunction(owner) && !ts.isFunctionExpression(owner)) return [];
+  const variable = variableOf(owner);
+  if (variable && ts.isIdentifier(variable.name)) {
+    const { text } = variable.name;
+    return listOf(named.get(text)?.filter((call) => lookupBinding(call, text) === variable));
+  }
+  // `(function (cp) { ... })(require("child_process"))`
+  let around: ts.Node = owner.parent;
+  while (ts.isParenthesizedExpression(around)) around = around.parent;
+  if (ts.isCallExpression(around) && unwrap(around.expression) === owner) return [around.arguments];
+  if (!ts.isPropertyAccessExpression(around) || around.name.text !== "call" || !ts.isCallExpression(around.parent) || around.parent.expression !== around) return [];
+  return [around.parent.arguments.slice(1)];
+}
+
+function variableOf(value: ts.Node): ts.VariableDeclaration | undefined {
+  let around = value.parent;
+  while (ts.isParenthesizedExpression(around)) around = around.parent;
+  return ts.isVariableDeclaration(around) ? around : undefined;
+}
+
+function scopeNaming(at: ts.Node, name: string): ts.Node | undefined {
+  let scope = scopeAround(at);
+  while (scope && !declaredNames(scope).has(name)) scope = scopeAround(scope);
+  return scope;
+}
+
+const writesByFile = new WeakMap<ts.SourceFile, Map<string, { left: ts.Identifier; right: ts.Expression }[]>>();
+
+/** Plain assignments to a name. */
+function writesOf(ast: ts.SourceFile): Map<string, { left: ts.Identifier; right: ts.Expression }[]> {
+  let known = writesByFile.get(ast);
+  if (known) return known;
+  known = new Map();
+  const found = known;
+  const kinds = [ts.SyntaxKind.EqualsToken, ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken];
+  visitAst(ast, (node) => {
+    if (!ts.isBinaryExpression(node) || !ts.isIdentifier(node.left) || !kinds.includes(node.operatorToken.kind)) return;
+    const others = found.get(node.left.text);
+    if (others) others.push({ left: node.left, right: node.right });
+    else found.set(node.left.text, [{ left: node.left, right: node.right }]);
+  });
+  writesByFile.set(ast, known);
+  return known;
+}
+
 function collectOrigins(ast: ts.SourceFile): Map<string, string> {
   const known = originsByFile.get(ast);
   if (known) return known;
@@ -230,7 +467,7 @@ function collectOrigins(ast: ts.SourceFile): Map<string, string> {
       if (origin && property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) names.set(`@${declaration.pos}.${property.name.text}`, origin);
     }
   };
-  visitAst(ast, (node) => {
+  const collect = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) && node.importClause) {
       const origin = `${moduleName(node.moduleSpecifier)}.*`;
       const { name, namedBindings } = node.importClause;
@@ -251,11 +488,20 @@ function collectOrigins(ast: ts.SourceFile): Map<string, string> {
       const origin = originOf(node.initializer, names);
       if (origin) names.set(memberKey(node.parent, isStaticMember(node), node.name.text), origin);
     } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-      const key = ts.isIdentifier(node.left) ? node.left.text : holderKey(node.left);
+      // What a parameter is given stays with that parameter.
+      const key = ts.isIdentifier(node.left) ? (isParameterName(node.left) ? undefined : node.left.text) : holderKey(node.left);
       const origin = key && originOf(node.right, names);
       if (origin) names.set(key, origin);
+    } else if (ts.isParameter(node) && ts.isParameterPropertyDeclaration(node, node.parent) && ts.isIdentifier(node.name)) {
+      const origin = parameterOrigin(node.name, [], names);
+      if (origin) names.set(memberKey(node.parent.parent, false, node.name.text), origin);
     }
-  });
+  };
+  // Twice, because a function can be handed over before the line that says what it is.
+  for (let pass = 0; pass < 2; pass++) {
+    visitAst(ast, collect);
+    parameterOrigins.delete(ast);
+  }
   originsByFile.set(ast, names);
   return names;
 }
@@ -310,6 +556,12 @@ function rootName(expr: ts.Expression): string | undefined {
   return ts.isIdentifier(inner) ? inner.text : undefined;
 }
 
+function isParameterRoot(expr: ts.Expression): boolean {
+  let inner = unwrap(expr);
+  while (ts.isPropertyAccessExpression(inner) || ts.isElementAccessExpression(inner)) inner = unwrap(inner.expression);
+  return ts.isIdentifier(inner) && isParameterName(inner);
+}
+
 /** Whether the nearest declaration of a name is a parameter, function or variable of the file's own. */
 function isShadowed(call: ts.Node, name: string, names: ReadonlyMap<string, string>): boolean {
   for (let scope = scopeAround(call); scope; scope = scopeAround(scope)) {
@@ -336,6 +588,7 @@ export function resolveCallee(ast: ts.SourceFile, call: ts.CallExpression): stri
   const root = rootName(callee);
   const held = heldOrigin(callee, names);
   if (held) return held.replace(/\.\*$/, "");
+  if (root !== undefined && isParameterRoot(callee)) return originOf(callee, names)?.replace(/\.\*$/, "");
   if (root !== undefined && isShadowed(call, root, names)) return undefined;
   const origin = originOf(callee, names);
   if (origin) return origin.replace(/\.\*$/, "");
@@ -360,6 +613,8 @@ export function resolveName(ast: ts.SourceFile, expr: ts.Expression): string | u
   if (!ts.isIdentifier(inner) && !ts.isPropertyAccessExpression(inner) && !ts.isElementAccessExpression(inner)) return undefined;
   const names = collectOrigins(ast);
   const root = rootName(inner);
-  if (root === undefined || isShadowed(expr, root, names)) return undefined;
+  if (root === undefined) return undefined;
+  if (isParameterRoot(inner)) return originOf(inner, names);
+  if (isShadowed(expr, root, names)) return undefined;
   return originOf(inner, names) ?? (names.has(root) ? undefined : inner.getText(ast));
 }

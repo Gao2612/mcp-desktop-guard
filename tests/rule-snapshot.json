@@ -18,7 +18,7 @@
     ],
     "description": "Detects invisible zero-width characters, bidirectional text overrides (Trojan Source), or Unicode Tag-block smuggling commonly used to hide malicious instructions in AI rules, skills, or source files.",
     "remediation": "Strip invisible Unicode control characters and inspect the raw codepoints before trusting third-party skills, rules files, or MCP servers.",
-    "evaluateHash": "d48c9138ce8562fbf18c5c1b4b5298a208fa0ff1efc2064e9dc5be9fa202d7fc"
+    "evaluateHash": "e5fd1986d21c12ca3edfa546ea49c010137e7f64ef16cf23066d5d30f5fb3183"
   },
   {
     "id": "AG-002",
@@ -355,7 +355,7 @@
     ],
     "description": "Detects hardcoded API keys (Anthropic, OpenAI, GitHub tokens) or plaintext logging of API keys/authorization tokens.",
     "remediation": "Store secrets in OS keychains or environment variables, never commit provider keys to source, and mask tokens before logging or returning diagnostics to LLM context.",
-    "evaluateHash": "79d42b535d17747c0ce6ccd613a93163a1ee040e22ff150df878e040e278b392"
+    "evaluateHash": "8e23f6bf8cb12ad8652d385a90f8cc34cfb4e10e81194c07c7236b7b61e23eec"
   },
   {
     "id": "MCP-005",
