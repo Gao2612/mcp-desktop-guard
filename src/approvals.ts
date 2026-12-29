@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { getPropertyName, visitAst } from "./ast.js";
 import { unwrap } from "./moduleCalls.js";
-import { leaves, visitOwn } from "./oauthState.js";
+import { COMPARISONS, leaves, visitOwn } from "./oauthState.js";
 
 /** Tool names whose whole job is granting approval; a model that can call one approves itself. */
 export const APPROVAL_TOOL_NAME =
@@ -94,13 +94,22 @@ function argumentGates(handler: ts.FunctionLikeDeclaration): ts.Node[] {
 
 /** `!approved`, `approved !== true`, also as one of several reasons. */
 function isMissing(condition: ts.Expression, isFlag: (expr: ts.Expression) => boolean): boolean {
-  const inner = unwrap(condition);
-  if (ts.isPrefixUnaryExpression(inner)) return inner.operator === ts.SyntaxKind.ExclamationToken && isFlag(inner.operand);
-  if (!ts.isBinaryExpression(inner)) return false;
-  const { left, right, operatorToken } = inner;
-  if (operatorToken.kind === ts.SyntaxKind.BarBarToken || operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return isMissing(left, isFlag) || isMissing(right, isFlag);
-  const wanted = /^!==?$/.test(operatorToken.getText()) ? ts.SyntaxKind.TrueKeyword : /^===?$/.test(operatorToken.getText()) ? ts.SyntaxKind.FalseKeyword : undefined;
-  return wanted !== undefined && ((isFlag(left) && unwrap(right).kind === wanted) || (isFlag(right) && unwrap(left).kind === wanted));
+  const { BarBarToken, AmpersandAmpersandToken, TrueKeyword, FalseKeyword } = ts.SyntaxKind;
+  // A list and not a recursion: a condition can have thousands of parts.
+  for (const pending = [condition]; pending.length > 0; ) {
+    const inner = unwrap(pending.pop()!);
+    if (ts.isPrefixUnaryExpression(inner)) {
+      if (inner.operator === ts.SyntaxKind.ExclamationToken && isFlag(inner.operand)) return true;
+    } else if (ts.isBinaryExpression(inner)) {
+      const { left, right, operatorToken } = inner;
+      if (operatorToken.kind === BarBarToken || operatorToken.kind === AmpersandAmpersandToken) pending.push(right, left);
+      else if (COMPARISONS.has(operatorToken.kind)) {
+        const wanted = operatorToken.getText().startsWith("!") ? TrueKeyword : FalseKeyword;
+        if ((isFlag(left) && unwrap(right).kind === wanted) || (isFlag(right) && unwrap(left).kind === wanted)) return true;
+      }
+    }
+  }
+  return false;
 }
 
 /** The name in `server.registerTool("name", ...)` or `addTool({ name: "name" })`. */
