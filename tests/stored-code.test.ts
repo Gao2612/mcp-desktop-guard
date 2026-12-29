@@ -353,3 +353,33 @@ test("JavaScript and Python that check the archive or start something else are n
   for (const source of JS_ARCHIVES_THAT_DO_NOT) assert.deepEqual(rules("a.mjs", JS_HEAD + JS_ARCHIVE_HEAD + source), [], source);
   for (const source of PYTHON_ARCHIVES_THAT_DO_NOT) assert.deepEqual(rules("a.py", PY_ARCHIVE_HEAD + source), [], source);
 });
+
+test("a check that the script does not wait for is named in the finding", () => {
+  const messageOf = (lines: string[], head = "#!/bin/sh") => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mdg-stored-"));
+    try {
+      fs.writeFileSync(path.join(dir, "a.sh"), [head, ...lines].join("\n"), "utf8");
+      return scanDirectory({ targetDir: dir, ruleIds: ["AG-005"] }).findings.map(({ message, remediation }) => `${message} ${remediation}`).join("\n");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const get = `curl -o a.sh ${SITE}/a`;
+  const sum = 'echo "$SUM  a.sh" | sha256sum -c -';
+  for (const lines of [
+    [get, sum, "sh a.sh"],
+    [get, "sha256sum -c a.sh.sha256", "sh a.sh"],
+    [get, "gpg --verify a.sh.asc a.sh", "sh a.sh"],
+    [get, '[ "$(sha256sum a.sh)" = "$SUM" ]', "sh a.sh"],
+    [get, sum, "mv a.sh /usr/local/bin/tool", "tool run"],
+    [`curl -o a.tgz ${SITE}/a`, 'echo "$SUM  a.tgz" | sha256sum -c -', "tar xzf a.tgz -C /opt/a", "/opt/a/run"]
+  ]) {
+    assert.match(messageOf(lines), /goes on when that check fails.*set -e/, lines.join(" / "));
+    assert.equal(messageOf(lines, "#!/bin/sh -e"), "", lines.join(" / "));
+  }
+  assert.match(messageOf([get, `${sum} || true`, "sh a.sh"], "#!/bin/sh -e"), /goes on when that check fails/);
+  // No check, one of another file, or one of what was there before.
+  for (const lines of [[get, "sh a.sh"], [get, 'echo "$SUM  b.sh" | sha256sum -c -', "sh a.sh"], [get, "sha256sum a.sh", "sh a.sh"], [get, sum, get, "sh a.sh"]])
+    assert.match(messageOf(lines), /without checking what was downloaded/, lines.join(" / "));
+  assert.equal(messageOf([get, `${sum} || exit 1`, "sh a.sh"]), "");
+});

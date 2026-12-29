@@ -101,7 +101,7 @@
     ],
     "description": "Finds scripts, Dockerfiles, workflows and code that run a script straight from the network (`curl | sh`, `eval \"$(curl ...)\"`, `bash <(curl ...)`), or download it to a file and run that file with no checksum or signature in between, so that whoever controls the address controls the machine.",
     "remediation": "Download a pinned version to a file, compare its checksum, and only then run it.",
-    "evaluateHash": "f2d0fea6dc3403a30b554226318a58522e17a2586359cc63571e53b27e28ca43"
+    "evaluateHash": "6c7dc6fc1ca7b919bb1f5d4cda3320fa9f56ead784f4b80b71b182d1b0af4354"
   },
   {
     "id": "CFG-001",

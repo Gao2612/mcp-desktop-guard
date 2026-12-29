@@ -169,7 +169,7 @@ function joinedLines(lines: string[]): CommandText[] {
 const STORES = /\b(?:curl|wget|iwr|irm|invoke-(?:webrequest|restmethod)|base64|base32|xxd|openssl)\b|^\s*ADD\s/im;
 
 /** Lines that run a file which these commands downloaded or decoded before, unchecked. In code that is storedRunsInCode.ts. */
-export function hiddenFileRuns(ctx: FileContext): { line: number; how: Hidden }[] {
+export function hiddenFileRuns(ctx: FileContext): { line: number; how: Hidden; isUnheeded?: boolean }[] {
   if (!STORES.test(ctx.content)) return [];
   switch (ctx.language) {
     case "shell":
@@ -178,7 +178,7 @@ export function hiddenFileRuns(ctx: FileContext): { line: number; how: Hidden }[
       const commands = joinedLines(ctx.lines);
       // Docker and hosted runners stop at the first command that fails; a script has to ask for it.
       const stops = ctx.language !== "shell" || /^\s*set\s+(?:-\w+\s+)*(?:-\w*e|-o\s+errexit)|^#!.*\s-\w*e/m.test(ctx.content);
-      return storedRuns(commands.map(({ text }) => text), stops).map(({ at, how }) => ({ line: commands[at].line, how }));
+      return storedRuns(commands.map(({ text }) => text), stops).map(({ at, ...run }) => ({ line: commands[at].line, ...run }));
     }
     case "json":
       return ctx.lines.flatMap((source, line) =>

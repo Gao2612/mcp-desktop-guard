@@ -27,9 +27,9 @@ export type FileStep =
   | { kind: "name"; name: string; value?: string }
   /** A checksum that is only worked out; `compare` is a test that may use it. */
   | { kind: "hash"; names: string }
-  | { kind: "compare"; isLoose: boolean }
-  /** `names` is what the check is about; undefined when a list of checksums decides that. A loose check fails without stopping anything by itself. */
-  | { kind: "check"; names?: string; isLoose: boolean };
+  | { kind: "compare"; isLoose: boolean; isIgnored: boolean }
+  /** `names` is what the check is about; undefined when a list of checksums decides that. A loose check fails without stopping anything by itself; an ignored one is followed by `|| true`. */
+  | { kind: "check"; names?: string; isLoose: boolean; isIgnored: boolean };
 
 interface Command {
   words: string[];
@@ -406,16 +406,16 @@ export function fileSteps(text: string, depth = 0): FileStep[] {
     } else if (program === "openssl" && args[0] === "dgst" && !args.includes("-verify")) steps.push({ kind: "hash", names: fileKey(args.join(" ")) });
     else if (HASH.test(program)) {
       const reads = args.some((arg) => /^(?:-\w*c|--check)$/.test(arg));
-      if (reads && !isIgnored) steps.push({ kind: "check", names: isPiped && fed ? fileKey(fed) : undefined, isLoose });
-      else if (!reads) steps.push({ kind: "hash", names: fileKey(args.join(" ")) });
+      if (reads) steps.push({ kind: "check", names: isPiped && fed ? fileKey(fed) : undefined, isLoose, isIgnored });
+      else steps.push({ kind: "hash", names: fileKey(args.join(" ")) });
     } else if (/^(?:\[\[?|test|grep|cmp|diff|awk)$/.test(program)) {
       // `[ "$(sha256sum a.sh)" = "$SUM" ]`
       if (/\b(?:(?:md5|sha\d+|b2)sum|shasum)\b/.test(args.join(" "))) steps.push({ kind: "hash", names: fileKey(args.join(" ")) });
       // `openssl dgst a.sh | awk '$2 != "..." { exit 1 }'`
       const compares = program === "awk" ? isPiped && /[!=]=[^]*\bexit\b/.test(args.join(" ")) : !/^\[\[?$|^test$/.test(program) || args.some((arg) => /^(?:==?|!=|=~)$/.test(arg));
-      if (compares && !isIgnored) steps.push({ kind: "compare", isLoose });
+      if (compares) steps.push({ kind: "compare", isLoose, isIgnored });
     } else if (/^(?:gpgv?2?|cosign|minisign|openssl|slsa-verifier|signify|gh)$/.test(program)) {
-      if ((program.startsWith("gpgv") || args.some((arg) => /^-{0,2}(?:verify(?:-blob|-artifact)?|V|attestation)$/.test(arg))) && !isIgnored) steps.push({ kind: "check", names: fileKey(args.join(" ")), isLoose });
+      if ((program.startsWith("gpgv") || args.some((arg) => /^-{0,2}(?:verify(?:-blob|-artifact)?|V|attestation)$/.test(arg)))) steps.push({ kind: "check", names: fileKey(args.join(" ")), isLoose, isIgnored });
     } else if (/^(?:echo|printf|cat)$/.test(program)) {
       fed = args.join(" ");
       if (program === "cat" && args.length === 1 && !flowing) source = args[0];
@@ -450,9 +450,12 @@ interface Stored {
   how: Hidden;
   /** Every name it went by, first the one it was downloaded under. */
   trail: string[];
+  /** It was checked, but nothing came of the result. */
+  isUnheeded?: boolean;
 }
 
 const MAX_TRAIL = 20;
+const MAX_NOTED = 2_000_000;
 /** Folders that hold more than what one archive puts there. */
 const SHARED_FOLDER =
   /^(?:|\.\.?|\/|~|\$(?:HOME|PWD|TMPDIR|TEMP|TMP|RUNNER_TEMP|GITHUB_WORKSPACE|PREFIX)|(?:~|\$HOME|\/root|\/home\/[^/]+)(?:\/\.local(?:\/(?:share|lib))?)?|(?:\/usr)?(?:\/local)?(?:\/(?:s?bin|lib(?:64|exec)?|share|src|opt|etc|include))?|\/(?:var\/)?tmp|\/(?:opt|app|src|srv|code|work|workspace|build|home|root|mnt|data)|.*\/s?bin|⟦[^⟧]*(?:homedir|tmpdir|gettempdir|cwd|getPath|getAppPath|expanduser|Path\.home)[^⟧]*⟧)$/;
@@ -480,6 +483,7 @@ class StoredFiles {
   /** Programs by name; a shell finds these without their folder. */
   private readonly programs = new Map<string, Set<string>>();
   private readonly searched = new Set<string>();
+  private noted = 0;
 
   get isEmpty(): boolean {
     return this.files.size === 0 && this.folders.size === 0;
@@ -500,8 +504,8 @@ class StoredFiles {
     return this.files.has(file) || this.folders.has(file);
   }
 
-  set(file: string, how: Hidden, trail: readonly string[] = []): void {
-    this.files.set(file, { how, trail: [...trail.slice(0, MAX_TRAIL), file] });
+  set(file: string, how: Hidden, source?: Stored): void {
+    this.files.set(file, movedOn({ how, trail: [], ...source }, file));
     this.own.delete(file);
     const known = this.programs.get(nameOf(file));
     if (known) known.add(file);
@@ -512,7 +516,7 @@ class StoredFiles {
   copy(from: string, to: string): boolean {
     const source = this.get(from);
     if (!source || from === to) return false;
-    this.set(to, source.how, source.trail);
+    this.set(to, source.how, source);
     if (!this.files.has(from)) this.addFolder(to, source);
     return true;
   }
@@ -523,7 +527,7 @@ class StoredFiles {
     if (!source) return false;
     for (const folder of folders) {
       const members = step.members.filter((member) => member && !/[*?[]/.test(member));
-      for (const member of members) this.set(inFolder(folder, member), source.how, source.trail);
+      for (const member of members) this.set(inFolder(folder, member), source.how, source);
       if (step.members.length > 0) continue;
       this.addFolder(folder, source);
       for (const name of foldersNamed(step.from ?? "")) this.addFolder(inFolder(folder, name), source);
@@ -532,7 +536,7 @@ class StoredFiles {
   }
 
   private addFolder(folder: string, source: Stored): void {
-    if (!SHARED_FOLDER.test(folder)) this.folders.set(folder, { how: source.how, trail: [...source.trail.slice(0, MAX_TRAIL), folder] });
+    if (!SHARED_FOLDER.test(folder)) this.folders.set(folder, movedOn(source, folder));
   }
 
   /** The script puts something of its own here. */
@@ -548,6 +552,13 @@ class StoredFiles {
     for (const known of [this.files, this.folders]) for (const [file, { trail }] of known) if (isNamed(names, trail)) known.delete(file);
   }
 
+  /** Notes a check that the script does not wait for. */
+  leaveUnheeded(names: string | undefined): void {
+    // This only words the finding, so a script with thousands of checks gets the plain words.
+    if ((this.noted += this.files.size + this.folders.size) > MAX_NOTED) return;
+    for (const known of [this.files, this.folders]) for (const stored of known.values()) if (isNamed(names, stored.trail)) stored.isUnheeded = true;
+  }
+
   /** `PATH="$D:$PATH"` */
   search(folders: string): void {
     for (const folder of folders.split(":")) if (folder && !/^\$\{?PATH\}?$/.test(folder)) this.searched.add(fileKey(folder).replace(/(.)\/$/, "$1"));
@@ -561,6 +572,8 @@ class StoredFiles {
     return stored === undefined ? undefined : this.files.get(stored);
   }
 }
+
+const movedOn = (source: Stored, name: string): Stored => ({ ...source, trail: [...source.trail.slice(0, MAX_TRAIL), name] });
 
 /** What an archive is known by that comes through a pipe. */
 const originOf = (name: string | undefined, folders: readonly string[]) => name || `| ${folders[0]}`;
@@ -616,7 +629,7 @@ export interface StoredRun {
   at: number;
   how: Hidden;
   /** It is checked, but the script goes on when the check fails. */
-  isCheckIgnored?: boolean;
+  isUnheeded: boolean;
 }
 
 /**
@@ -662,12 +675,12 @@ export function storedRuns(texts: readonly string[], stopsOnError = true): Store
         const started = stored.startedBy(file, step.isCommand) ?? (step.isCommand ? undefined : folder.namesOf(file).slice(1).map((name) => stored.startedBy(name, false))[0]);
         if (started === undefined || reported.has(started.trail[0])) continue;
         reported.add(started.trail[0]);
-        found.push({ at, how: started.how });
-      } else if (step.isLoose && !stopsOnError) continue;
-      else if (step.kind === "check") stored.clear(step.names === undefined ? undefined : settled(step.names));
-      else {
-        for (const names of hashed) stored.clear(names);
-        hashed.clear();
+        found.push({ at, how: started.how, isUnheeded: started.isUnheeded === true });
+      } else {
+        const isHeeded = !step.isIgnored && (stopsOnError || !step.isLoose);
+        const checked = step.kind === "compare" ? [...hashed] : [step.names === undefined ? undefined : settled(step.names)];
+        for (const names of checked) if (isHeeded) stored.clear(names); else stored.leaveUnheeded(names);
+        if (isHeeded && step.kind === "compare") hashed.clear();
       }
     }
   });
@@ -685,7 +698,7 @@ export function hiddenRuns<At>(steps: readonly { at: At; step: FileStep }[], isC
   for (const { step } of steps) {
     if (step.kind === "store") stored.set(step.file, step.how);
     else if ((step.kind === "copy" || step.kind === "unpack") && moves.length < 400) moves.push(step);
-    else if (step.kind === "check") checks.push(step.names);
+    else if (step.kind === "check" && !step.isIgnored) checks.push(step.names);
     else if (step.kind === "path") stored.search(step.folders);
   }
   // A file that is moved is the same code under another name, and so is what comes out of an archive.
