@@ -12,6 +12,12 @@ CONTAINMENT = {"is_relative_to", "relative_to", "commonpath", "commonprefix"}
 CONTAINING_NAME = re.compile(r"(?:safe|within|inside|contain|travers|valid|check|verif|sanit|filter)", re.I)
 blocks = [node for node in nodes if isinstance(node, (ast.With, ast.AsyncWith))]
 held_by_block = {id(item.context_expr) for block in blocks for item in block.items}
+# "with ... as t", by the function it is in and the name.
+named_blocks = {}
+for block in blocks:
+    for item in block.items:
+        if isinstance(item.optional_vars, ast.Name):
+            named_blocks.setdefault((scope_of.get(id(block)), item.optional_vars.id), []).append((block, item.context_expr))
 annotations = {
     (id(node), arg.arg): arg.annotation for node in nodes if isinstance(node, FUNCTIONS)
     for arg in [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs] if arg.annotation
@@ -40,10 +46,7 @@ def archive_openers(value, line, depth=0):
         return [value]
     elif isinstance(value, ast.Name):
         # "with ... as t" gives the name its value for the lines in the block, whatever other blocks do.
-        around = [
-            item.context_expr for block in blocks if spans(block, line) and scope_of.get(id(block)) == declared_in(value)
-            for item in block.items if isinstance(item.optional_vars, ast.Name) and item.optional_vars.id == value.id
-        ]
+        around = [source for block, source in named_blocks.get((declared_in(value), value.id), []) if spans(block, line)]
         sources = values_of(value)
         choices = [max(around, key=lambda source: source.lineno)] if around else [source for source in sources if id(source) not in held_by_block] or sources
     else:
@@ -90,29 +93,71 @@ def is_named_check(call):
     name = getattr(call.func, "id", None)
     return name is not None and name not in functions and name in imported_names and bool(CONTAINING_NAME.search(name))
 
+def names_in(value):
+    return {sub.id for sub in ast.walk(value) if isinstance(sub, ast.Name)}
+
 def looks_at_entries(node, names):
     """Whether a loop or a comprehension goes over an archive and leaves out, or stops at, what does not belong."""
     if isinstance(node, (ast.For, ast.AsyncFor)):
-        return mentions(node.iter, names) and any(decides(statement) for statement in node.body)
+        return mentions(node.iter, names) and decides(node)
+    # any(".." in name for name in archive.getnames())
+    outcome = [node.elt] if isinstance(getattr(node, "elt", None), (ast.Compare, ast.BoolOp, ast.UnaryOp, ast.Call)) else []
     generators = getattr(node, "generators", [])
-    return any(mentions(part.iter, names) and keeps_inside(part.ifs) for part in generators)
+    return any(mentions(part.iter, names) and any(names_in(part.target) & names_in(test) and keeps_inside([test]) for test in [*part.ifs, *outcome]) for part in generators)
 
-def decides(statement):
-    """Whether a statement in a loop over the entries makes something of where an entry goes."""
-    for sub in ast.walk(statement):
-        if isinstance(sub, (ast.If, ast.IfExp)) and keeps_inside([sub.test]):
+def only_tells(statements):
+    """Whether code does no more than write a message."""
+    return all(
+        isinstance(statement, ast.Pass) or isinstance(statement, ast.Expr) and (isinstance(statement.value, ast.Constant) or isinstance(statement.value, ast.Call) and
+            (getattr(statement.value.func, "id", None) == "print" or getattr(statement.value.func, "attr", None) in ("debug", "info", "warning", "warn", "error", "exception", "critical", "log", "write")))
+        for statement in statements
+    )
+
+def decides(loop):
+    """Whether a loop over the entries makes something of where an entry goes."""
+    parts = [sub for statement in loop.body for sub in ast.walk(statement)]
+    # What is worked out from the entry says something about it too; a folder that is the same for all of them does not.
+    entry, made_from = names_in(loop.target), {}
+    given = []
+    for sub in parts:
+        if isinstance(sub, ast.Assign):
+            given += [(target, sub.value) for target in sub.targets]
+        elif isinstance(sub, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and sub.value is not None:
+            given.append((sub.target, sub.value))
+        elif isinstance(sub, (ast.For, ast.AsyncFor)):
+            given.append((sub.target, sub.iter))
+    given = [(names_in(target), value, names_in(value)) for target, value in given]
+    for targets, value, _ in given:
+        for name in targets:
+            made_from.setdefault(name, []).append(value)
+    for _ in range(5):
+        size = len(entry)
+        for targets, _, used in given:
+            if used & entry:
+                entry |= targets
+        if len(entry) == size:
+            break
+    alone = {id(sub.value) for sub in parts if isinstance(sub, ast.Expr)}
+    ignored = {id(sub) for node in parts if isinstance(node, ast.Try) and node.handlers and all(only_tells(handler.body) for handler in node.handlers) for statement in node.body for sub in ast.walk(statement)}
+
+    def is_about_place(test):
+        used = names_in(test)
+        return bool(used & entry) and keeps_inside([test, *(value for name in used & entry for value in made_from.get(name, [])[:20])])
+
+    for sub in parts:
+        if isinstance(sub, ast.If) and not (only_tells(sub.body) and only_tells(sub.orelse)) and is_about_place(sub.test):
             return True
-        if isinstance(sub, ast.Assert) and keeps_inside([sub.test]):
+        if isinstance(sub, (ast.IfExp, ast.Assert)) and is_about_place(sub.test):
             return True
+        if not isinstance(sub, ast.Call) or id(sub) in ignored or not names_in(sub) & entry:
+            continue
         # relative_to() raises by itself; a helper may do the same.
-        if isinstance(sub, ast.Attribute) and sub.attr == "relative_to":
+        if isinstance(sub.func, ast.Attribute) and sub.func.attr == "relative_to":
             return True
-        if isinstance(sub, ast.Expr) and isinstance(sub.value, ast.Call):
-            made = function_called(sub.value)
-            if made is not None and keeps_inside(function_bodies.get(made, [])) and any(isinstance(part, ast.Raise) for body in function_bodies.get(made, []) for part in ast.walk(body)):
-                return True
-            if made is None and is_named_check(sub.value):
-                return True
+        made = function_called(sub)
+        body = function_bodies.get(made, [])
+        if id(sub) in alone and is_named_check(sub) if made is None else keeps_inside(body) and any(isinstance(part, ast.Raise) for statement in body for part in ast.walk(statement)):
+            return True
     return False
 
 first_checks = {}
@@ -180,6 +225,13 @@ def is_known_archive(opener):
         known_archives[id(opener)] = is_own_or_hashed(opener)
     return known_archives[id(opener)]
 
+hashed_files = []
+
+def hashed_archives():
+    if not hashed_files:
+        hashed_files.append(checked_things({scope_of.get(id(opener)) for opener in tar_openers})[0])
+    return hashed_files[0]
+
 def is_own_or_hashed(opener):
     """Whether the same function has just written the archive, or insists on its hash."""
     path = archive_of(opener)
@@ -188,7 +240,7 @@ def is_own_or_hashed(opener):
     written = [other for other in tar_openers if opened_mode(other)[:1] in ("w", "x", "a") and scope_of.get(id(other)) == scope_of.get(id(opener)) and other.lineno < opener.lineno]
     if any(ast.dump(archive_of(other)) == ast.dump(path) for other in written if archive_of(other) is not None):
         return True
-    return bool(set(texts_of(path)) & checked_things({scope_of.get(id(opener))})[0])
+    return bool(set(texts_of(path)) & hashed_archives())
 
 def unpacks_unchecked_tar(call):
     if not is_extraction(call) or sets_filter or not is_unfiltered(call):

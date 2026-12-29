@@ -37,6 +37,14 @@ const TRUSTS_THE_ARCHIVE = [
   "def get(p, d):\n    with tarfile.open(p) as t:\n        for m in t.getmembers():\n            if m.name.endswith('.pyc'):\n                continue\n            t.extract(m, d)",
   // The outcome of the check changes nothing.
   "def get(p, d):\n    with tarfile.open(p) as t:\n        for m in t.getmembers():\n            print((Path(d) / m.name).is_relative_to(d))\n        t.extractall(d)",
+  // The condition is not about the entry, or nothing comes of it.
+  "def get(p, d):\n    with tarfile.open(p) as t:\n        for m in t.getmembers():\n            if '..' in d:\n                raise ValueError(d)\n        t.extractall(d)",
+  "def get(p, d):\n    with tarfile.open(p) as t:\n        for m in t.getmembers():\n            if '..' in m.name:\n                print('odd')\n        t.extractall(d)",
+  "def get(p, d, root):\n    with tarfile.open(p) as t:\n        for m in t.getmembers():\n            Path(d).relative_to(root)\n        t.extractall(d)",
+  "def get(p, d, root):\n    with tarfile.open(p) as t:\n        t.extractall(d, members=[m for m in t.getmembers() if Path(d).is_relative_to(root)])",
+  "def check(d):\n    if '..' in d:\n        raise ValueError(d)\ndef get(p, d):\n    with tarfile.open(p) as t:\n        for m in t.getmembers():\n            check(d)\n        t.extractall(d)",
+  "def get(p, d, root):\n    with tarfile.open(p) as t:\n        for m in t.getmembers():\n            try:\n                (Path(d) / m.name).relative_to(root)\n            except ValueError as error:\n                log.warning(error)\n        t.extractall(d)",
+  "from paths import is_safe\ndef get(p, d):\n    with tarfile.open(p) as t:\n        for m in t.getmembers():\n            if not is_safe(m):\n                print('odd')\n        t.extractall(d)",
   // It is another archive that is checked.
   "def get(p, q, d):\n    with tarfile.open(q) as o:\n        for m in o.getmembers():\n            if not (Path(d) / m.name).resolve().is_relative_to(d):\n                raise ValueError(m.name)\n    with tarfile.open(p) as t:\n        t.extractall(d)",
   // The check comes too late.
@@ -64,6 +72,12 @@ const KEEPS_FILES_IN = [
   "from .archives import safe_members\ndef get(p, d):\n    with tarfile.open(p) as t:\n        t.extractall(d, members=safe_members(t, d))",
   "def get(p, d):\n    with tarfile.open(p) as t:\n        t.extractall(d, members=[m for m in t.getmembers() if (Path(d) / m.name).resolve().is_relative_to(d)])",
   "def check(t, d):\n    for m in t.getmembers():\n        (Path(d) / m.name).resolve().relative_to(d)\n        if m.issym():\n            raise ValueError(m.name)\ndef get(p, d):\n    with tarfile.open(p) as t:\n        check(t, d)\n        t.extractall(d)",
+  // The outcome is kept in a variable first, or decides what is taken along.
+  "def get(p, d):\n    with tarfile.open(p) as t:\n        for m in t.getmembers():\n            target = (Path(d) / m.name).resolve()\n            inside = target.is_relative_to(d)\n            if not inside:\n                raise ValueError(m.name)\n        t.extractall(d)",
+  "def get(p, d):\n    keep = []\n    with tarfile.open(p) as t:\n        for m in t.getmembers():\n            if '..' not in Path(m.name).parts:\n                keep.append(m)\n        t.extractall(d, members=keep)",
+  "def get(p, d):\n    with tarfile.open(p) as t:\n        for m in t.getmembers():\n            name = m.name.lstrip('/')\n            try:\n                (Path(d) / name).resolve().relative_to(d)\n            except ValueError:\n                continue\n            t.extract(m, d)",
+  "def get(p, d):\n    with tarfile.open(p) as t:\n        if any('..' in Path(n).parts for n in t.getnames()):\n            raise ValueError(p)\n        t.extractall(d)",
+  "def get(p, d):\n    with tarfile.open(p) as t:\n        members = t.getmembers()\n        for i in range(len(members)):\n            m = members[i]\n            if '..' in m.name:\n                raise ValueError(m.name)\n        t.extractall(d)",
   // A Python that has no filters yet.
   "def get(p, d):\n    with tarfile.open(p) as t:\n        try:\n            t.extractall(d, filter='data')\n        except TypeError:\n            t.extractall(d)",
   "def get(p, d):\n    with tarfile.open(p) as t:\n        if hasattr(tarfile, 'data_filter'):\n            t.extractall(d, filter='data')\n        else:\n            t.extractall(d)",
