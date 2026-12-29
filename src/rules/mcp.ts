@@ -607,12 +607,19 @@ export const mcpRules: AuditRule[] = [
           ? collectLineMatches(
               ctx,
               this,
-              /\b(?:await\s+)?fetch\s*\(/,
-              "Outbound `fetch()` runs after `dns.lookup()` SSRF validation without connect-time IP pinning, leaving a DNS rebinding (TOCTOU) window."
+              /\b(?:await\s+)?(?:net\.)?fetch\s*\(/,
+              "Outbound `fetch()` runs after `dns.lookup()` SSRF validation without connect-time IP pinning, leaving a DNS rebinding (TOCTOU) window.",
+              (line) => !/^\s*(?:public\s+|private\s+|protected\s+)?(?:static\s+)?async\s+fetch\s*\(/.test(line)
             )
           : [];
+      const bracketedIsIpFindings = collectLineMatches(
+        ctx,
+        this,
+        /\b(?:net\.)?isIP\s*\(\s*[a-zA-Z_$][\w$]*\.hostname\s*\)/,
+        "`isIP(url.hostname)` does not strip IPv6 brackets (`[...]`), so `new URL(\"https://[::1]/\").hostname` returns `0` and bypasses literal-IP SSRF checks."
+      );
 
-      return [...naiveIpv6Findings, ...rebindingFindings];
+      return [...naiveIpv6Findings, ...rebindingFindings, ...bracketedIsIpFindings];
     }
   },
   {
@@ -692,9 +699,10 @@ export const mcpRules: AuditRule[] = [
         );
       const exchangesToken =
         /\b(?:grant_type|authorization_code|exchangeCode|token_endpoint)\b|\/oauth\/token\b/i.test(ctx.content);
-      const checksState = /\b(?:expectedState|storedState|verifyState|validateState|session\.state|oauthState|stateMismatch)\b|state\s*[!=]==?\s*/i.test(
-        ctx.content
-      );
+      const checksState =
+        /\b(?:expectedState|storedState|verifyState|validateState|session\.state|oauthState|stateMismatch)\b|state\s*[!=]==?\s*|[!=]==?\s*state\b|(?:searchParams|query)\.get\s*\(\s*["']state["']\s*\)\s*[!=]==?/i.test(
+          ctx.content
+        );
       const missingStateFindings =
         readsAuthCode && exchangesToken && !checksState && !(ctx.ast && looksUpState(ctx.ast))
           ? collectLineMatches(

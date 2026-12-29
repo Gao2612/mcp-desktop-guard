@@ -23,7 +23,7 @@ import {
 import { findUnreadBuilds } from "./unreadBuild.js";
 import { UnreadLanguageCounter } from "./unreadLanguages.js";
 
-export const TOOL_VERSION = "1.6.0";
+export const TOOL_VERSION = "1.6.1";
 
 interface IgnoreConfig {
   ignoreRules: string[];

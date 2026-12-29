@@ -475,7 +475,7 @@
     ],
     "description": "Detects MCP HTTP/OAuth proxy SSRF guards that rely on naive `::ffff:` string-prefix stripping without full IPv6 16-bit group parsing (bypassed by hex IPv4-mapped `::ffff:a9fe:a9fe`, SIIT, NAT64 `64:ff9b::`, or 6to4), or that validate `dns.lookup()` addresses and then issue an unpinned `fetch()` vulnerable to DNS rebinding (TOCTOU).",
     "remediation": "Parse IPv6 literals into 8 16-bit groups (checking IPv4-mapped, SIIT, IPv4-compatible, NAT64, and 6to4 embeddings) and pin the validated IP at socket connect time using a custom `lookup` callback (e.g., `undici` `Agent({ connect: { lookup } })` or `node:https` `lookup`).",
-    "evaluateHash": "0a5c6d992b0889e0fe1cd698ab35f4d6d14a097e9809e7538631ad8a22aaaeea"
+    "evaluateHash": "7910954c0eeae89a0857d652185479e2ae44bf94feca0842adad268e587edcb6"
   },
   {
     "id": "MCP-010",
@@ -494,7 +494,7 @@
     ],
     "description": "Detects MCP OAuth/auth callback handlers that redirect directly to an unvalidated request-supplied `redirect_uri`/`returnTo` parameter (open redirect / token theft) or exchange an OAuth authorization `code` without visible CSRF `state` verification.",
     "remediation": "Validate `redirect_uri` against an exact pre-registered allowlist (or strict same-origin relative path) before redirecting, and bind every OAuth authorization flow to a single-use cryptographic `state` + PKCE `code_verifier`.",
-    "evaluateHash": "1458b025eabf22d626645893e5f18a183270b70f0ec5448b5e12b0b4191cf7a4"
+    "evaluateHash": "be3dc8bf26e20a707d8d17ba9fa6ddd42393ace9e2588718d5039e1e5f431a62"
   },
   {
     "id": "MCP-011",
