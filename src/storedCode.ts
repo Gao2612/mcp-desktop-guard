@@ -167,6 +167,8 @@ function withoutPrefix(words: string[]): string[] {
 
 const isAddress = (word: string) => /^(?:https?|ftp):\/\//i.test(word) || /^\$\{?\w*(?:URL|URI|LINK|ADDRESS)\w*\}?/i.test(word);
 
+const nameInAddress = (address: string): string | undefined => address.replace(/[?#].*$/, "").split("/").slice(3).pop() || undefined;
+
 /** The files `curl`, `wget` and PowerShell's equivalents write. */
 function downloadedFiles(program: string, args: string[]): string[] {
   const files: string[] = [];
@@ -193,7 +195,7 @@ function downloadedFiles(program: string, args: string[]): string[] {
   }
   if (!named && (remoteName || program === "wget"))
     for (const address of addresses) {
-      const name = address.replace(/[?#].*$/, "").split("/").slice(3).pop();
+      const name = nameInAddress(address);
       if (name) files.push(name);
     }
   return folder === "/" ? files : files.map((file) => folder + file);
@@ -329,11 +331,24 @@ function runBy(program: string, args: string[]): { file?: string; program?: stri
   return {};
 }
 
+/** `RUN ["sh", "a.sh"]` and the like, as the command line it stands for. */
+function withoutExecForm(text: string): string {
+  const [, start, list] = /^(\s*(?:RUN|CMD|ENTRYPOINT|ADD|COPY)\s+(?:--\S+\s+)*)(\[.*\])\s*$/s.exec(text.slice(0, MAX_LENGTH)) ?? [];
+  if (!list) return text;
+  try {
+    const words: unknown[] = JSON.parse(list);
+    return words.every((word) => typeof word === "string") ? start + words.map((word) => JSON.stringify(word)).join(" ") : text;
+  } catch {
+    // Docker reads such a line as a shell command as well.
+    return text;
+  }
+}
+
 /** What a command line does with files, in the order it is written. */
 export function fileSteps(text: string, depth = 0): FileStep[] {
   if (depth > 3) return [];
   const steps: FileStep[] = [];
-  const commands = commandsOf(text);
+  const commands = commandsOf(withoutExecForm(text));
   // What flows through the pipe that the current command is part of.
   let flowing: Hidden | undefined;
   /** The name of the file that flows, and whether it is only a name for what comes from the network. */
@@ -402,7 +417,13 @@ export function fileSteps(text: string, depth = 0): FileStep[] {
     } else if (/^(?:ADD|COPY)$/.test(program)) {
       const files = args.filter((arg) => !arg.startsWith("--"));
       if (!files.some(isAddress)) steps.push(...copies("cp", files));
-      if (files.length === 2 && isAddress(files[0]) && !args.some((arg) => arg.startsWith("--checksum="))) steps.push({ kind: "store", file: fileKey(files[1]), how: "downloaded" });
+      const target = files.pop();
+      if (target !== undefined && !args.some((arg) => arg.startsWith("--checksum=")))
+        for (const address of files.filter(isAddress)) {
+          // Into a folder, a file keeps the name it has in its address.
+          const file = /(?:^|\/)\.{0,2}$/.test(target) ? nameInAddress(address) : "";
+          if (file !== undefined) steps.push({ kind: "store", file: fileKey(file ? `${target}/${file}` : target), how: "downloaded" });
+        }
     } else if (program === "openssl" && args[0] === "dgst" && !args.includes("-verify")) steps.push({ kind: "hash", names: fileKey(args.join(" ")) });
     else if (HASH.test(program)) {
       const reads = args.some((arg) => /^(?:-\w*c|--check)$/.test(arg));
@@ -667,6 +688,8 @@ export function storedRuns(texts: readonly string[], stopsOnError = true): Store
   // `F=/tmp/a.sh; curl -o $F ...; sh /tmp/a.sh`
   const settled = (text: string) => fileKey(text.replace(/\$(\w+)/g, (whole, name: string) => values.get(name) ?? whole).slice(0, MAX_LENGTH));
   const known = (file: string) => folder.namesOf(settled(file)).map((name) => stored.get(name)).find((found) => found !== undefined);
+  // `WORKDIR /src`, `ADD ... a.sh`, `RUN sh /src/a.sh`
+  const alsoInFolder = (file: string) => folder.namesOf(file).slice(1).forEach((name) => stored.copy(file, name));
   const found: StoredRun[] = [];
   const reported = new Set<string>();
   texts.forEach((text, at) => {
@@ -674,10 +697,12 @@ export function storedRuns(texts: readonly string[], stopsOnError = true): Store
       if (step.kind === "store") {
         const file = settled(step.file);
         stored.set(file, step.how);
+        alsoInFolder(file);
         reported.delete(file);
       } else if (step.kind === "copy") {
         const to = settled(step.to);
-        if (!folder.namesOf(settled(step.from)).some((from) => stored.copy(from, to))) stored.addOwn(to, step.from);
+        if (folder.namesOf(settled(step.from)).some((from) => stored.copy(from, to))) alsoInFolder(to);
+        else stored.addOwn(to, step.from);
       } else if (step.kind === "unpack") {
         const places = folder.placesOf(settled(step.to).replace(/(.)\/$/, "$1"), (name) => stored.isFresh(name));
         const archive = step.from === undefined || step.how ? undefined : known(step.from);
