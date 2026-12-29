@@ -1,6 +1,6 @@
 {
   "name": "mcp-desktop-guard",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "description": "Defensive static security auditor for Electron-based AI desktop clients, MCP servers, and local AI plugins.",
   "type": "module",
   "bin": {
