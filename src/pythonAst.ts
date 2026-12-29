@@ -1,6 +1,7 @@
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import path from "node:path";
 import { PY_ARCHIVES } from "./pythonArchives.js";
+import { PY_SHELLS } from "./pythonShells.js";
 import { PY_STORED_CODE } from "./pythonStoredCode.js";
 
 export interface PythonAstHit {
@@ -297,39 +298,25 @@ def shell_program(value):
             return name, value.elts[index + 1]
     return None, None
 
-def handed_variables(call):
-    """Environment variables that a call gives a value which is not fixed."""
-    names = set()
-    for kw in call.keywords:
-        if kw.arg == "env":
-            for given in [kw.value, *(values_of(kw.value) if isinstance(kw.value, ast.Name) else [])]:
-                if isinstance(given, ast.Dict):
-                    names |= {text_of(key) for key, value in zip(given.keys, given.values) if key is not None and text_of(key) and constant_text(value) is None}
-    return names
-
-def runs_variable(shell, program, name):
-    """Whether a shell program runs the text in an environment variable, rather than using it as a value."""
-    name = re.escape(name)
-    if shell == "cmd":
-        # The text is put in place before the line is read.
-        return re.search("%" + name + "%", program, re.I) is not None
-    if shell in ("powershell", "pwsh"):
-        return re.search(r"\\$\\{?env:" + name + r"\\b", program, re.I) is not None and re.search(r"\\b(?:iex|invoke-expression)\\b|scriptblock\\]::create|invokescript|&\\s*\\(?\\s*\\$", program, re.I) is not None
-    used = r"[\\"']?\\$\\{?" + name + r"\\b"
-    return re.search(r"\\beval\\b[^\\n;]*" + used + r"|(?:^|[;&|(\\n]|\\b(?:then|do|else|exec)\\b)\\s*" + used + r"|\\b(?:ba|z|da|k)?sh\\s+-c\\s+" + used, program) is not None
-
-def has_open_program(call):
-    """Whether a call starts a shell with a program that is not fixed, or that runs what it is handed."""
+${PY_SHELLS}
+def open_program(call):
+    """How a call starts a shell with a program that is not fixed, or that runs what a variable holds."""
     shell, program = shell_program(call.args[0])
     if program is None:
-        return False
+        return None
     steps_left[0] = 400
     text = constant_text(program)
     # A script that is too long for the call is kept in a constant.
     trusts_constants[0] = True
     texts = [text] if text is not None else settled_texts(program)
     trusts_constants[0] = False
-    return not texts or any(runs_variable(shell, text, name) for name in handed_variables(call) for text in texts)
+    if not texts:
+        return "starting a shell with a dynamic program"
+    for text in texts:
+        for name, is_place, is_quoted in sorted(variables_run(shell, text)):
+            if is_open_variable(call, name, is_place, is_quoted):
+                return f"starting a shell with a program that runs the text in the variable {name[:60]}"
+    return None
 
 PRIVATE_FILES = re.compile(r"\\.ssh/id_\\w+$|\\.aws/credentials$|\\.netrc$|\\.npmrc$|\\.pypirc$|\\.git-credentials$|\\.kube/config$|\\.docker/config\\.json$|/etc/shadow$|application_default_credentials\\.json$")
 
@@ -758,8 +745,10 @@ for node in nodes:
     elif name in SUBPROCESS_CALLS:
         if any(kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value for kw in node.keywords):
             hits.append(with_command({"kind": "shell", "line": line, "column": col, "detail": f"{name}(..., shell=True)"}, node))
-        elif node.args and has_open_program(node):
-            hits.append({"kind": "shell", "line": line, "column": col, "detail": f"{name}() starting a shell with a dynamic program"})
+        elif node.args:
+            how = open_program(node)
+            if how is not None:
+                hits.append({"kind": "shell", "line": line, "column": col, "detail": f"{name}() {how}"})
     elif name == "http:connection.request":
         variables = set().union(*(environment_in(part) for part in [*node.args[1:3], *(kw.value for kw in node.keywords if kw.arg == "body")]))
         if "*" in variables:
