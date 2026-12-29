@@ -174,6 +174,7 @@ const PYTHON_THAT_RUNS_IT = [
   `def save(path, data):\n    with open(path, "w") as f:\n        f.write(data)\nsave("a.json", "{}")\nsave("run.sh", requests.get(${U}).text)\nos.system("sh run.sh")`,
 ];
 const PYTHON_THAT_DOES_NOT = [
+  `subprocess.run(["curl", "-o", p, u], check=True)\nif hashlib.sha256(Path(p).read_bytes()).hexdigest() != s:\n    sys.exit("bad")\nsubprocess.run([p])`,
   `def install():\n    urllib.request.urlretrieve(u, p)\n    if hashlib.sha256(Path(p).read_bytes()).hexdigest() != s:\n        raise RuntimeError("bad")\n    subprocess.run([p])`,
   `Path("a.png").write_bytes(base64.b64decode(B))\nos.startfile("a.png")`,
   `open("d.json","w").write(requests.get(${U}).text)\nsubprocess.run(["python3", "load.py", "d.json"])`,
@@ -232,6 +233,9 @@ test("Python that writes what it downloads or decodes and then starts it is repo
 
 const TGZ = `${SITE}/tool-1.2-linux.tar.gz`;
 const ARCHIVES_THAT_RUN: string[][] = [
+  ['get() { curl -L "$1" | tar xz -C "$T"; }', "T=$(mktemp -d)", `get ${SITE}/a.tgz`, "$T/install.sh"],
+  ['get() { curl -o "$T/a.sh" "$1"; }', 'T="$(mktemp -d)"', `get ${SITE}/a`, "sh $T/a.sh"],
+  ["TMPDIR=$(mktemp -d)", `curl -L ${SITE}/a.tgz | tar xz -C $TMPDIR`, "$TMPDIR/run"],
   [`curl -fsSL ${SITE}/a.tgz -o a.tgz`, "tar xzf a.tgz -C /opt/tool", "/opt/tool/install.sh"],
   [`curl -fsSL ${SITE}/a.tgz | tar xz -C /opt/tool`, "/opt/tool/bin/tool --version"],
   [`curl -fsSL ${SITE}/a.tgz | tar -xz --strip-components=1 --directory=/opt/tool -f -`, "bash /opt/tool/install.sh"],
@@ -264,6 +268,9 @@ const ARCHIVES_THAT_RUN: string[][] = [
   [`curl -L ${SITE}/a.tgz | tar xz -C /opt/a`, "cp conf.json /opt/a", "/opt/a/run"]
 ];
 const ARCHIVES_THAT_DO_NOT: string[][] = [
+  [`curl -L ${SITE}/a.tgz | tar xz -C $TMPDIR`, "$TMPDIR/run"],
+  [`curl -L ${SITE}/a.tgz | tar xz -C /opt/a`, "python3 -m venv /opt/a/venv", "/opt/a/venv/bin/pip list"],
+  [`curl -L ${SITE}/a.tgz | tar xz -C /opt/a`, "git clone https://git.example.test/b /opt/a/b", "sh /opt/a/b/run.sh"],
   [`curl -Lo a.tgz ${SITE}/a.tgz`, 'echo "$SUM  a.tgz" | sha256sum -c -', "tar xzf a.tgz -C /opt/tool", "/opt/tool/run"],
   [`curl -Lo a.tgz ${SITE}/a.tgz`, "tar xzf a.tgz -C /opt/tool", 'echo "$SUM  a.tgz" | sha256sum -c -', "/opt/tool/run"],
   [`curl -Lo a.tgz ${SITE}/a.tgz`, "tar xzf a.tgz -C /opt/tool", "gpg --verify a.tgz.sig a.tgz", "mv /opt/tool/x /usr/local/bin/x", "x run"],
@@ -317,6 +324,7 @@ const JS_ARCHIVES_THAT_RUN = [
   `fs.writeFileSync(zip, Buffer.from(await r.arrayBuffer())); const options = { file: zip, C: dir }; tar.extract(options); fs.renameSync(path.join(dir, "pkg"), home); spawn(path.join(home, "tool"));`
 ];
 const JS_ARCHIVES_THAT_DO_NOT = [
+  `fs.writeFileSync(zip, Buffer.from(await r.arrayBuffer())); await extract(zip, { dir }); fs.writeFileSync(path.join(dir, "run.js"), "start()"); fork(path.join(dir, "run.js"));`,
   `const b = Buffer.from(await r.arrayBuffer()); if (crypto.createHash("sha256").update(b).digest("hex") !== sum) throw new Error("bad"); fs.writeFileSync(zip, b); await extract(zip, { dir }); spawn(path.join(dir, "tool"));`,
   `const b = Buffer.from(await r.arrayBuffer()); if (crypto.createHash("sha256").update(b).digest("hex") !== sum) throw new Error("bad"); new AdmZip(b).extractAllTo(dir); spawn(path.join(dir, "tool"));`,
   `fs.writeFileSync(zip, Buffer.from(await r.arrayBuffer())); if (crypto.createHash("sha256").update(fs.readFileSync(zip)).digest("hex") !== sum) throw new Error("bad"); await tar.x({ file: zip, cwd: dir }); spawn(path.join(dir, "tool"));`,
@@ -336,6 +344,9 @@ const PYTHON_ARCHIVES_THAT_RUN = [
   `urllib.request.urlretrieve(u, p)\nsubprocess.run(["tar", "-xzf", p, "-C", d])\nshutil.move(f"{d}/tool", dest)\nsubprocess.run([dest])`
 ];
 const PYTHON_ARCHIVES_THAT_DO_NOT = [
+  `subprocess.run(["curl", "-o", p, u], check=True)\nif hashlib.sha256(Path(p).read_bytes()).hexdigest() != s:\n    sys.exit("bad")\ntarfile.open(p).extractall(d)\nsubprocess.run([f"{d}/tool"])`,
+  `urllib.request.urlretrieve(u, p)\ntarfile.open(p).extractall(d)\nv = os.path.join(d, "venv")\nsubprocess.run([sys.executable, "-m", "venv", v])\nsubprocess.run([os.path.join(v, "bin", "python3"), "-m", "pip", "list"])`,
+  `urllib.request.urlretrieve(u, p)\ntarfile.open(p).extractall(d)\nwith open(f"{d}/run.py", "w") as f:\n    f.write("print(1)")\nsubprocess.run(["python3", f"{d}/run.py"])`,
   `urllib.request.urlretrieve(u, p)\nif hashlib.sha256(Path(p).read_bytes()).hexdigest() != s:\n    raise RuntimeError("bad")\nshutil.unpack_archive(p, d)\nsubprocess.run([f"{d}/tool"])`,
   `b = requests.get(u).content\nif hashlib.sha256(b).hexdigest() != s:\n    raise SystemExit(1)\nzipfile.ZipFile(io.BytesIO(b)).extractall(d)\nsubprocess.run([f"{d}/tool"])`,
   `urllib.request.urlretrieve(u, p)\nzipfile.ZipFile(p).extractall(d)\nsubprocess.run([f"{e}/tool"])\nopen(f"{d}/a.txt").read()`,

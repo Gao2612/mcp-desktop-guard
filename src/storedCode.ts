@@ -12,8 +12,8 @@ export type FileStep =
   | { kind: "copy"; from: string; to: string }
   /** An archive is unpacked into a folder, or only `members` of it. `how` is for one that comes through a pipe; then `from` is only its name. */
   | { kind: "unpack"; from?: string; how?: Hidden; to: string; members: string[] }
-  /** A file that the script writes itself. */
-  | { kind: "own"; file: string }
+  /** A file that the script writes itself, or a folder that is made with everything in it, such as a virtual environment. */
+  | { kind: "own"; file: string; isFolder?: boolean }
   /** Another working folder; without `to` it is not known. A new step or container layer starts in `WORKDIR` again. */
   | { kind: "cd"; to?: string; isBase?: boolean }
   | { kind: "start" }
@@ -23,8 +23,8 @@ export type FileStep =
   | { kind: "run"; file: string; isCommand?: boolean }
   /** A folder that is added to the search path of programs. */
   | { kind: "path"; folders: string }
-  /** `NAME=value`; without a value when that is not written out. */
-  | { kind: "name"; name: string; value?: string }
+  /** `NAME=value`; without a value when that is not written out. `$(mktemp -d)` is a folder of its own. */
+  | { kind: "name"; name: string; value?: string; isTemporary?: boolean }
   /** A checksum that is only worked out; `compare` is a test that may use it. */
   | { kind: "hash"; names: string }
   | { kind: "compare"; isLoose: boolean; isIgnored: boolean }
@@ -357,7 +357,7 @@ export function fileSteps(text: string, depth = 0): FileStep[] {
     for (const word of named) {
       const [, name, value] = /^([A-Za-z_]\w*)=(.*)$/s.exec(word) ?? [];
       if (name === "PATH") steps.push({ kind: "path", folders: value });
-      else if (name && (TEMPORARY.test(value) || (!value && commands[index + 1]?.words[0] === "mktemp"))) steps.push({ kind: "name", name, value: `/tmp/mktemp-${name}` });
+      else if (name && (TEMPORARY.test(value) || (!value && commands[index + 1]?.words[0] === "mktemp"))) steps.push({ kind: "name", name, isTemporary: true });
       else if (name) steps.push({ kind: "name", name, value: value && !/[$`*?]/.test(value.replace(/\$\{?\w+\}?/g, "")) ? fileKey(value) : undefined });
     }
     const program = (words[0] ?? "").replace(/\\/g, "/").split("/").pop()!.replace(/\.exe$/i, "");
@@ -420,8 +420,13 @@ export function fileSteps(text: string, depth = 0): FileStep[] {
       fed = args.join(" ");
       if (program === "cat" && args.length === 1 && !flowing) source = args[0];
       if (/\bGITHUB_PATH\b/.test(command.output ?? "")) steps.push({ kind: "path", folders: fed });
+    } else if (program === "git" && args.includes("clone")) {
+      const [, , folder] = args.filter((arg) => !arg.startsWith("-") && !/^\d+$/.test(arg));
+      if (folder) steps.push({ kind: "own", file: fileKey(folder), isFolder: true });
     } else if (INTERPRETER.test(program)) {
       const run = runBy(program, args);
+      const environment = /^python/.test(program) && args[0] === "-m" && /^(?:venv|virtualenv)$/.test(args[1] ?? "") ? args.slice(2).find((arg) => !arg.startsWith("-")) : undefined;
+      if (environment) steps.push({ kind: "own", file: fileKey(environment), isFolder: true });
       // `sh < a.sh`, `cat a.sh | sh`
       const sent = command.input ?? (isPiped && commands[index - 1].words[0] === "cat" ? commands[index - 1].words[1] : undefined);
       if (sent && !run.file && run.program === undefined) steps.push({ kind: "run", file: fileKey(sent) });
@@ -480,6 +485,9 @@ class StoredFiles {
   private readonly folders = new Map<string, Stored>();
   /** Files in such folders that came from elsewhere. */
   private readonly own = new Set<string>();
+  private readonly ownFolders = new Set<string>();
+  /** Names such as `$TMPDIR` that stand for a new folder here. */
+  private readonly fresh = new Set<string>();
   /** Programs by name; a shell finds these without their folder. */
   private readonly programs = new Map<string, Set<string>>();
   private readonly searched = new Set<string>();
@@ -494,6 +502,7 @@ class StoredFiles {
     const known = this.files.get(file);
     if (known || this.folders.size === 0 || this.own.has(file)) return known;
     for (let folder = file, depth = 0; folder && depth < 40; folder = parentOf(folder), depth++) {
+      if (this.ownFolders.has(folder)) return undefined;
       const holder = this.folders.get(folder);
       if (holder) return holder;
     }
@@ -536,7 +545,19 @@ class StoredFiles {
   }
 
   private addFolder(folder: string, source: Stored): void {
-    if (!SHARED_FOLDER.test(folder)) this.folders.set(folder, movedOn(source, folder));
+    if (this.fresh.has(folder) || !SHARED_FOLDER.test(folder)) this.folders.set(folder, movedOn(source, folder));
+  }
+
+  addFresh(name: string): void {
+    this.fresh.add(`$${name}`);
+  }
+
+  isFresh(folder: string): boolean {
+    return this.fresh.has(folder) || /^\/(?:var\/)?tmp\/[^/]/.test(folder);
+  }
+
+  addOwnFolder(folder: string): void {
+    this.ownFolders.add(folder);
   }
 
   /** The script puts something of its own here. */
@@ -607,9 +628,9 @@ class WorkingFolder {
   }
 
   /** Where something is unpacked. The working folder counts only when the script has just made it. */
-  placesOf(folder: string): string[] {
+  placesOf(folder: string, isFresh: (folder: string) => boolean): string[] {
     if (!/^\.?$/.test(folder)) return this.namesOf(folder);
-    return this.at && /^\/(?:var\/)?tmp\/[^/]/.test(this.at) ? ["", this.at] : [""];
+    return this.at && isFresh(this.at) ? ["", this.at] : [""];
   }
 }
 
@@ -658,16 +679,21 @@ export function storedRuns(texts: readonly string[], stopsOnError = true): Store
         const to = settled(step.to);
         if (!folder.namesOf(settled(step.from)).some((from) => stored.copy(from, to))) stored.addOwn(to, step.from);
       } else if (step.kind === "unpack") {
-        const places = folder.placesOf(settled(step.to).replace(/(.)\/$/, "$1"));
+        const places = folder.placesOf(settled(step.to).replace(/(.)\/$/, "$1"), (name) => stored.isFresh(name));
         const archive = step.from === undefined || step.how ? undefined : known(step.from);
         if (step.how) reported.delete(originOf(step.from && settled(step.from), places));
         stored.unpack({ ...step, from: step.from && settled(step.from), members: step.members.map(settled) }, archive, places);
-      } else if (step.kind === "own") for (const file of folder.namesOf(settled(step.file))) stored.addOwn(file);
+      } else if (step.kind === "own") {
+        for (const file of folder.namesOf(settled(step.file)))
+          if (step.isFolder) stored.addOwnFolder(file);
+          else stored.addOwn(file);
+      }
       else if (step.kind === "cd" || step.kind === "start" || step.kind === "group") folder.apply(step, step.kind === "cd" && step.to !== undefined ? settled(step.to) : undefined);
       else if (step.kind === "name") {
         // A name that changes is not the file it was before.
         if (step.value === undefined) values.delete(step.name);
         else values.set(step.name, settled(step.value));
+        if (step.isTemporary) stored.addFresh(step.name);
       } else if (step.kind === "path") stored.search(settled(step.folders));
       else if (step.kind === "hash") hashed.add(settled(step.names));
       else if (step.kind === "run") {
@@ -713,6 +739,11 @@ export function hiddenRuns<At>(steps: readonly { at: At; step: FileStep }[], isC
     }
   }
   if (stored.isEmpty) return [];
+  // Which came last, the archive or what the code writes there itself, is not known.
+  for (const { step } of steps)
+    if (step.kind === "own")
+      if (step.isFolder) stored.addOwnFolder(step.file);
+      else stored.addOwn(step.file);
   const found = new Map<At, Hidden>();
   for (const { at, step } of steps) {
     if (step.kind !== "run" || found.has(at)) continue;

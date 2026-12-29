@@ -60,7 +60,8 @@ function findHiddenRuns(ast: ts.SourceFile): HiddenRun[] {
   const steps: { at: ts.Node; step: FileStep }[] = [];
   const add = (node: ts.Node, step: FileStep) => void steps.push({ at: node, step });
   const flows = new Map<string, Flow[]>();
-  const store = (node: ts.Node, path: ts.Expression, flow: Flow) => {
+  const store = (node: ts.Node, path: ts.Expression, flow: Flow, isAdded = false) => {
+    if (!flow.how && !isAdded) for (const file of reader.textsOf(path).map(fileKey)) add(node, { kind: "own", file });
     if (!flow.how) return;
     for (const file of reader.textsOf(path).map(fileKey)) {
       add(node, { kind: "store", file, how: flow.how });
@@ -90,12 +91,12 @@ function findHiddenRuns(ast: ts.SourceFile): HiddenRun[] {
     reader.startAfresh();
     const target = resolveCallee(ast, node) ?? "";
     if (WRITE.test(target) && second) {
-      for (const [path, data] of reader.writtenBy(first, second)) store(node, path, reader.flowOf([data]));
+      for (const [path, data] of reader.writtenBy(first, second)) store(node, path, reader.flowOf([data]), /append/i.test(target));
     } else if (WRITE_OPEN.test(target) && second) {
       const path = reader.openedBy(first);
-      if (path) store(node, path, reader.flowOf([second]));
+      if (path) store(node, path, reader.flowOf([second]), true);
     } else if (WRITE_STREAM.test(target)) {
-      store(node, first, reader.flowOf(reader.sentInto(node)));
+      store(node, first, reader.flowOf(reader.sentInto(node)), true);
     } else if (MOVE.test(target) && second) {
       for (const from of reader.textsOf(first)) for (const place of reader.textsOf(second)) for (const to of movedTo(from, place)) add(node, { kind: "copy", from: fileKey(from), to });
     } else if (UNPACK.test(target)) {
@@ -125,6 +126,7 @@ export function hiddenPythonRuns(hits: readonly PythonAstHit[]): { line: number;
     const add = (step: FileStep) => void steps.push({ at: line - 1, step });
     if (kind === "store") for (const text of texts) add({ kind: "store", file: fileKey(text), how: detail === "decoded" ? "decoded" : "downloaded" });
     else if (kind === "move") for (const to of movedTo(texts[0], texts[1])) add({ kind: "copy", from: fileKey(texts[0]), to });
+    else if (kind === "own") for (const text of texts) add({ kind: "own", file: fileKey(text) });
     else if (kind === "unpack") {
       const [from, to, ...members] = texts.map(fileKey);
       add({ kind: "unpack", from: detail ? undefined : from, how: detail === "downloaded" || detail === "decoded" ? detail : undefined, to, members });

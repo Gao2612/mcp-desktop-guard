@@ -311,10 +311,13 @@ def stored_steps():
             step("start", command_lines(args[:1] if name.startswith("os.") else args))
         elif name in ("runpy.run_path", "importlib.util.spec_from_file_location", "importlib.machinery.SourceFileLoader") and args:
             step("start", command_lines([args[0 if name == "runpy.run_path" or len(args) < 2 else 1]]))
+    written = [store for store in stores if not store[1]]
     stores = [store for store in stores if store[1]]
-    if not stores and not streams:
-        fetches = re.compile(r"\b(?:curl|wget|base64|iwr|xxd)\b")
-        return steps if any(fetches.search(text) for step in steps for text in step["texts"]) else []
+    fetches = re.compile(r"\b(?:curl|wget|base64|iwr|xxd)\b")
+    if not stores and not streams and not any(fetches.search(text) for step in steps for text in step["texts"]):
+        return []
+    for path, _, _, node in written:
+        steps.append({"kind": "own", "line": node.lineno, "column": node.col_offset + 1, "detail": "", "texts": path})
     files, calls = checked_things({scope_of.get(id(store[3])) for store in stores} | {scope_of.get(id(stream[4])) for stream in streams} | started_in)
     for path, how, through, node in stores:
         if not through & calls:
