@@ -494,7 +494,7 @@
     ],
     "description": "Detects MCP OAuth/auth callback handlers that redirect directly to an unvalidated request-supplied `redirect_uri`/`returnTo` parameter (open redirect / token theft) or exchange an OAuth authorization `code` without visible CSRF `state` verification.",
     "remediation": "Validate `redirect_uri` against an exact pre-registered allowlist (or strict same-origin relative path) before redirecting, and bind every OAuth authorization flow to a single-use cryptographic `state` + PKCE `code_verifier`.",
-    "evaluateHash": "be3dc8bf26e20a707d8d17ba9fa6ddd42393ace9e2588718d5039e1e5f431a62"
+    "evaluateHash": "6e9d03ba0e82f5e9498d019de67ac2b448b3ee395d3c3423eaba4547689759fd"
   },
   {
     "id": "MCP-011",

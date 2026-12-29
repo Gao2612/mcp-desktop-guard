@@ -43,3 +43,53 @@ test("MCP-010 still reports a state that is read but settles nothing", () => {
   ])
     assert.ok(isReported(lines), lines);
 });
+
+test("MCP-010 does not take another comparison for a check of state", () => {
+  for (const lines of [
+    // The state of a connection, a machine or a page.
+    "if (store.mode === State.Closed) throw new Error();",
+    "if (store.mode !== ConnectionState.OPEN) throw new Error();",
+    "if (store.connectionState === ConnectionState.Open) await store.ready();",
+    'if (document.readyState === "complete") start();',
+    "if (store.state === 1) await store.ready();",
+    // Present is not the same as right.
+    "if (state === null) throw new Error();",
+    'if (url.searchParams.get("state") === null) throw new Error();',
+    'if (url.searchParams.get("state") == undefined) throw new Error();',
+    'if (state === "") throw new Error();',
+    'if (typeof state !== "string") throw new Error();'
+  ])
+    assert.ok(isReported(lines), lines);
+});
+
+test("MCP-010 accepts state compared with a stored value, on either side", () => {
+  for (const lines of [
+    'if (url.searchParams.get("state") !== store.nonce) throw new Error();',
+    'if (store.nonce !== url.searchParams.get("state")) throw new Error();',
+    "if (state !== store.saved) throw new Error();",
+    "if (store.saved != state) throw new Error();",
+    "if (store.savedState !== returned) throw new Error();",
+    'if ((state ?? "") !== store.saved) throw new Error();',
+    'const returned = url.searchParams.get("state");\n  if (returned !== store.nonce) throw new Error();',
+    'if (state === null || state !== store.saved) throw new Error();'
+  ])
+    assert.ok(!isReported(lines), lines);
+});
+
+test("MCP-010 reads the same difference in Python", () => {
+  const reported = (check: string) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mdg-state-"));
+    try {
+      fs.writeFileSync(
+        path.join(dir, "callback.py"),
+        `def callback():\n    code = request.args.get("code")\n    state = request.args.get("state")\n    if ${check}:\n        abort(400)\n    return trade(grant_type="authorization_code", code=code)\n`,
+        "utf8"
+      );
+      return scanDirectory({ targetDir: dir, ruleIds: ["MCP-010"] }).findings.length > 0;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  for (const check of ["conn.mode == State.CLOSED", "state == None", 'state == ""', 'request.args.get("state") == None']) assert.ok(reported(check), check);
+  for (const check of ['state != session["nonce"]', 'session["nonce"] != state', 'request.args.get("state") != session["nonce"]', 'session["state"] != returned']) assert.ok(!reported(check), check);
+});
