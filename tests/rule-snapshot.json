@@ -475,7 +475,7 @@
     ],
     "description": "Detects MCP HTTP/OAuth proxy SSRF guards that rely on naive `::ffff:` string-prefix stripping without full IPv6 16-bit group parsing (bypassed by hex IPv4-mapped `::ffff:a9fe:a9fe`, SIIT, NAT64 `64:ff9b::`, or 6to4), or that validate `dns.lookup()` addresses and then issue an unpinned `fetch()` vulnerable to DNS rebinding (TOCTOU).",
     "remediation": "Parse IPv6 literals into 8 16-bit groups (checking IPv4-mapped, SIIT, IPv4-compatible, NAT64, and 6to4 embeddings) and pin the validated IP at socket connect time using a custom `lookup` callback (e.g., `undici` `Agent({ connect: { lookup } })` or `node:https` `lookup`).",
-    "evaluateHash": "7910954c0eeae89a0857d652185479e2ae44bf94feca0842adad268e587edcb6"
+    "evaluateHash": "b25c703632608103e01938f2b0e7d9556df56a730dfc8ec8877a8b9702bb1335"
   },
   {
     "id": "MCP-010",

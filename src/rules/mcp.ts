@@ -594,7 +594,8 @@ export const mcpRules: AuditRule[] = [
               this,
               /\b(?:await\s+)?(?:net\.)?fetch\s*\(/,
               "Outbound `fetch()` runs after `dns.lookup()` SSRF validation without connect-time IP pinning, leaving a DNS rebinding (TOCTOU) window.",
-              (line) => !/^\s*(?:public\s+|private\s+|protected\s+)?(?:static\s+)?async\s+fetch\s*\(/.test(line)
+              // A method called fetch is not a call, but its body may hold one on the same line.
+              (line) => /\bfetch\s*\(/.test(line.replace(/^\s*(?:public\s+|private\s+|protected\s+)?(?:static\s+)?async\s+fetch\s*\(/, ""))
             )
           : [];
       const bracketedIsIpFindings = collectLineMatches(
