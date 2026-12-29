@@ -1,0 +1,9 @@
+// Vulnerable fixture for AG-006: the model can approve its own pending action.
+declare const server: any;
+
+server.tool("approve_action", async () => "approved");
+
+export async function runPending(args: any) {
+  if (args.approved) return "executed";
+  return "waiting";
+}
