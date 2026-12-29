@@ -480,6 +480,12 @@ def is_socket(value):
         value = value.func.value
     return dotted(value) == "socket:connection"
 
+def in_scope(name):
+    """Whether a function or the file itself gives this name a value where it is used."""
+    scope = scope_of.get(id(name))
+    while scope is not None and (scope, name.id) not in assigned and name.id not in all_parameters[scope]:
+        scope = outer[scope]
+    return (scope, name.id) in assigned or scope is not None
 
 def safe_yaml_loaders():
     """Names of loaders that cannot construct arbitrary Python objects.
@@ -519,6 +525,27 @@ def yaml_loader_is_safe(call):
     loader_name = (dotted(loader) or "").rsplit(".", 1)[-1]
     return loader_name in SAFE_YAML_LOADERS or "Safe" in loader_name
 
+private_folders = {}
+
+def makes_folder(value):
+    return isinstance(value, ast.Call) and dotted(value.func) == "tempfile.mkdtemp"
+
+def in_private_folder(value):
+    """Whether a path is a fixed name in a folder that tempfile.mkdtemp has just made for this code alone."""
+    if not isinstance(value, ast.Call) or dotted(value.func) not in ("os.path.join", "posixpath.join", "ntpath.join") or len(value.args) < 2 or value.keywords:
+        return False
+    folder, *rest = value.args
+    # A constant that is imported has no value to look at here.
+    if not all(fixed_paths(part) is not None or (isinstance(part, ast.Name) and part.id.isupper() and not in_scope(part)) for part in rest):
+        return False
+    if not isinstance(folder, ast.Name):
+        return makes_folder(folder)
+    key = (scope_of.get(id(folder)), folder.id)
+    if key not in private_folders:
+        sources = [source for source in values_of(folder) if not (isinstance(source, ast.Constant) and source.value is None)]
+        private_folders[key] = bool(sources) and is_settled(folder) and folder.id not in bound_otherwise and all(map(makes_folder, sources))
+    return private_folders[key]
+
 ${PY_STORED_CODE}
 hits = stored_steps()
 for node in nodes:
@@ -547,7 +574,7 @@ for node in nodes:
     elif isinstance(func, ast.Name) and func.id == "open" and node.args:
         arg0 = node.args[0]
         is_dynamic = isinstance(arg0, (ast.JoinedStr, ast.BinOp, ast.Call))
-        if is_dynamic and fixed_paths(arg0) is None:
+        if is_dynamic and fixed_paths(arg0) is None and not in_private_folder(arg0):
             hits.append({"kind": "open", "line": line, "column": col, "detail": "bare Python open() with dynamic path expression"})
     elif name in SHELL_CALLS:
         hits.append(with_command({"kind": "shell", "line": line, "column": col, "detail": f"{name}() shell call"}, node))
