@@ -484,7 +484,7 @@ def is_socket(value):
 def safe_yaml_loaders():
     """Names of loaders that cannot construct arbitrary Python objects.
 
-    ``yaml.SafeLoader``/``CSafeLoader`` and any class defined in this file
+    yaml.SafeLoader/CSafeLoader and any class defined in this file
     subclassing one of them (transitively). A loader imported from elsewhere
     whose name says Safe is trusted by name, since its definition is not in
     this file to check.
