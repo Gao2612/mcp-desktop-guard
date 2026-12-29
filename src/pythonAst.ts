@@ -4,7 +4,7 @@ import { PY_ARCHIVES } from "./pythonArchives.js";
 import { PY_STORED_CODE } from "./pythonStoredCode.js";
 
 export interface PythonAstHit {
-  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "unpack" | "own" | "start" | "checked" | "tool" | "approval-flag" | "archive";
+  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "unpack" | "own" | "start" | "checked" | "tool" | "approval-flag" | "approval-argument" | "archive";
   line: number;
   column: number;
   detail: string;
@@ -622,12 +622,37 @@ def reads_approval(node):
         return text_of(node.slice) in APPROVAL_FLAGS and is_tool_arguments(node.value)
     return isinstance(node, ast.Attribute) and node.attr in APPROVAL_FLAGS and is_tool_arguments(node.value)
 
+APPROVAL_ARGUMENT = re.compile(r"(?:(?:user|human)_?)?(?:approved|approval|confirmed|consent)", re.I)
+
+def argument_gates(function):
+    """Conditions on which a tool refuses to go on until an argument says that it is approved."""
+    scope = id(function)
+    # "approved = await ask_human()": the answer is no longer the model's.
+    own = [node for node in ast.walk(function) if scope_of.get(id(node)) == scope]
+    answered = {node.id for node in own if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)}
+    flags = {name for name in all_parameters[scope] if APPROVAL_ARGUMENT.fullmatch(name)} - answered
+    def is_flag(value):
+        return isinstance(value, ast.Name) and value.id in flags
+    def is_missing(test):
+        if isinstance(test, ast.BoolOp):
+            return any(map(is_missing, test.values))
+        if isinstance(test, ast.UnaryOp):
+            return isinstance(test.op, ast.Not) and is_flag(test.operand)
+        if not isinstance(test, ast.Compare) or len(test.ops) != 1 or not is_flag(test.left) or not isinstance(test.comparators[0], ast.Constant):
+            return False
+        wanted = test.comparators[0].value
+        return wanted is True and isinstance(test.ops[0], (ast.IsNot, ast.NotEq)) or wanted is False and isinstance(test.ops[0], (ast.Is, ast.Eq))
+    def leaves(body):
+        return bool(body) and isinstance(body[-1], (ast.Return, ast.Raise))
+    return [node.test for node in own if flags and isinstance(node, ast.If) and (is_missing(node.test) and leaves(node.body) or is_flag(node.test) and leaves(node.orelse))]
+
 approvals = []
 for node in nodes:
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         name = tool_name(node)
         if name:
             approvals.append({"kind": "tool", "line": node.lineno, "column": node.col_offset + 1, "detail": name})
+            approvals += [{"kind": "approval-argument", "line": gate.lineno, "column": gate.col_offset + 1, "detail": ""} for gate in argument_gates(node)]
     elif reads_approval(node):
         approvals.append({"kind": "approval-flag", "line": node.lineno, "column": node.col_offset + 1, "detail": "approval read from tool arguments"})
 
