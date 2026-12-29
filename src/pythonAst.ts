@@ -3,7 +3,7 @@ import path from "node:path";
 import { PY_STORED_CODE } from "./pythonStoredCode.js";
 
 export interface PythonAstHit {
-  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "unpack" | "own" | "start" | "checked";
+  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "unpack" | "own" | "start" | "checked" | "tool" | "approval-flag";
   line: number;
   column: number;
   detail: string;
@@ -586,6 +586,50 @@ def yaml_loader_is_safe(call):
     loader = call.args[1] if len(call.args) > 1 else next((kw.value for kw in call.keywords if kw.arg == "Loader"), None)
     return loader is not None and yaml_loader_kind(loader) == "data"
 
+TOOL_ARGUMENTS = {"args", "input", "params", "parameters", "toolInput", "tool_input", "kwargs", "arguments"}
+APPROVAL_FLAGS = {"approved", "approval", "confirmed", "consent", "userApproved", "humanApproved"}
+
+def tool_name(function):
+    """The name under which @mcp.tool, @mcp.tool("name") or @tool hands a function to a model."""
+    for decorator in function.decorator_list:
+        call = decorator if isinstance(decorator, ast.Call) else None
+        target = call.func if call else decorator
+        if getattr(target, "attr", getattr(target, "id", None)) in ("tool", "function_tool"):
+            # Here the framework stops and asks a person before the tool runs.
+            if call and any(kw.arg in ("needs_approval", "requires_approval", "require_approval", "requires_confirmation") and getattr(kw.value, "value", True) for kw in call.keywords):
+                return None
+            given = next((kw.value for kw in call.keywords if kw.arg in ("name", "name_override")), call.args[0] if call.args else None) if call else None
+            return function.name if given is None else text_of(given)
+    return None
+
+def is_tool_arguments(value):
+    if isinstance(value, ast.Attribute):
+        # request.args of a web server is what a person's browser asked for.
+        return value.attr in TOOL_ARGUMENTS and dotted(value.value) not in ("request", "flask.request")
+    return isinstance(value, ast.Name) and value.id in TOOL_ARGUMENTS and not any(
+        isinstance(source, ast.Call) and getattr(source.func, "attr", "") in ("parse_args", "parse_known_args") for source in values_of(value)
+    )
+
+def reads_approval(node):
+    """Whether an approval is taken from the arguments of a tool call, which the model writes."""
+    if isinstance(node, ast.Call):
+        func = node.func
+        return isinstance(func, ast.Attribute) and func.attr == "get" and bool(node.args) and text_of(node.args[0]) in APPROVAL_FLAGS and is_tool_arguments(func.value)
+    if not isinstance(getattr(node, "ctx", None), ast.Load):
+        return False
+    if isinstance(node, ast.Subscript):
+        return text_of(node.slice) in APPROVAL_FLAGS and is_tool_arguments(node.value)
+    return isinstance(node, ast.Attribute) and node.attr in APPROVAL_FLAGS and is_tool_arguments(node.value)
+
+approvals = []
+for node in nodes:
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        name = tool_name(node)
+        if name:
+            approvals.append({"kind": "tool", "line": node.lineno, "column": node.col_offset + 1, "detail": name})
+    elif reads_approval(node):
+        approvals.append({"kind": "approval-flag", "line": node.lineno, "column": node.col_offset + 1, "detail": "approval read from tool arguments"})
+
 private_folders = {}
 
 def makes_folder(value):
@@ -608,7 +652,7 @@ def in_private_folder(value):
     return private_folders[key]
 
 ${PY_STORED_CODE}
-hits = stored_steps()
+hits = stored_steps() + approvals
 for node in nodes:
     if not isinstance(node, ast.Call):
         continue

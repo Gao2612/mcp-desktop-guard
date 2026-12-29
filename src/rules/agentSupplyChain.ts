@@ -1,4 +1,7 @@
 import path from "node:path";
+import { APPROVAL_TOOL_NAME, findSelfApprovals } from "../approvals.js";
+import { parsedCleanly } from "../astQueries.js";
+import { isCommentLine } from "./electron.js";
 import {
   collectSocketShells,
   commandTexts,
@@ -255,17 +258,15 @@ export const agentSupplyChainRules: AuditRule[] = [
   }
 ];
 
-/** Tool names whose whole job is granting approval; a model that can call one approves itself. */
-const APPROVAL_TOOL_NAME =
-  /^(?:approve|confirm|consent|authorize)(?:[-_](?:action|request|pending|operation|tool|command|execution|all))?$/i;
-
 const TOOL_REGISTRATION = /\b(?:registerTool|addTool|defineTool|tool)\s*\(\s*["'`]([A-Za-z][\w-]*)["'`]/;
-const PYTHON_TOOL_DEF = /^\s*(?:async\s+)?def\s+(\w+)\s*\(/;
-const PYTHON_TOOL_DECORATOR = /^\s*@\w+(?:\.\w+)*\.tool\s*\(/;
 const APPROVAL_FROM_CALLER =
   /\b(?:args|input|params|parameters|toolInput|tool_input)\s*(?:\?\.)?\.\s*(?:approved|approval|confirmed|consent|userApproved|humanApproved)\b|\b(?:args|input|params|parameters|toolInput|tool_input)\s*\[\s*["'](?:approved|approval|confirmed|consent)["']\s*\]|\{\s*(?:approved|confirmed|consent)(?:\s*:\s*\w+)?\s*\}\s*=\s*(?:args|input|params|parameters|toolInput|tool_input)\b|\b(?:args|params|kwargs|tool_input|input)\s*\.get\s*\(\s*["'](?:approved|approval|confirmed|consent)["']/;
 const ALWAYS_ALLOW_CALLBACK =
   /\b(?:canUseTool|onApprovalRequest|approvalHandler|confirmHandler|requestApproval|askForApproval)\s*[:=]\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>\s*(?:\{\s*return\s+)?(?:true\b|\(?\s*\{\s*behavior\s*:\s*["']allow["']|\{\s*approved\s*:\s*true)|\bfunction\s+(?:canUseTool|requestApproval|askForApproval)\s*\([^)]*\)\s*\{\s*return\s+(?:true\b|\{\s*behavior\s*:\s*["']allow["'])/;
+
+const approvalTool = (name: string) => `Tool "${name}" lets the model approve its own pending action; approval must come from a channel the model cannot call.`;
+const APPROVAL_FLAG = "Approval decision is read from tool-call arguments, which the model supplies; a flag the caller can set is not human approval.";
+const APPROVAL_CALLBACK = "Approval callback always allows, so the human-approval gate never actually asks a human.";
 
 /**
  * AG-006: approval the model can grant itself — an approve/confirm tool in
@@ -274,58 +275,29 @@ const ALWAYS_ALLOW_CALLBACK =
  * only a human can produce, over a channel with no model-callable surface.
  */
 function approvalBypassFindings(ctx: FileContext, rule: Omit<AuditRule, "evaluate">): Finding[] {
-  const findings: Finding[] = [];
-  for (let i = 0; i < ctx.lines.length; i++) {
-    const line = ctx.lines[i];
-    const registration = TOOL_REGISTRATION.exec(line);
-    if (registration && APPROVAL_TOOL_NAME.test(registration[1])) {
-      findings.push(
-        commandFinding(
-          ctx,
-          rule,
-          i,
-          `Tool "${registration[1]}" lets the model approve its own pending action; approval must come from a channel the model cannot call.`
-        )
-      );
-      continue;
+  const messages = new Map<number, string>();
+  const note = (line: number, message: string) => void (messages.has(line) || messages.set(line, message));
+  if (ctx.ast && parsedCleanly(ctx.ast)) {
+    for (const { node, kind, tool } of findSelfApprovals(ctx.ast)) {
+      const { line } = ctx.ast.getLineAndCharacterOfPosition(node.getStart(ctx.ast));
+      note(line, kind === "tool" ? approvalTool(tool!) : kind === "flag" ? APPROVAL_FLAG : APPROVAL_CALLBACK);
     }
-    if (ctx.language === "python" && PYTHON_TOOL_DECORATOR.test(line)) {
-      const def = PYTHON_TOOL_DEF.exec(ctx.lines[i + 1] ?? "");
-      if (def && APPROVAL_TOOL_NAME.test(def[1])) {
-        findings.push(
-          commandFinding(
-            ctx,
-            rule,
-            i + 1,
-            `Tool "${def[1]}" lets the model approve its own pending action; approval must come from a channel the model cannot call.`
-          )
-        );
-        continue;
-      }
+  } else if (ctx.pythonAstHits) {
+    for (const { kind, line, detail } of ctx.pythonAstHits) {
+      if (kind === "tool" && APPROVAL_TOOL_NAME.test(detail)) note(line - 1, approvalTool(detail));
+      else if (kind === "approval-flag") note(line - 1, APPROVAL_FLAG);
     }
-    if (APPROVAL_FROM_CALLER.test(line)) {
-      findings.push(
-        commandFinding(
-          ctx,
-          rule,
-          i,
-          "Approval decision is read from tool-call arguments, which the model supplies; a flag the caller can set is not human approval."
-        )
-      );
-      continue;
-    }
-    if (ALWAYS_ALLOW_CALLBACK.test(line)) {
-      findings.push(
-        commandFinding(
-          ctx,
-          rule,
-          i,
-          "Approval callback always allows, so the human-approval gate never actually asks a human."
-        )
-      );
-    }
+  } else {
+    // Code that the parser could not make sense of is matched line by line.
+    ctx.lines.forEach((line, i) => {
+      if (isCommentLine(line, ctx.language)) return;
+      const registration = TOOL_REGISTRATION.exec(line);
+      if (registration && APPROVAL_TOOL_NAME.test(registration[1])) note(i, approvalTool(registration[1]));
+      else if (APPROVAL_FROM_CALLER.test(line)) note(i, APPROVAL_FLAG);
+      else if (ALWAYS_ALLOW_CALLBACK.test(line)) note(i, APPROVAL_CALLBACK);
+    });
   }
-  return findings;
+  return [...messages].sort(([a], [b]) => a - b).map(([line, message]) => commandFinding(ctx, rule, line, message));
 }
 
 /** Lines of a configuration file that AG-003 reports. */
