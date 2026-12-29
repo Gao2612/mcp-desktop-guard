@@ -480,6 +480,45 @@ def is_socket(value):
         value = value.func.value
     return dotted(value) == "socket:connection"
 
+
+def safe_yaml_loaders():
+    """Names of loaders that cannot construct arbitrary Python objects.
+
+    ``yaml.SafeLoader``/``CSafeLoader`` and any class defined in this file
+    subclassing one of them (transitively). A loader imported from elsewhere
+    whose name says Safe is trusted by name, since its definition is not in
+    this file to check.
+    """
+    safe = {"SafeLoader", "CSafeLoader"}
+    classes = [node for node in nodes if isinstance(node, ast.ClassDef)]
+    changed = True
+    while changed:
+        changed = False
+        for cls in classes:
+            if cls.name in safe:
+                continue
+            for base in cls.bases:
+                base_name = (dotted(base) or "").rsplit(".", 1)[-1]
+                if base_name in safe:
+                    safe.add(cls.name)
+                    changed = True
+                    break
+    return safe
+
+SAFE_YAML_LOADERS = safe_yaml_loaders()
+
+def yaml_loader_is_safe(call):
+    loader = None
+    if len(call.args) > 1:
+        loader = call.args[1]
+    for kw in call.keywords:
+        if kw.arg == "Loader":
+            loader = kw.value
+    if loader is None:
+        return False
+    loader_name = (dotted(loader) or "").rsplit(".", 1)[-1]
+    return loader_name in SAFE_YAML_LOADERS or "Safe" in loader_name
+
 ${PY_STORED_CODE}
 hits = stored_steps()
 for node in nodes:
@@ -500,6 +539,10 @@ for node in nodes:
         hits.append(hit)
     elif name in UNPICKLERS and node.args and is_downloaded(node.args[0]):
         hits.append({"kind": "eval", "line": line, "column": col, "detail": f"{name}()", "downloads": True})
+    elif name in ("yaml.load", "yaml.load_all") and node.args and not yaml_loader_is_safe(node):
+        hits.append({"kind": "eval", "line": line, "column": col, "detail": f"{name}() without a safe loader (use yaml.safe_load or Loader=yaml.SafeLoader)"})
+    elif name == "yaml.unsafe_load" and node.args:
+        hits.append({"kind": "eval", "line": line, "column": col, "detail": "yaml.unsafe_load() (use yaml.safe_load or Loader=yaml.SafeLoader)"})
     # Bare builtin open() with dynamic path (never opener.open() or urllib)
     elif isinstance(func, ast.Name) and func.id == "open" and node.args:
         arg0 = node.args[0]
