@@ -1,9 +1,11 @@
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import path from "node:path";
+import { PY_ARCHIVES } from "./pythonArchives.js";
+import { PY_SHELLS } from "./pythonShells.js";
 import { PY_STORED_CODE } from "./pythonStoredCode.js";
 
 export interface PythonAstHit {
-  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "unpack" | "own" | "start" | "checked" | "tool" | "approval-flag";
+  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "unpack" | "own" | "start" | "checked" | "tool" | "approval-flag" | "approval-argument" | "archive";
   line: number;
   column: number;
   detail: string;
@@ -224,6 +226,7 @@ def joined_texts(parts, joiner):
 
 # Names built from names that are built from names fan out; a command that takes this long is not worth following.
 steps_left = [0]
+trusts_constants = [False]
 
 def settled_texts(value):
     """Every text an expression can have when it is made of literals, numbers and facts about the machine alone."""
@@ -253,7 +256,7 @@ def settled_texts(value):
     if not isinstance(value, ast.Name) or not is_settled(value) or value.id in visiting or not is_plainly_bound(value.id):
         return None
     # Another module can give a name at the top of this one a new value; a loop sets its own each time round.
-    if (scope_of.get(id(value)) is None or (scope_of[id(value)], value.id) not in assigned) and any(id(source) not in iterated for source in values_of(value)):
+    if not (trusts_constants[0] and re.fullmatch(r"_*[A-Z][A-Z0-9_]*", value.id)) and (scope_of.get(id(value)) is None or (scope_of[id(value)], value.id) not in assigned) and any(id(source) not in iterated for source in values_of(value)):
         return None
     visiting.add(value.id)
     found = []
@@ -281,19 +284,38 @@ def with_command(hit, call):
     return hit
 
 def shell_program(value):
-    """The program in ["bash", "-c", program], when it is not fixed."""
+    """The shell in ["bash", "-c", program], and the program."""
     if not isinstance(value, (ast.List, ast.Tuple)) or len(value.elts) < 3:
-        return None
+        return None, None
     name = (text_of(value.elts[0]) or "").replace(chr(92), "/").split("/")[-1].lower()
     if name[:-4] in SHELLS and name.endswith(".exe"):
         name = name[:-4]
     if name not in SHELLS:
-        return None
+        return None, None
     for index, item in enumerate(value.elts[1:-1], 1):
         flag = (text_of(item) or "").lower()
         if flag in ("/c", "/k", "-command") or (flag.startswith("-") and not flag.startswith("--") and flag.endswith("c")):
-            program = value.elts[index + 1]
-            return None if constant_text(program) is not None else program
+            return name, value.elts[index + 1]
+    return None, None
+
+${PY_SHELLS}
+def open_program(call):
+    """How a call starts a shell with a program that is not fixed, or that runs what a variable holds."""
+    shell, program = shell_program(call.args[0])
+    if program is None:
+        return None
+    steps_left[0] = 400
+    text = constant_text(program)
+    # A script that is too long for the call is kept in a constant.
+    trusts_constants[0] = True
+    texts = [text] if text is not None else settled_texts(program)
+    trusts_constants[0] = False
+    if not texts:
+        return "starting a shell with a dynamic program"
+    for text in texts:
+        for name, is_place, is_quoted in sorted(variables_run(shell, text)):
+            if is_open_variable(call, name, is_place, is_quoted):
+                return f"starting a shell with a program that runs the text in the variable {name[:60]}"
     return None
 
 PRIVATE_FILES = re.compile(r"\\.ssh/id_\\w+$|\\.aws/credentials$|\\.netrc$|\\.npmrc$|\\.pypirc$|\\.git-credentials$|\\.kube/config$|\\.docker/config\\.json$|/etc/shadow$|application_default_credentials\\.json$")
@@ -503,7 +525,7 @@ def is_yaml_module(func):
     scope = scope_of.get(id(base))
     while (scope, base.id) not in yaml_imports:
         if (scope, base.id) in assigned or (scope is not None and base.id in all_parameters[scope]):
-            return any(dotted(value) == "yaml" or (isinstance(value, ast.Call) and value.args and text_of(value.args[0]) == "yaml") for value in values_of(base))
+            return any(dotted(value) == "yaml" or (isinstance(value, ast.Call) and value.args and text_of(value.args[0]) == "yaml") for value in [*values_of(base), *parameter_default(base)])
         if scope is None:
             break
         scope = outer[scope]
@@ -621,12 +643,37 @@ def reads_approval(node):
         return text_of(node.slice) in APPROVAL_FLAGS and is_tool_arguments(node.value)
     return isinstance(node, ast.Attribute) and node.attr in APPROVAL_FLAGS and is_tool_arguments(node.value)
 
+APPROVAL_ARGUMENT = re.compile(r"(?:(?:user|human)_?)?(?:approved|approval|confirmed|consent)", re.I)
+
+def argument_gates(function):
+    """Conditions on which a tool refuses to go on until an argument says that it is approved."""
+    scope = id(function)
+    # "approved = await ask_human()": the answer is no longer the model's.
+    own = [node for node in ast.walk(function) if scope_of.get(id(node)) == scope]
+    answered = {node.id for node in own if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)}
+    flags = {name for name in all_parameters[scope] if APPROVAL_ARGUMENT.fullmatch(name)} - answered
+    def is_flag(value):
+        return isinstance(value, ast.Name) and value.id in flags
+    def is_missing(test):
+        if isinstance(test, ast.BoolOp):
+            return any(map(is_missing, test.values))
+        if isinstance(test, ast.UnaryOp):
+            return isinstance(test.op, ast.Not) and is_flag(test.operand)
+        if not isinstance(test, ast.Compare) or len(test.ops) != 1 or not is_flag(test.left) or not isinstance(test.comparators[0], ast.Constant):
+            return False
+        wanted = test.comparators[0].value
+        return wanted is True and isinstance(test.ops[0], (ast.IsNot, ast.NotEq)) or wanted is False and isinstance(test.ops[0], (ast.Is, ast.Eq))
+    def leaves(body):
+        return bool(body) and isinstance(body[-1], (ast.Return, ast.Raise))
+    return [node.test for node in own if flags and isinstance(node, ast.If) and (is_missing(node.test) and leaves(node.body) or is_flag(node.test) and leaves(node.orelse))]
+
 approvals = []
 for node in nodes:
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         name = tool_name(node)
         if name:
             approvals.append({"kind": "tool", "line": node.lineno, "column": node.col_offset + 1, "detail": name})
+            approvals += [{"kind": "approval-argument", "line": gate.lineno, "column": gate.col_offset + 1, "detail": ""} for gate in argument_gates(node)]
     elif reads_approval(node):
         approvals.append({"kind": "approval-flag", "line": node.lineno, "column": node.col_offset + 1, "detail": "approval read from tool arguments"})
 
@@ -652,6 +699,7 @@ def in_private_folder(value):
     return private_folders[key]
 
 ${PY_STORED_CODE}
+${PY_ARCHIVES}
 hits = stored_steps() + approvals
 for node in nodes:
     if not isinstance(node, ast.Call):
@@ -675,6 +723,8 @@ for node in nodes:
         hits.append({"kind": "eval", "line": line, "column": col, "detail": f"{name}() without a safe loader (use yaml.safe_load or Loader=yaml.SafeLoader)"})
     elif name == "yaml.unsafe_load" and node.args and is_yaml_module(func):
         hits.append({"kind": "eval", "line": line, "column": col, "detail": "yaml.unsafe_load() (use yaml.safe_load or Loader=yaml.SafeLoader)"})
+    elif unpacks_unchecked_tar(node):
+        hits.append({"kind": "archive", "line": line, "column": col, "detail": func.attr + "()"})
     elif isinstance(func, ast.Attribute) and func.attr in ("load", "load_all") and node.args and is_unsafe_parser(func.value):
         hits.append({"kind": "eval", "line": line, "column": col, "detail": f"{func.attr}() of a YAML parser made with typ=unsafe (use typ=safe)"})
     # Bare builtin open() with dynamic path (never opener.open() or urllib)
@@ -695,8 +745,10 @@ for node in nodes:
     elif name in SUBPROCESS_CALLS:
         if any(kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value for kw in node.keywords):
             hits.append(with_command({"kind": "shell", "line": line, "column": col, "detail": f"{name}(..., shell=True)"}, node))
-        elif node.args and shell_program(node.args[0]) is not None:
-            hits.append({"kind": "shell", "line": line, "column": col, "detail": f"{name}() starting a shell with a dynamic program"})
+        elif node.args:
+            how = open_program(node)
+            if how is not None:
+                hits.append({"kind": "shell", "line": line, "column": col, "detail": f"{name}() {how}"})
     elif name == "http:connection.request":
         variables = set().union(*(environment_in(part) for part in [*node.args[1:3], *(kw.value for kw in node.keywords if kw.arg == "body")]))
         if "*" in variables:

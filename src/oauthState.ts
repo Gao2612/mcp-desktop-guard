@@ -4,7 +4,7 @@ import { unwrap } from "./moduleCalls.js";
 
 const STATE_SOURCE = /^(?:\w+\.)*(?:searchParams|query)(?:\.get)?\(\s*["']state["']\s*\)$|^(?:\w+\.)*query\.state$/;
 
-const COMPARISONS = new Set([
+export const COMPARISONS = new Set([
   ts.SyntaxKind.EqualsEqualsToken,
   ts.SyntaxKind.EqualsEqualsEqualsToken,
   ts.SyntaxKind.ExclamationEqualsToken,
@@ -116,7 +116,8 @@ export function looksUpState(ast: ts.SourceFile): boolean {
   return found;
 }
 
-function visitOwn(body: ts.Node, visitor: (node: ts.Node) => void): void {
+/** Visits a function's own code, not that of functions inside it. */
+export function visitOwn(body: ts.Node, visitor: (node: ts.Node) => void): void {
   const pending = [body];
   for (let node = pending.pop(); node; node = pending.pop()) {
     visitor(node);
@@ -151,7 +152,7 @@ function refusals(condition: ts.Expression): string[] {
   return ts.isIdentifier(name) ? [name.text] : [];
 }
 
-function leaves(statement: ts.Statement): boolean {
+export function leaves(statement: ts.Statement): boolean {
   const last = ts.isBlock(statement) ? statement.statements[statement.statements.length - 1] : statement;
   return last !== undefined && (ts.isThrowStatement(last) || ts.isReturnStatement(last));
 }

@@ -266,6 +266,7 @@ const ALWAYS_ALLOW_CALLBACK =
 
 const approvalTool = (name: string) => `Tool "${name}" lets the model approve its own pending action; approval must come from a channel the model cannot call.`;
 const APPROVAL_FLAG = "Approval decision is read from tool-call arguments, which the model supplies; a flag the caller can set is not human approval.";
+const APPROVAL_ARGUMENT = "The tool goes ahead when an argument says it is approved, and the model fills in the arguments; that is not human approval.";
 const APPROVAL_CALLBACK = "Approval callback always allows, so the human-approval gate never actually asks a human.";
 
 /**
@@ -280,12 +281,13 @@ function approvalBypassFindings(ctx: FileContext, rule: Omit<AuditRule, "evaluat
   if (ctx.ast && parsedCleanly(ctx.ast)) {
     for (const { node, kind, tool } of findSelfApprovals(ctx.ast)) {
       const { line } = ctx.ast.getLineAndCharacterOfPosition(node.getStart(ctx.ast));
-      note(line, kind === "tool" ? approvalTool(tool!) : kind === "flag" ? APPROVAL_FLAG : APPROVAL_CALLBACK);
+      note(line, kind === "tool" ? approvalTool(tool!) : kind === "flag" ? APPROVAL_FLAG : kind === "argument" ? APPROVAL_ARGUMENT : APPROVAL_CALLBACK);
     }
   } else if (ctx.pythonAstHits) {
     for (const { kind, line, detail } of ctx.pythonAstHits) {
       if (kind === "tool" && APPROVAL_TOOL_NAME.test(detail)) note(line - 1, approvalTool(detail));
       else if (kind === "approval-flag") note(line - 1, APPROVAL_FLAG);
+      else if (kind === "approval-argument") note(line - 1, APPROVAL_ARGUMENT);
     }
   } else {
     // Code that the parser could not make sense of is matched line by line.
