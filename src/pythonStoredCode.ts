@@ -184,6 +184,14 @@ def path_of(opened):
     is_temporary = isinstance(opened, ast.Call) and dotted(opened.func) == "tempfile.NamedTemporaryFile"
     return [text + ".name" for text in texts_of(opened)] if is_temporary else texts_of(opened)
 
+def archive_of(value, depth=0):
+    """What an open archive was opened from: its path, or the file object it reads."""
+    if isinstance(value, ast.Name) and depth < 4:
+        return next((found for found in (archive_of(source, depth + 1) for source in values_of(value)) if found is not None), None)
+    if not isinstance(value, ast.Call) or dotted(value.func) not in ("tarfile.open", "tarfile.TarFile", "zipfile.ZipFile"):
+        return None
+    return next((kw.value for kw in value.keywords if kw.arg in ("fileobj", "file", "name")), value.args[0] if value.args else None)
+
 def written_by(path, data):
     """Which data goes to which path. A helper that is called with both writes each path its own data."""
     if path is None:
@@ -251,7 +259,7 @@ def checked_things(working):
     return files, calls
 
 def stored_steps():
-    stores, steps, started_in = [], [], set()
+    stores, streams, steps, started_in = [], [], [], set()
     for node in nodes:
         if not isinstance(node, ast.Call):
             continue
@@ -261,6 +269,15 @@ def stored_steps():
         def step(kind, texts):
             started_in.add(scope_of.get(id(node)))
             steps.append({"kind": kind, "line": node.lineno, "column": node.col_offset + 1, "detail": name, "texts": texts})
+        def unpack(archive, folder, members):
+            how, through = flow_of([archive])
+            targets = texts_of(folder) if folder is not None else [""]
+            for target in targets:
+                for source in texts_of(archive):
+                    step("unpack", [source, target, *members])
+                    steps[-1]["detail"] = ""
+                if how:
+                    streams.append((target, members, how, through, node))
         if name in ("urllib.request.urlretrieve", "wget.download"):
             path = args[1] if len(args) > 1 else named.get("filename", named.get("out"))
             if path is not None:
@@ -272,6 +289,13 @@ def stored_steps():
             opened = opened_by(args[1])
             if opened is not None:
                 stores.append((path_of(opened), *flow_of(args[:1]), node))
+        elif name == "shutil.unpack_archive" and args:
+            unpack(args[0], args[1] if len(args) > 1 else named.get("extract_dir"), [])
+        elif method in ("extractall", "extract") and archive_of(func.value) is not None:
+            at = 0 if method == "extractall" else 1
+            member = text_of(args[0]) if at and args else None
+            if not at or member:
+                unpack(archive_of(func.value), args[at] if len(args) > at else named.get("path"), [member] if at else [])
         elif name in ("shutil.move", "shutil.copy", "shutil.copy2", "shutil.copyfile", "os.rename", "os.replace") and len(args) > 1:
             for source in texts_of(args[0]):
                 for target in texts_of(args[1]):
@@ -288,13 +312,16 @@ def stored_steps():
         elif name in ("runpy.run_path", "importlib.util.spec_from_file_location", "importlib.machinery.SourceFileLoader") and args:
             step("start", command_lines([args[0 if name == "runpy.run_path" or len(args) < 2 else 1]]))
     stores = [store for store in stores if store[1]]
-    if not stores:
+    if not stores and not streams:
         fetches = re.compile(r"\b(?:curl|wget|base64|iwr|xxd)\b")
         return steps if any(fetches.search(text) for step in steps for text in step["texts"]) else []
-    files, calls = checked_things({scope_of.get(id(store[3])) for store in stores} | started_in)
+    files, calls = checked_things({scope_of.get(id(store[3])) for store in stores} | {scope_of.get(id(stream[4])) for stream in streams} | started_in)
     for path, how, through, node in stores:
         if not through & calls:
             steps.append({"kind": "store", "line": node.lineno, "column": node.col_offset + 1, "detail": how, "texts": path})
+    for target, members, how, through, node in streams:
+        if not through & calls:
+            steps.append({"kind": "unpack", "line": node.lineno, "column": node.col_offset + 1, "detail": how, "texts": ["", target, *members]})
     steps.append({"kind": "checked", "line": 1, "column": 1, "detail": "", "texts": sorted(files)})
     return steps
 `;

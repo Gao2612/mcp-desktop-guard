@@ -298,3 +298,58 @@ test("an archive counts once, however much of it is run", () => {
   const lines = [`curl -L ${SITE}/a.tgz | tar xz -C /opt/a`, "/opt/a/one", "/opt/a/two", "cp /opt/a/three /usr/bin/", "three", `curl -L ${SITE}/b.tgz | tar xz -C /opt/a`, "/opt/a/one"];
   assert.deepEqual(found("a.sh", lines.join("\n")), ["AG-005:2", "AG-005:7"]);
 });
+
+const PY_ARCHIVE_HEAD = `import io, tarfile, zipfile\n${PY_HEAD}`;
+const JS_ARCHIVE_HEAD = `import * as tar from "tar"; import extract from "extract-zip"; import AdmZip from "adm-zip"; import decompress from "decompress"; import unzipper from "unzipper"; import tarFs from "tar-fs"; import { createGunzip } from "node:zlib";
+const zip = path.join(os.tmpdir(), "a.zip"); const r = await fetch(u);
+`;
+const JS_ARCHIVES_THAT_RUN = [
+  `fs.writeFileSync(zip, Buffer.from(await r.arrayBuffer())); await extract(zip, { dir }); spawn(path.join(dir, "bin", "tool"), []);`,
+  `fs.writeFileSync(zip, Buffer.from(await r.arrayBuffer())); await tar.x({ file: zip, cwd: dir, strip: 1 }); execFile(\`\${dir}/tool\`);`,
+  `fs.writeFileSync(zip, Buffer.from(await r.arrayBuffer())); new AdmZip(zip).extractAllTo(dir, true); fs.chmodSync(path.join(dir, "tool"), 0o755); spawn(path.join(dir, "tool"));`,
+  `const z = new AdmZip(Buffer.from(await r.arrayBuffer())); z.extractAllTo(dir, true); spawn(path.join(dir, "tool"));`,
+  `fs.writeFileSync(zip, Buffer.from(await r.arrayBuffer())); await decompress(zip, dir); await import(path.join(dir, "index.js"));`,
+  `await pipeline(r.body, createGunzip(), tar.x({ cwd: dir })); spawn(path.join(dir, "tool"));`,
+  `https.get(u, (res) => res.pipe(unzipper.Extract({ path: dir })).on("close", () => exec(\`\${dir}/run.sh\`)));`,
+  `await pipeline(r.body, createGunzip(), tarFs.extract(dir)); fork(path.join(dir, "main.js"));`,
+  `fs.writeFileSync(zip, Buffer.from(await r.arrayBuffer())); execSync(\`unzip -o \${zip} -d \${dir}\`); spawn(path.join(dir, "tool"));`,
+  `execSync(\`curl -L \${u} | tar xz -C \${dir}\`); fs.renameSync(path.join(dir, "tool"), bin); spawn(bin, ["run"]);`,
+  `fs.writeFileSync(zip, Buffer.from(await r.arrayBuffer())); const options = { file: zip, C: dir }; tar.extract(options); fs.renameSync(path.join(dir, "pkg"), home); spawn(path.join(home, "tool"));`
+];
+const JS_ARCHIVES_THAT_DO_NOT = [
+  `const b = Buffer.from(await r.arrayBuffer()); if (crypto.createHash("sha256").update(b).digest("hex") !== sum) throw new Error("bad"); fs.writeFileSync(zip, b); await extract(zip, { dir }); spawn(path.join(dir, "tool"));`,
+  `const b = Buffer.from(await r.arrayBuffer()); if (crypto.createHash("sha256").update(b).digest("hex") !== sum) throw new Error("bad"); new AdmZip(b).extractAllTo(dir); spawn(path.join(dir, "tool"));`,
+  `fs.writeFileSync(zip, Buffer.from(await r.arrayBuffer())); if (crypto.createHash("sha256").update(fs.readFileSync(zip)).digest("hex") !== sum) throw new Error("bad"); await tar.x({ file: zip, cwd: dir }); spawn(path.join(dir, "tool"));`,
+  `fs.writeFileSync(zip, Buffer.from(await r.arrayBuffer())); await extract(zip, { dir }); spawn(path.join(other, "tool"));`,
+  `fs.writeFileSync(zip, Buffer.from(await r.arrayBuffer())); await extract(zip, { dir }); spawn("git", ["-C", dir, "status"]); fs.readFileSync(path.join(dir, "a.json"));`,
+  `await extract(path.join(root, "vendor.zip"), { dir }); fs.writeFileSync("a.json", await r.text()); spawn(path.join(dir, "tool"));`,
+  `fs.writeFileSync(zip, Buffer.from(await r.arrayBuffer())); await tar.x({ file: zip, cwd: process.cwd() }); fork(path.join(process.cwd(), "main.js"));`,
+  `const out = db.extract(await r.json(), dir); spawn(path.join(dir, "tool"));`
+];
+const PYTHON_ARCHIVES_THAT_RUN = [
+  `urllib.request.urlretrieve(u, "a.zip")\nwith zipfile.ZipFile("a.zip") as z:\n    z.extractall(d)\nsubprocess.run([os.path.join(d, "tool"), "run"])`,
+  `urllib.request.urlretrieve(u, p)\nt = tarfile.open(p, "r:gz")\nt.extractall(path=d)\nsubprocess.run([sys.executable, os.path.join(d, "setup.py")])`,
+  `urllib.request.urlretrieve(u, p)\nshutil.unpack_archive(p, d)\nos.system(f"sh {d}/install.sh")`,
+  `r = requests.get(u)\nzipfile.ZipFile(io.BytesIO(r.content)).extractall(d)\nsubprocess.run([d + "/tool"])`,
+  `r = requests.get(u, stream=True)\nwith tarfile.open(fileobj=r.raw, mode="r|gz") as t:\n    t.extractall(d)\nsubprocess.Popen([Path(d) / "tool"])`,
+  `urllib.request.urlretrieve(u, p)\nwith zipfile.ZipFile(p) as z:\n    z.extract("tool", "/usr/local/bin")\nsubprocess.run(["tool", "run"])`,
+  `urllib.request.urlretrieve(u, p)\nsubprocess.run(["tar", "-xzf", p, "-C", d])\nshutil.move(f"{d}/tool", dest)\nsubprocess.run([dest])`
+];
+const PYTHON_ARCHIVES_THAT_DO_NOT = [
+  `urllib.request.urlretrieve(u, p)\nif hashlib.sha256(Path(p).read_bytes()).hexdigest() != s:\n    raise RuntimeError("bad")\nshutil.unpack_archive(p, d)\nsubprocess.run([f"{d}/tool"])`,
+  `b = requests.get(u).content\nif hashlib.sha256(b).hexdigest() != s:\n    raise SystemExit(1)\nzipfile.ZipFile(io.BytesIO(b)).extractall(d)\nsubprocess.run([f"{d}/tool"])`,
+  `urllib.request.urlretrieve(u, p)\nzipfile.ZipFile(p).extractall(d)\nsubprocess.run([f"{e}/tool"])\nopen(f"{d}/a.txt").read()`,
+  `requests.get(u)\nzipfile.ZipFile("vendor.zip").extractall(d)\nsubprocess.run([f"{d}/tool"])`,
+  `urllib.request.urlretrieve(u, p)\nzipfile.ZipFile(p).extractall()\nsubprocess.run(["python3", "main.py"])`,
+  `m = requests.get(u).json()\nx = parser.extract(m, d)\nsubprocess.run([f"{d}/tool"])`
+];
+
+test("JavaScript and Python that unpack a downloaded archive and start something out of it are reported", () => {
+  for (const source of JS_ARCHIVES_THAT_RUN) assert.deepEqual(rules("a.mjs", JS_HEAD + JS_ARCHIVE_HEAD + source), ["AG-005"], source);
+  for (const source of PYTHON_ARCHIVES_THAT_RUN) assert.deepEqual(rules("a.py", PY_ARCHIVE_HEAD + source), ["AG-005"], source);
+});
+
+test("JavaScript and Python that check the archive or start something else are not reported", () => {
+  for (const source of JS_ARCHIVES_THAT_DO_NOT) assert.deepEqual(rules("a.mjs", JS_HEAD + JS_ARCHIVE_HEAD + source), [], source);
+  for (const source of PYTHON_ARCHIVES_THAT_DO_NOT) assert.deepEqual(rules("a.py", PY_ARCHIVE_HEAD + source), [], source);
+});

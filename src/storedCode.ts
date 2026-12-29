@@ -106,6 +106,11 @@ function commandsOf(text: string): Command[] {
       else i++;
     } else if (char === "#" && word === undefined) {
       while (i + 1 < source.length && source[i + 1] !== "\n") i++;
+    } else if (char === "⟦") {
+      // A part of a path that the code does not settle, such as `⟦os.tmpdir()⟧`, is one piece.
+      const start = i;
+      for (let open = 1; open > 0 && i + 1 < source.length; ) open += { "⟦": 1, "⟧": -1 }[source[++i]] ?? 0;
+      word = (word ?? "") + source.slice(start, i + 1);
     } else if (char === "$" && following === "{") {
       const end = source.indexOf("}", i);
       const stop = end === -1 ? source.length - 1 : end;
