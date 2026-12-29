@@ -5,7 +5,7 @@ import { isSelfContainedCommand } from "../constantCommand.js";
 import { isDemoVisitorText } from "../demoData.js";
 import { collectUncheckedRequests } from "../outboundRequests.js";
 import { isPinnedManifestRequest } from "../pinnedDownload.js";
-import { looksUpState } from "../oauthState.js";
+import { comparesState, comparesStateInText, looksUpState } from "../oauthState.js";
 import { isPlaceholderKey } from "../placeholderKey.js";
 import { isSettledCommand } from "../settledCommand.js";
 import { collectShellCalls, hasVariableCommand } from "../shellCalls.js";
@@ -133,21 +133,6 @@ export const mcpRules: AuditRule[] = [
               // boundary check in the wrapper (allowlist + descriptor
               // re-check in the audited pattern), not on a nearby line.
               if (/\bopen\s*\(\s*(?:str\s*\(\s*)?(?:validate|sanitize|ensure|assert)_[A-Za-z_]*(?:path|file|dir)[A-Za-z_]*\s*\(/i.test(line)) return false;
-              // A fixed file name inside a fresh private temp directory is
-              // not a tool-controlled path: the directory comes from
-              // tempfile.mkdtemp() (mode 0o700, unguessable) and the leaf
-              // is a string literal or a module-level CONSTANT, so no
-              // caller input can steer the open() outside it --
-              // open(os.path.join(directory, _SCRIPT_NAME), "x") with
-              // directory = tempfile.mkdtemp(prefix=...) above. A dynamic
-              // leaf (join(directory, name)) still fires.
-              const joinMatch = /\bopen\s*\(\s*(?:os\.path\.join|posixpath\.join|ntpath\.join)\s*\(\s*([A-Za-z_]\w*)\s*,\s*(?:"[^"\/\\]+"|'[^'\/\\]+'|_?[A-Z][A-Z0-9_]*)\s*\)/.exec(line);
-              if (joinMatch) {
-                const dirVar = joinMatch[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-                const fileText = ctx.lines.join("\n");
-                if (new RegExp(`\\b${dirVar}\\s*=\\s*(?:tempfile\\.)?mkdtemp\\s*\\(`).test(fileText)) return false;
-              }
-              if (/\bopen\s*\(\s*(?:os\.path\.join|posixpath\.join|ntpath\.join)\s*\(\s*(?:tempfile\.)?mkdtemp\s*\([^)]*\)\s*,\s*(?:"[^"\/\\]+"|'[^'\/\\]+'|_?[A-Z][A-Z0-9_]*)\s*\)/.test(line)) return false;
               return true;
             })
             .map((h) => ({
@@ -609,7 +594,8 @@ export const mcpRules: AuditRule[] = [
               this,
               /\b(?:await\s+)?(?:net\.)?fetch\s*\(/,
               "Outbound `fetch()` runs after `dns.lookup()` SSRF validation without connect-time IP pinning, leaving a DNS rebinding (TOCTOU) window.",
-              (line) => !/^\s*(?:public\s+|private\s+|protected\s+)?(?:static\s+)?async\s+fetch\s*\(/.test(line)
+              // A method called fetch is not a call, but its body may hold one on the same line.
+              (line) => /\bfetch\s*\(/.test(line.replace(/^\s*(?:public\s+|private\s+|protected\s+)?(?:static\s+)?async\s+fetch\s*\(/, ""))
             )
           : [];
       const bracketedIsIpFindings = collectLineMatches(
@@ -700,9 +686,8 @@ export const mcpRules: AuditRule[] = [
       const exchangesToken =
         /\b(?:grant_type|authorization_code|exchangeCode|token_endpoint)\b|\/oauth\/token\b/i.test(ctx.content);
       const checksState =
-        /\b(?:expectedState|storedState|verifyState|validateState|session\.state|oauthState|stateMismatch)\b|state\s*[!=]==?\s*|[!=]==?\s*state\b|(?:searchParams|query)\.get\s*\(\s*["']state["']\s*\)\s*[!=]==?/i.test(
-          ctx.content
-        );
+        /\b(?:expectedState|storedState|verifyState|validateState|session\.state|oauthState|stateMismatch)\b/i.test(ctx.content) ||
+        (ctx.ast && parsedCleanly(ctx.ast) ? comparesState(ctx.ast) : comparesStateInText(ctx.content));
       const missingStateFindings =
         readsAuthCode && exchangesToken && !checksState && !(ctx.ast && looksUpState(ctx.ast))
           ? collectLineMatches(

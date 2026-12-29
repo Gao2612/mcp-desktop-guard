@@ -4,7 +4,7 @@ import { lowestElectronMajor } from "../electronVersion.js";
 import { opensCheckedUrls, opensOnlyCheckedUrls } from "../externalUrl.js";
 import { AuditRule, FileContext, Finding } from "../types.js";
 
-function isCommentLine(line: string, language: FileContext["language"]): boolean {
+export function isCommentLine(line: string, language: FileContext["language"]): boolean {
   const trimmed = line.trim();
   if (language === "python" || language === "dockerfile" || language === "yaml" || language === "shell") {
     return trimmed.startsWith("#");

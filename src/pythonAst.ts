@@ -3,7 +3,7 @@ import path from "node:path";
 import { PY_STORED_CODE } from "./pythonStoredCode.js";
 
 export interface PythonAstHit {
-  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "unpack" | "own" | "start" | "checked";
+  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "unpack" | "own" | "start" | "checked" | "tool" | "approval-flag";
   line: number;
   column: number;
   detail: string;
@@ -480,47 +480,179 @@ def is_socket(value):
         value = value.func.value
     return dotted(value) == "socket:connection"
 
+def in_scope(name):
+    """Whether a function or the file itself gives this name a value where it is used."""
+    scope = scope_of.get(id(name))
+    while scope is not None and (scope, name.id) not in assigned and name.id not in all_parameters[scope]:
+        scope = outer[scope]
+    return (scope, name.id) in assigned or scope is not None
 
-def safe_yaml_loaders():
-    """Names of loaders that cannot construct arbitrary Python objects.
+# Where PyYAML itself is imported, and under which name.
+yaml_imports = {
+    (scope_of.get(id(node)), item.asname or item.name) for node in nodes if isinstance(node, (ast.Import, ast.ImportFrom))
+    for item in node.names if origins.get(item.asname or item.name, "").split(".")[0] == "yaml"
+}
 
-    yaml.SafeLoader/CSafeLoader and any class defined in this file
-    subclassing one of them (transitively). A loader imported from elsewhere
-    whose name says Safe is trusted by name, since its definition is not in
-    this file to check.
-    """
-    safe = {"SafeLoader", "CSafeLoader"}
-    classes = [node for node in nodes if isinstance(node, ast.ClassDef)]
-    changed = True
-    while changed:
-        changed = False
-        for cls in classes:
-            if cls.name in safe:
-                continue
-            for base in cls.bases:
-                base_name = (dotted(base) or "").rsplit(".", 1)[-1]
-                if base_name in safe:
-                    safe.add(cls.name)
-                    changed = True
-                    break
-    return safe
+def is_yaml_module(func):
+    """Whether yaml.load is the function of PyYAML, not a method of another parser that is held in a variable called yaml."""
+    base = func
+    while isinstance(base, ast.Attribute):
+        base = base.value
+    if not isinstance(base, ast.Name):
+        return True
+    scope = scope_of.get(id(base))
+    while (scope, base.id) not in yaml_imports:
+        if (scope, base.id) in assigned or (scope is not None and base.id in all_parameters[scope]):
+            return any(dotted(value) == "yaml" or (isinstance(value, ast.Call) and value.args and text_of(value.args[0]) == "yaml") for value in values_of(base))
+        if scope is None:
+            break
+        scope = outer[scope]
+    return True
 
-SAFE_YAML_LOADERS = safe_yaml_loaders()
+def is_unsafe_parser(value):
+    """ruamel's YAML(typ="unsafe"), or a name that may hold one."""
+    choices = values_of(value) if isinstance(value, ast.Name) else [value]
+    return any(
+        isinstance(choice, ast.Call) and dotted(choice.func) == "ruamel.yaml.YAML" and any(
+            text_of(part) == "unsafe" for given in [*choice.args[:1], *(kw.value for kw in choice.keywords if kw.arg == "typ")] for part in ast.walk(given)
+        ) for choice in choices
+    )
+
+YAML_DATA_LOADERS = {"SafeLoader", "CSafeLoader", "BaseLoader", "CBaseLoader"}
+YAML_OBJECT_LOADERS = {"Loader", "CLoader", "UnsafeLoader", "CUnsafeLoader", "FullLoader", "CFullLoader"}
+classes = {}
+for node in nodes:
+    if isinstance(node, ast.ClassDef):
+        classes.setdefault(node.name, []).append(node)
+
+loader_kinds = {}
+
+def yaml_loader_kind(loader):
+    """"data" for a loader that only builds plain values, "objects" for one that can build anything, None when the file does not say."""
+    if not isinstance(loader, ast.Name):
+        return kind_of_loader(loader)
+    # Each name is looked into once; one that leads back to itself adds nothing.
+    key = (scope_of.get(id(loader)), loader.id)
+    if key not in loader_kinds:
+        loader_kinds[key] = "itself"
+        loader_kinds[key] = kind_of_loader(loader)
+    return loader_kinds[key]
+
+def kind_of_loader(loader):
+    choices = None
+    if isinstance(loader, ast.IfExp):
+        choices = [loader.body, loader.orelse]
+    elif isinstance(loader, ast.BoolOp):
+        choices = loader.values
+    elif isinstance(loader, ast.Call) and dotted(loader.func) == "getattr" and len(loader.args) == 3:
+        choices = [ast.Attribute(value=loader.args[0], attr=text_of(loader.args[1]) or "", ctx=ast.Load()), loader.args[2]]
+    elif isinstance(loader, ast.Name) and in_scope(loader):
+        choices = [*values_of(loader), *parameter_default(loader)]
+        if not choices:
+            return None
+    elif isinstance(loader, ast.Name) and loader.id in classes:
+        # A mixin says nothing; a base that builds objects does, whatever stands beside it.
+        kinds = {yaml_loader_kind(base) for cls in classes[loader.id] for base in cls.bases}
+        return "objects" if "objects" in kinds else "data" if "data" in kinds else None
+    if choices is not None:
+        kinds = {yaml_loader_kind(choice) for choice in choices} - {"itself"}
+        return kinds.pop() if len(kinds) == 1 else "objects" if kinds else "itself"
+    name = (dotted(loader) or "").rsplit(".", 1)[-1]
+    if name in YAML_OBJECT_LOADERS:
+        return "objects"
+    # A loader from another file can only be judged by its name.
+    return "data" if name in YAML_DATA_LOADERS or "Safe" in name else None
+
+def parameter_default(name):
+    """The default of the parameter a name stands for."""
+    scope = scope_of.get(id(name))
+    while scope is not None and name.id not in all_parameters[scope]:
+        if (scope, name.id) in assigned:
+            return []
+        scope = outer[scope]
+    return defaults.get((scope, name.id), [])
+
+defaults = {}
+for node in nodes:
+    if isinstance(node, FUNCTIONS):
+        positional = [*node.args.posonlyargs, *node.args.args]
+        given = node.args.defaults
+        pairs = [*zip(positional[len(positional) - len(given):], given), *zip(node.args.kwonlyargs, node.args.kw_defaults)]
+        for arg, value in pairs:
+            if value is not None:
+                defaults[(id(node), arg.arg)] = [value]
 
 def yaml_loader_is_safe(call):
-    loader = None
-    if len(call.args) > 1:
-        loader = call.args[1]
-    for kw in call.keywords:
-        if kw.arg == "Loader":
-            loader = kw.value
-    if loader is None:
+    loader = call.args[1] if len(call.args) > 1 else next((kw.value for kw in call.keywords if kw.arg == "Loader"), None)
+    return loader is not None and yaml_loader_kind(loader) == "data"
+
+TOOL_ARGUMENTS = {"args", "input", "params", "parameters", "toolInput", "tool_input", "kwargs", "arguments"}
+APPROVAL_FLAGS = {"approved", "approval", "confirmed", "consent", "userApproved", "humanApproved"}
+
+def tool_name(function):
+    """The name under which @mcp.tool, @mcp.tool("name") or @tool hands a function to a model."""
+    for decorator in function.decorator_list:
+        call = decorator if isinstance(decorator, ast.Call) else None
+        target = call.func if call else decorator
+        if getattr(target, "attr", getattr(target, "id", None)) in ("tool", "function_tool"):
+            # Here the framework stops and asks a person before the tool runs.
+            if call and any(kw.arg in ("needs_approval", "requires_approval", "require_approval", "requires_confirmation") and getattr(kw.value, "value", True) for kw in call.keywords):
+                return None
+            given = next((kw.value for kw in call.keywords if kw.arg in ("name", "name_override")), call.args[0] if call.args else None) if call else None
+            return function.name if given is None else text_of(given)
+    return None
+
+def is_tool_arguments(value):
+    if isinstance(value, ast.Attribute):
+        # request.args of a web server is what a person's browser asked for.
+        return value.attr in TOOL_ARGUMENTS and dotted(value.value) not in ("request", "flask.request")
+    return isinstance(value, ast.Name) and value.id in TOOL_ARGUMENTS and not any(
+        isinstance(source, ast.Call) and getattr(source.func, "attr", "") in ("parse_args", "parse_known_args") for source in values_of(value)
+    )
+
+def reads_approval(node):
+    """Whether an approval is taken from the arguments of a tool call, which the model writes."""
+    if isinstance(node, ast.Call):
+        func = node.func
+        return isinstance(func, ast.Attribute) and func.attr == "get" and bool(node.args) and text_of(node.args[0]) in APPROVAL_FLAGS and is_tool_arguments(func.value)
+    if not isinstance(getattr(node, "ctx", None), ast.Load):
         return False
-    loader_name = (dotted(loader) or "").rsplit(".", 1)[-1]
-    return loader_name in SAFE_YAML_LOADERS or "Safe" in loader_name
+    if isinstance(node, ast.Subscript):
+        return text_of(node.slice) in APPROVAL_FLAGS and is_tool_arguments(node.value)
+    return isinstance(node, ast.Attribute) and node.attr in APPROVAL_FLAGS and is_tool_arguments(node.value)
+
+approvals = []
+for node in nodes:
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        name = tool_name(node)
+        if name:
+            approvals.append({"kind": "tool", "line": node.lineno, "column": node.col_offset + 1, "detail": name})
+    elif reads_approval(node):
+        approvals.append({"kind": "approval-flag", "line": node.lineno, "column": node.col_offset + 1, "detail": "approval read from tool arguments"})
+
+private_folders = {}
+
+def makes_folder(value):
+    return isinstance(value, ast.Call) and dotted(value.func) == "tempfile.mkdtemp"
+
+def in_private_folder(value):
+    """Whether a path is a fixed name in a folder that tempfile.mkdtemp has just made for this code alone."""
+    if not isinstance(value, ast.Call) or dotted(value.func) not in ("os.path.join", "posixpath.join", "ntpath.join") or len(value.args) < 2 or value.keywords:
+        return False
+    folder, *rest = value.args
+    # A constant that is imported has no value to look at here.
+    if not all(fixed_paths(part) is not None or (isinstance(part, ast.Name) and part.id.isupper() and not in_scope(part)) for part in rest):
+        return False
+    if not isinstance(folder, ast.Name):
+        return makes_folder(folder)
+    key = (scope_of.get(id(folder)), folder.id)
+    if key not in private_folders:
+        sources = [source for source in values_of(folder) if not (isinstance(source, ast.Constant) and source.value is None)]
+        private_folders[key] = bool(sources) and is_settled(folder) and folder.id not in bound_otherwise and all(map(makes_folder, sources))
+    return private_folders[key]
 
 ${PY_STORED_CODE}
-hits = stored_steps()
+hits = stored_steps() + approvals
 for node in nodes:
     if not isinstance(node, ast.Call):
         continue
@@ -539,15 +671,17 @@ for node in nodes:
         hits.append(hit)
     elif name in UNPICKLERS and node.args and is_downloaded(node.args[0]):
         hits.append({"kind": "eval", "line": line, "column": col, "detail": f"{name}()", "downloads": True})
-    elif name in ("yaml.load", "yaml.load_all") and node.args and not yaml_loader_is_safe(node):
+    elif name in ("yaml.load", "yaml.load_all") and node.args and is_yaml_module(func) and not yaml_loader_is_safe(node):
         hits.append({"kind": "eval", "line": line, "column": col, "detail": f"{name}() without a safe loader (use yaml.safe_load or Loader=yaml.SafeLoader)"})
-    elif name == "yaml.unsafe_load" and node.args:
+    elif name == "yaml.unsafe_load" and node.args and is_yaml_module(func):
         hits.append({"kind": "eval", "line": line, "column": col, "detail": "yaml.unsafe_load() (use yaml.safe_load or Loader=yaml.SafeLoader)"})
+    elif isinstance(func, ast.Attribute) and func.attr in ("load", "load_all") and node.args and is_unsafe_parser(func.value):
+        hits.append({"kind": "eval", "line": line, "column": col, "detail": f"{func.attr}() of a YAML parser made with typ=unsafe (use typ=safe)"})
     # Bare builtin open() with dynamic path (never opener.open() or urllib)
     elif isinstance(func, ast.Name) and func.id == "open" and node.args:
         arg0 = node.args[0]
         is_dynamic = isinstance(arg0, (ast.JoinedStr, ast.BinOp, ast.Call))
-        if is_dynamic and fixed_paths(arg0) is None:
+        if is_dynamic and fixed_paths(arg0) is None and not in_private_folder(arg0):
             hits.append({"kind": "open", "line": line, "column": col, "detail": "bare Python open() with dynamic path expression"})
     elif name in SHELL_CALLS:
         hits.append(with_command({"kind": "shell", "line": line, "column": col, "detail": f"{name}() shell call"}, node))
