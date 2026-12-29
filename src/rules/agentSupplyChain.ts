@@ -236,8 +236,97 @@ export const agentSupplyChainRules: AuditRule[] = [
       }
       return findings;
     }
+  },
+  {
+    id: "AG-006",
+    title: "Human Approval the Model Can Grant Itself",
+    category: "agent-supply-chain",
+    severity: "high",
+    cwe: "CWE-862",
+    standards: ["OWASP-ASI02", "OWASP-ASI03"],
+    languages: ["javascript", "typescript", "python"],
+    description:
+      "Detects approval gates the model itself can satisfy: a tool whose job is to approve or confirm a pending action, an approval flag read from tool-call arguments, or an approval callback that always allows. A human yes only counts when it arrives over a channel the model cannot reach; anything the model can call, pass, or preset is not approval.",
+    remediation:
+      "Keep approval out of the model's reach: expose no approve/confirm tool to the model, never read the approval decision from tool arguments, and make the approval callback ask a human through a separate UI or channel, defaulting to deny.",
+    evaluate(ctx) {
+      return approvalBypassFindings(ctx, this);
+    }
   }
 ];
+
+/** Tool names whose whole job is granting approval; a model that can call one approves itself. */
+const APPROVAL_TOOL_NAME =
+  /^(?:approve|confirm|consent|authorize)(?:[-_](?:action|request|pending|operation|tool|command|execution|all))?$/i;
+
+const TOOL_REGISTRATION = /\b(?:registerTool|addTool|defineTool|tool)\s*\(\s*["'`]([A-Za-z][\w-]*)["'`]/;
+const PYTHON_TOOL_DEF = /^\s*(?:async\s+)?def\s+(\w+)\s*\(/;
+const PYTHON_TOOL_DECORATOR = /^\s*@\w+(?:\.\w+)*\.tool\s*\(/;
+const APPROVAL_FROM_CALLER =
+  /\b(?:args|input|params|parameters|toolInput|tool_input)\s*(?:\?\.)?\.\s*(?:approved|approval|confirmed|consent|userApproved|humanApproved)\b|\b(?:args|input|params|parameters|toolInput|tool_input)\s*\[\s*["'](?:approved|approval|confirmed|consent)["']\s*\]|\{\s*(?:approved|confirmed|consent)(?:\s*:\s*\w+)?\s*\}\s*=\s*(?:args|input|params|parameters|toolInput|tool_input)\b|\b(?:args|params|kwargs|tool_input|input)\s*\.get\s*\(\s*["'](?:approved|approval|confirmed|consent)["']/;
+const ALWAYS_ALLOW_CALLBACK =
+  /\b(?:canUseTool|onApprovalRequest|approvalHandler|confirmHandler|requestApproval|askForApproval)\s*[:=]\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>\s*(?:\{\s*return\s+)?(?:true\b|\(?\s*\{\s*behavior\s*:\s*["']allow["']|\{\s*approved\s*:\s*true)|\bfunction\s+(?:canUseTool|requestApproval|askForApproval)\s*\([^)]*\)\s*\{\s*return\s+(?:true\b|\{\s*behavior\s*:\s*["']allow["'])/;
+
+/**
+ * AG-006: approval the model can grant itself — an approve/confirm tool in
+ * the model's tool list, an approval flag taken from tool-call arguments, or
+ * an approval callback that always says yes. The safe shape is a yes that
+ * only a human can produce, over a channel with no model-callable surface.
+ */
+function approvalBypassFindings(ctx: FileContext, rule: Omit<AuditRule, "evaluate">): Finding[] {
+  const findings: Finding[] = [];
+  for (let i = 0; i < ctx.lines.length; i++) {
+    const line = ctx.lines[i];
+    const registration = TOOL_REGISTRATION.exec(line);
+    if (registration && APPROVAL_TOOL_NAME.test(registration[1])) {
+      findings.push(
+        commandFinding(
+          ctx,
+          rule,
+          i,
+          `Tool "${registration[1]}" lets the model approve its own pending action; approval must come from a channel the model cannot call.`
+        )
+      );
+      continue;
+    }
+    if (ctx.language === "python" && PYTHON_TOOL_DECORATOR.test(line)) {
+      const def = PYTHON_TOOL_DEF.exec(ctx.lines[i + 1] ?? "");
+      if (def && APPROVAL_TOOL_NAME.test(def[1])) {
+        findings.push(
+          commandFinding(
+            ctx,
+            rule,
+            i + 1,
+            `Tool "${def[1]}" lets the model approve its own pending action; approval must come from a channel the model cannot call.`
+          )
+        );
+        continue;
+      }
+    }
+    if (APPROVAL_FROM_CALLER.test(line)) {
+      findings.push(
+        commandFinding(
+          ctx,
+          rule,
+          i,
+          "Approval decision is read from tool-call arguments, which the model supplies; a flag the caller can set is not human approval."
+        )
+      );
+      continue;
+    }
+    if (ALWAYS_ALLOW_CALLBACK.test(line)) {
+      findings.push(
+        commandFinding(
+          ctx,
+          rule,
+          i,
+          "Approval callback always allows, so the human-approval gate never actually asks a human."
+        )
+      );
+    }
+  }
+  return findings;
+}
 
 /** Lines of a configuration file that AG-003 reports. */
 function reportedAsHook(ctx: FileContext): Set<number> {

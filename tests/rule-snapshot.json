@@ -104,6 +104,25 @@
     "evaluateHash": "6c7dc6fc1ca7b919bb1f5d4cda3320fa9f56ead784f4b80b71b182d1b0af4354"
   },
   {
+    "id": "AG-006",
+    "title": "Human Approval the Model Can Grant Itself",
+    "category": "agent-supply-chain",
+    "severity": "high",
+    "cwe": "CWE-862",
+    "standards": [
+      "OWASP-ASI02",
+      "OWASP-ASI03"
+    ],
+    "languages": [
+      "javascript",
+      "python",
+      "typescript"
+    ],
+    "description": "Detects approval gates the model itself can satisfy: a tool whose job is to approve or confirm a pending action, an approval flag read from tool-call arguments, or an approval callback that always allows. A human yes only counts when it arrives over a channel the model cannot reach; anything the model can call, pass, or preset is not approval.",
+    "remediation": "Keep approval out of the model's reach: expose no approve/confirm tool to the model, never read the approval decision from tool arguments, and make the approval callback ask a human through a separate UI or channel, defaulting to deny.",
+    "evaluateHash": "6dbab994e227447a21958562390cd394ab7f1c6cef40de04b969292d0d6c8209"
+  },
+  {
     "id": "CFG-001",
     "title": "Plaintext Secret or API Key in MCP Configuration Manifest",
     "category": "config",
