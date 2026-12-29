@@ -1,4 +1,4 @@
-# Built-in Rules Reference (v1.2.1 — 28 Static Rules + Custom Rule Packs + MCP Lockfile Pinning)
+# Built-in Rules Reference (v1.6.2 — 34 Static Rules + Custom Rule Packs + MCP Lockfile Pinning)
 
 `mcp-desktop-guard` maps every finding to **CWE**, **OWASP Top 10 for Agentic Applications (`OWASP-ASI*`)**, and/or the **Official Electron Security Checklist (`Electron-Checklist-*`)**.
 
@@ -25,6 +25,8 @@
 | `MCP-006` | Critical | CWE-74 | OWASP-ASI01, ASI04 | **MCP Tool Poisoning**: hidden prompt-injection directives (`<IMPORTANT>`, concealing actions, `.ssh`/`.env` exfiltration) inside tool metadata. Low for sample visitor questions in demo data. |
 | `MCP-007` | High | CWE-250 | OWASP-ASI02, ASI03 | Unrestricted wildcard auto-approval (`autoApprove: ["*"]`) or full-system root directory exposure. |
 | `MCP-008` | High (Critical with code-execution tool in same file) | CWE-306 | OWASP-ASI02, ASI07 | Remote HTTP/SSE MCP server bound to `0.0.0.0` in code, Dockerfile/compose/startup args, or env-var default, or listening with no host specified, without auth/Origin check; or wildcard CORS `*` paired with `credentials: true`. Not reported: a container whose ports are published on `127.0.0.1` only (compose or `docker run`), and web development servers such as `vite --host` in files that do not mention MCP. |
+| `MCP-009` | High | CWE-918 | OWASP-ASI02, ASI07 | An address check that can be passed by: a `::ffff:` prefix compared as text, `isIP(url.hostname)` without removing the brackets of an IPv6 address, or `dns.lookup()` checked before a `fetch()` that looks the name up again (JS/TS). |
+| `MCP-010` | High | CWE-601 | OWASP-ASI03, ASI07 | OAuth callback that redirects to an address from the request, or trades a `code` for a token without comparing `state` with a stored value (JS/TS and Python). Comparing it with `null` or a fixed text does not count. |
 | `MCP-011` | Critical | CWE-200 | OWASP-ASI03, ASI04 | The whole environment sent in an HTTP request, or a well-known credential sent to a fixed host that is not its service, or a private key file sent (JS/TS and Python). A key in a header is not reported. |
 
 ## 3. Cross-Layer Electron ↔ MCP Risks (`XL-*`, TypeScript AST)
