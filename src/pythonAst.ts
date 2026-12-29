@@ -504,7 +504,7 @@ def is_yaml_module(func):
     scope = scope_of.get(id(base))
     while (scope, base.id) not in yaml_imports:
         if (scope, base.id) in assigned or (scope is not None and base.id in all_parameters[scope]):
-            return any(dotted(value) == "yaml" or (isinstance(value, ast.Call) and value.args and text_of(value.args[0]) == "yaml") for value in values_of(base))
+            return any(dotted(value) == "yaml" or (isinstance(value, ast.Call) and value.args and text_of(value.args[0]) == "yaml") for value in [*values_of(base), *parameter_default(base)])
         if scope is None:
             break
         scope = outer[scope]

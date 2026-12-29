@@ -40,6 +40,9 @@ const BUILDS_OBJECTS = [
   `from ruamel.yaml import YAML\nyaml = YAML(typ="safe")\nyaml = __import__("yaml")\nyaml.load(text)`,
   `from ruamel.yaml import YAML\nyaml = YAML(typ="safe")\ndef read(text):\n    import yaml\n    return yaml.load(text)`,
   `try:\n    from ruamel.yaml import YAML\n    yaml = YAML(typ="safe")\nexcept ImportError:\n    import yaml\nyaml.load(text)`,
+  // Kept in a parameter, as code does that speeds up a loop.
+  `import yaml\ndef parse(text, yaml=yaml):\n    return yaml.load(text)`,
+  `import yaml\ndef parse(text, *, yaml=yaml):\n    return yaml.load(text, Loader=yaml.Loader)`,
   // Another function has a parser of that name.
   `import yaml\nfrom ruamel.yaml import YAML\ndef one(text):\n    yaml = YAML(typ="safe")\n    return yaml.load(text)\ndef two(text):\n    return yaml.load(text)`
 ];
@@ -60,6 +63,8 @@ const READS_DATA = [
   `from ruamel.yaml import YAML\ndef create():\n    return YAML(typ="safe")\ndef read(path):\n    yaml = create()\n    with open("a.yaml") as f:\n        return yaml.load(f)`,
   `from ruamel.yaml import YAML\nyaml = YAML(typ="safe", pure=True)\nyaml.load_all(text)`,
   `import yaml\nfrom ruamel.yaml import YAML\ndef read(text):\n    yaml = YAML(typ="rt")\n    return yaml.load(text)`,
+  `import yaml\ndef parse(text, yaml=yaml):\n    return yaml.load(text, Loader=yaml.SafeLoader)`,
+  `import yaml\nfrom ruamel.yaml import YAML\ndef parse(text, yaml=YAML(typ="safe")):\n    return yaml.load(text)`,
   `import torch\nmodel = Loader(typ="unsafe")\nmodel.load(text)`,
   `import yaml\nLoader = yaml.SafeLoader\nLoader = Loader or Loader\nyaml.load(text, Loader=Loader)`,
   `import yaml\nyaml.safe_load(text)`
