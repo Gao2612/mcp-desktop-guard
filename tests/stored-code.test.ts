@@ -229,3 +229,72 @@ test("Python that writes what it downloads or decodes and then starts it is repo
   for (const source of PYTHON_THAT_RUNS_IT) assert.deepEqual(rules("a.py", PY_HEAD + source), [source.includes("b64decode") ? "MCP-005" : "AG-005"], source);
   for (const source of PYTHON_THAT_DOES_NOT) assert.deepEqual(rules("a.py", PY_HEAD + source), [], source);
 });
+
+const TGZ = `${SITE}/tool-1.2-linux.tar.gz`;
+const ARCHIVES_THAT_RUN: string[][] = [
+  [`curl -fsSL ${SITE}/a.tgz -o a.tgz`, "tar xzf a.tgz -C /opt/tool", "/opt/tool/install.sh"],
+  [`curl -fsSL ${SITE}/a.tgz | tar xz -C /opt/tool`, "/opt/tool/bin/tool --version"],
+  [`curl -fsSL ${SITE}/a.tgz | tar -xz --strip-components=1 --directory=/opt/tool -f -`, "bash /opt/tool/install.sh"],
+  [`curl -LO ${TGZ}`, "tar -xzf tool-1.2-linux.tar.gz", "./tool-1.2-linux/install.sh"],
+  [`curl -LO ${TGZ}`, "tar -xzf tool-1.2-linux.tar.gz", "cd tool-1.2", "./install.sh"],
+  [`wget ${SITE}/tool-$V.zip`, "unzip -q tool-$V.zip", "sh tool-$V/install.sh"],
+  [`curl -L ${TGZ} | tar xz`, "tool-1.2-linux/bin/tool run"],
+  ['T="$(mktemp -d)"', `curl -L ${SITE}/a.tgz | tar -xz -C "$T"`, 'mv "$T/tool" /usr/local/bin/tool', "tool run"],
+  ["T=$(mktemp -d)", 'cd "$T"', `curl -L ${SITE}/a.tgz | tar xz`, "./tool run"],
+  ['cd "$(mktemp -d)"', `curl -Lo a.zip ${SITE}/a.zip && unzip a.zip`, "sudo ./install"],
+  [`curl -Lo /tmp/a.tgz ${SITE}/a.tgz`, "tar -C /usr/local/bin -xzf /tmp/a.tgz tool", "tool run"],
+  [`curl -Lo /tmp/a.tgz ${SITE}/a.tgz`, "tar -C /usr/local/bin -xzf /tmp/a.tgz --strip-components=1 linux/tool", "tool run"],
+  [`curl -Lo a.zip ${SITE}/a.zip`, "unzip -oj a.zip x/tool -d /usr/bin", "tool run"],
+  [`curl -Lo a.zip ${SITE}/a.zip`, "unzip -p a.zip tool > /usr/bin/tool", "tool run"],
+  [`curl -Lo a.tgz ${SITE}/a.tgz`, "tar xzfO a.tgz tool > t", "sh t"],
+  [`curl -Lo tool.gz ${SITE}/tool.gz`, "gunzip tool.gz", "chmod +x tool", "./tool"],
+  [`curl -Lo tool.gz ${SITE}/tool.gz`, "gzip -dc tool.gz > /usr/local/bin/tool", "tool run"],
+  [`curl -Lo a.tar.xz ${SITE}/a.tar.xz`, "xz -dc a.tar.xz | tar x -C /opt/a", "/opt/a/run"],
+  [`curl -Lo a.tgz ${SITE}/a.tgz`, "tar xz -C /opt/a < a.tgz", "/opt/a/run"],
+  [`curl -L ${SITE}/a.tgz | tar xz -C /tmp/a`, "mv /tmp/a/tool-1 /opt/tool", "/opt/tool/bin/run"],
+  [`curl -L ${SITE}/a.tgz | tar xz -C /tmp/a`, "cd /tmp/a/tool-1 && python3 setup.py install"],
+  [`curl -L ${SITE}/a.tgz | tar xz -C /tmp/a`, "(cd /tmp/a && ./configure)"],
+  [`curl -L ${SITE}/a.tgz | tar xz -C /tmp/a`, "cd /tmp/a/x/..", "cd sub", "./run"],
+  [`RUN curl -L ${SITE}/a.tgz | tar xz -C /opt/a`, "WORKDIR /opt/a", "RUN ./install.sh"],
+  [`RUN curl -Lo /tmp/a.zip ${SITE}/a.zip && unzip /tmp/a.zip -d /opt/a && /opt/a/install.sh`],
+  [`- run: curl -L ${SITE}/a.tgz | tar xz -C tools`, "- run: tools/lint ."],
+  [`iwr ${SITE}/a.zip -OutFile a.zip; Expand-Archive -Path a.zip -DestinationPath C:/tool; C:/tool/run.exe`],
+  [`curl -o a.7z ${SITE}/a.7z`, "7z x a.7z -o/opt/a -y", "/opt/a/run"],
+  [`curl -L ${SITE}/a.tgz | tar xz -C /opt/a`, "echo x >> /opt/a/run.sh", "sh /opt/a/run.sh"],
+  [`curl -L ${SITE}/a.tgz | tar xz -C /opt/a`, "cp conf.json /opt/a", "/opt/a/run"]
+];
+const ARCHIVES_THAT_DO_NOT: string[][] = [
+  [`curl -Lo a.tgz ${SITE}/a.tgz`, 'echo "$SUM  a.tgz" | sha256sum -c -', "tar xzf a.tgz -C /opt/tool", "/opt/tool/run"],
+  [`curl -Lo a.tgz ${SITE}/a.tgz`, "tar xzf a.tgz -C /opt/tool", 'echo "$SUM  a.tgz" | sha256sum -c -', "/opt/tool/run"],
+  [`curl -Lo a.tgz ${SITE}/a.tgz`, "tar xzf a.tgz -C /opt/tool", "gpg --verify a.tgz.sig a.tgz", "mv /opt/tool/x /usr/local/bin/x", "x run"],
+  [`curl -L ${SITE}/a.tgz | tar xz -C /opt/tool`, "(cd /opt/tool && sha256sum -c SUMS)", "/opt/tool/run"],
+  [`curl -L ${SITE}/a.tgz | tar xz -C /opt/data`, "/opt/tool/run /opt/data/file", "python3 load.py /opt/data"],
+  [`curl -L ${SITE}/a.tgz | tar xz`, "./build.sh", "sh scripts/run.sh"], // the project's own as likely as not
+  [`curl -Lo /tmp/a.tgz ${SITE}/a.tgz`, "tar xzf /tmp/a.tgz -C /usr/local", "/usr/local/bin/other run", "npm ci"],
+  [`curl -Lo a.tgz ${SITE}/a.tgz`, "tar tzf a.tgz", "unzip -l a.zip", "tar czf b.tgz /opt/tool", "/opt/tool/run"],
+  ["tar xzf vendor.tgz -C /opt/tool", `curl -o a.json ${SITE}/a`, "/opt/tool/run"],
+  [`curl -L ${SITE}/a.tgz | tar xz -C /opt/a`, "cat > /opt/a/run.sh <<EOF", "sh /opt/a/run.sh"],
+  [`curl -L ${SITE}/a.tgz | tar xz -C /opt/a`, "cp run.sh /opt/a/", "sh /opt/a/run.sh"],
+  [`RUN curl -L ${SITE}/a.tgz | tar xz -C /opt/a`, "COPY run.sh /opt/a/run.sh", "RUN /opt/a/run.sh"],
+  [`curl -L ${SITE}/a.tgz | tar xz -C /opt/a`, "(cd /opt/a && ls)", "./build.sh"],
+  [`curl -L ${SITE}/a.tgz | tar xz -C /opt/a`, "cd /opt/a", "cd -", "./build.sh"],
+  [`curl -L ${SITE}/a.tgz | tar xz -C /opt/a`, "pushd /opt/a", "ls", "popd", "./build.sh"],
+  [`curl -L ${SITE}/a.tgz | tar xz -C /opt/a`, "cd /opt/a/..", "./build.sh"],
+  [`RUN curl -L ${SITE}/a.tgz | tar xz -C /opt/a && cd /opt/a && ls`, "RUN ./build.sh"],
+  [`- run: curl -L ${SITE}/a.tgz | tar xz -C tools && cd tools`, "- run: ./build.sh"],
+  [`curl -Lo a.tgz ${SITE}/a.tgz`, "tar -C /usr/local/bin -xzf a.tgz tool", "other run"],
+  [`curl -Lo tool-1.2.tgz ${SITE}/a.tgz`, "tar xzf tool-1.2.tgz", "./tool/run", "./tools-1.2/run"]
+];
+
+test("what comes out of a downloaded archive is a download too", () => {
+  for (const lines of ARCHIVES_THAT_RUN) assert.deepEqual(script(lines), ["AG-005"], lines.join(" / "));
+});
+
+test("an archive that is checked, only read, or not where the program comes from is not reported", () => {
+  for (const lines of ARCHIVES_THAT_DO_NOT) assert.deepEqual(script(lines), [], lines.join(" / "));
+});
+
+test("an archive counts once, however much of it is run", () => {
+  const lines = [`curl -L ${SITE}/a.tgz | tar xz -C /opt/a`, "/opt/a/one", "/opt/a/two", "cp /opt/a/three /usr/bin/", "three", `curl -L ${SITE}/b.tgz | tar xz -C /opt/a`, "/opt/a/one"];
+  assert.deepEqual(found("a.sh", lines.join("\n")), ["AG-005:2", "AG-005:7"]);
+});
