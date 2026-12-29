@@ -652,6 +652,33 @@ def in_private_folder(value):
     return private_folders[key]
 
 ${PY_STORED_CODE}
+TAR_OPENERS = {"tarfile.open", "tarfile.TarFile", "tarfile.gzopen", "tarfile.bz2open", "tarfile.xzopen"}
+
+def is_tar_archive(value, seen=None):
+    # A tarfile archive this file opened itself. A parameter or a zipfile
+    # archive is not judged: zipfile extraction already drops drive letters,
+    # leading slashes and parent-directory parts, tarfile without a filter
+    # does not (absolute paths, .. parts and links can write outside).
+    if isinstance(value, ast.Call):
+        return dotted(value.func) in TAR_OPENERS
+    if isinstance(value, ast.Name):
+        seen = seen or set()
+        if value.id in seen:
+            return False
+        seen.add(value.id)
+        return any(is_tar_archive(source, seen) for source in values_of(value))
+    return False
+
+def tar_extract_is_unfiltered(node):
+    # Only a missing filter, or an explicitly fully-trusted one, is judged;
+    # a filter this file cannot settle is left alone.
+    if any(kw.arg is None for kw in node.keywords):
+        return False
+    for kw in node.keywords:
+        if kw.arg == "filter":
+            return text_of(kw.value) == "fully_trusted" or dotted(kw.value) == "tarfile.fully_trusted_filter"
+    return True
+
 hits = stored_steps() + approvals
 for node in nodes:
     if not isinstance(node, ast.Call):
@@ -675,6 +702,8 @@ for node in nodes:
         hits.append({"kind": "eval", "line": line, "column": col, "detail": f"{name}() without a safe loader (use yaml.safe_load or Loader=yaml.SafeLoader)"})
     elif name == "yaml.unsafe_load" and node.args and is_yaml_module(func):
         hits.append({"kind": "eval", "line": line, "column": col, "detail": "yaml.unsafe_load() (use yaml.safe_load or Loader=yaml.SafeLoader)"})
+    elif isinstance(func, ast.Attribute) and func.attr in ("extract", "extractall") and is_tar_archive(func.value) and tar_extract_is_unfiltered(node):
+        hits.append({"kind": "eval", "line": line, "column": col, "detail": f"tarfile {func.attr}() without an extraction filter (use filter='data')"})
     elif isinstance(func, ast.Attribute) and func.attr in ("load", "load_all") and node.args and is_unsafe_parser(func.value):
         hits.append({"kind": "eval", "line": line, "column": col, "detail": f"{func.attr}() of a YAML parser made with typ=unsafe (use typ=safe)"})
     # Bare builtin open() with dynamic path (never opener.open() or urllib)
