@@ -18,6 +18,9 @@ const WRITE = new RegExp(String.raw`^(?:${FS}(?:writeFile|appendFile|outputFile)
 const WRITE_OPEN = new RegExp(String.raw`^${FS}write(?:Sync)?$`);
 const WRITE_STREAM = new RegExp(String.raw`^${FS}createWriteStream$`);
 const MOVE = new RegExp(String.raw`^${FS}(?:rename|copyFile|move|copy)(?:Sync)?$`);
+/** `tar.x({ file, cwd })`, `extract(zip, { dir })`, `decompress(file, dir)`, and streams such as `tar.x({ cwd })`. */
+const UNPACK = /^(?:tar\.(?:x|extract|Extract)(?:Sync)?|tar-(?:fs|stream)\.extract|extract-zip|decompress(?:-\w+)?|unzip(?:per|-stream)\.Extract)$/;
+const UNPACK_ALL = /^extractAllTo(?:Async)?$/;
 const START = /^(?:child_process\.fork|(?:unresolved\.)?(?:execa(?:\.\w+)?|execaSync|Bun\.spawn(?:Sync)?)|worker_threads\.Worker)$/;
 const PATH_JOIN = /^(?:unresolved\.)?(?:path(?:\.(?:posix|win32))?\.)?(?:join|resolve)$/;
 const SAME_FILE = /^(?:unresolved\.)?(?:(?:path\.(?:posix\.|win32\.)?)?normalize|String|JSON\.stringify|shellescape|quote|(?:url\.)?(?:pathToFileURL|fileURLToPath))$/;
@@ -52,16 +55,27 @@ export function collectHiddenRuns(ast: ts.SourceFile): HiddenRun[] {
 const runsByFile = new WeakMap<ts.SourceFile, HiddenRun[]>();
 
 function findHiddenRuns(ast: ts.SourceFile): HiddenRun[] {
-  if (!/\b(?:write|append|output)File|createWriteStream|\bwrite(?:Sync)?\s*\(|write-file-atomic|\b(?:curl|wget|base64)\b/i.test(ast.text)) return [];
+  if (!/\b(?:write|append|output)File|createWriteStream|\bwrite(?:Sync)?\s*\(|write-file-atomic|\b(?:curl|wget|base64)\b|\bextract|\btar\b/i.test(ast.text)) return [];
   const reader = new Reader(ast);
   const steps: { at: ts.Node; step: FileStep }[] = [];
   const add = (node: ts.Node, step: FileStep) => void steps.push({ at: node, step });
   const flows = new Map<string, Flow[]>();
-  const store = (node: ts.Node, path: ts.Expression, flow: Flow) => {
+  const store = (node: ts.Node, path: ts.Expression, flow: Flow, isAdded = false) => {
+    if (!flow.how && !isAdded) for (const file of reader.textsOf(path).map(fileKey)) add(node, { kind: "own", file });
     if (!flow.how) return;
     for (const file of reader.textsOf(path).map(fileKey)) {
       add(node, { kind: "store", file, how: flow.how });
       flows.set(file, [...(flows.get(file) ?? []), flow]);
+    }
+  };
+  /** `archive` is a path, or undefined when `flow` says where the bytes come from. */
+  const unpack = (node: ts.Node, archive: ts.Expression | undefined, flow: Flow | undefined, folder: ts.Expression | undefined) => {
+    const folders = (folder ? reader.textsOf(folder) : [""]).map(fileKey);
+    for (const from of archive ? reader.textsOf(archive).map(fileKey) : []) for (const to of folders) add(node, { kind: "unpack", from, to, members: [] });
+    if (!flow?.how) return;
+    for (const to of folders) {
+      add(node, { kind: "unpack", how: flow.how, to, members: [] });
+      flows.set(to, [...(flows.get(to) ?? []), flow]);
     }
   };
   visitAst(ast, (node) => {
@@ -77,14 +91,23 @@ function findHiddenRuns(ast: ts.SourceFile): HiddenRun[] {
     reader.startAfresh();
     const target = resolveCallee(ast, node) ?? "";
     if (WRITE.test(target) && second) {
-      for (const [path, data] of reader.writtenBy(first, second)) store(node, path, reader.flowOf([data]));
+      for (const [path, data] of reader.writtenBy(first, second)) store(node, path, reader.flowOf([data]), /append/i.test(target));
     } else if (WRITE_OPEN.test(target) && second) {
       const path = reader.openedBy(first);
-      if (path) store(node, path, reader.flowOf([second]));
+      if (path) store(node, path, reader.flowOf([second]), true);
     } else if (WRITE_STREAM.test(target)) {
-      store(node, first, reader.flowOf(reader.sentInto(node)));
+      store(node, first, reader.flowOf(reader.sentInto(node)), true);
     } else if (MOVE.test(target) && second) {
       for (const from of reader.textsOf(first)) for (const place of reader.textsOf(second)) for (const to of movedTo(from, place)) add(node, { kind: "copy", from: fileKey(from), to });
+    } else if (UNPACK.test(target)) {
+      const options = reader.optionsOf(node, /^tar\.|\.Extract$/.test(target) ? 0 : 1);
+      const isStream = /^tar-|\.Extract$/.test(target) || (target.startsWith("tar.") && !options("file", "f"));
+      if (isStream) unpack(node, undefined, reader.flowOf(reader.sentInto(node)), options("cwd", "C", "path") ?? (target.startsWith("tar-") ? first : undefined));
+      else if (target.startsWith("tar.")) unpack(node, options("file", "f"), undefined, options("cwd", "C"));
+      else unpack(node, first, reader.flowOf([first]), options("dir") ?? second);
+    } else if (ts.isPropertyAccessExpression(node.expression) && UNPACK_ALL.test(node.expression.name.text)) {
+      const archive = reader.madeFrom(node.expression.expression);
+      if (archive) unpack(node, archive, reader.flowOf([archive]), first);
     } else if (EXEC.test(target) || SPAWN.test(target) || START.test(target)) {
       for (const command of reader.commandsOf(node, EXEC.test(target))) for (const step of fileSteps(command)) add(node, step);
       if (target === "child_process.fork") for (const file of reader.textsOf(first)) add(node, { kind: "run", file: fileKey(file) });
@@ -103,7 +126,11 @@ export function hiddenPythonRuns(hits: readonly PythonAstHit[]): { line: number;
     const add = (step: FileStep) => void steps.push({ at: line - 1, step });
     if (kind === "store") for (const text of texts) add({ kind: "store", file: fileKey(text), how: detail === "decoded" ? "decoded" : "downloaded" });
     else if (kind === "move") for (const to of movedTo(texts[0], texts[1])) add({ kind: "copy", from: fileKey(texts[0]), to });
-    else if (kind === "start") for (const text of texts) fileSteps(text).forEach(add);
+    else if (kind === "own") for (const text of texts) add({ kind: "own", file: fileKey(text) });
+    else if (kind === "unpack") {
+      const [from, to, ...members] = texts.map(fileKey);
+      add({ kind: "unpack", from: detail ? undefined : from, how: detail === "downloaded" || detail === "decoded" ? detail : undefined, to, members });
+    } else if (kind === "start") for (const text of texts) fileSteps(text).forEach(add);
     else if (kind === "checked") for (const text of texts) checked.add(fileKey(text));
   }
   return hiddenRuns(steps, (file) => checked.has(file)).map(({ at, how }) => ({ line: at, how }));
@@ -220,6 +247,18 @@ class Reader {
       inner = property && ts.isPropertyAssignment(property) ? property.initializer : property && ts.isShorthandPropertyAssignment(property) ? property.name : undefined;
     }
     return inner ? [inner] : [];
+  }
+
+  /** Looks up options of a call by any of their names. */
+  optionsOf(call: ts.CallExpression, at: number): (...names: string[]) => ts.Expression | undefined {
+    const given = call.arguments[at];
+    return (...names) => (given ? names.flatMap((name) => this.memberOf(given, [name]))[0] : undefined);
+  }
+
+  /** `file` of `new AdmZip(file)`, also when that has a name. */
+  madeFrom(expr: ts.Expression): ts.Expression | undefined {
+    const made = this.initializerOf(unwrap(expr));
+    return ts.isNewExpression(made) && /zip/i.test(made.expression.getText(this.ast)) ? made.arguments?.[0] : undefined;
   }
 
   private initializerOf(expr: ts.Expression): ts.Expression {

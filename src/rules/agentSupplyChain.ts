@@ -219,13 +219,20 @@ export const agentSupplyChainRules: AuditRule[] = [
         reported.add(line);
         findings.push(commandFinding(ctx, this, line, "Runs a script straight from the network without checking what was downloaded."));
       }
-      const inCode = ctx.ast
+      const inCode: ReturnType<typeof hiddenFileRuns> = ctx.ast
         ? collectHiddenRuns(ctx.ast).map(({ node, how }) => ({ line: ctx.ast!.getLineAndCharacterOfPosition(node.getStart(ctx.ast)).line, how }))
         : hiddenPythonRuns(ctx.pythonAstHits ?? []);
-      for (const { line, how } of [...hiddenFileRuns(ctx), ...inCode]) {
+      for (const { line, how, isUnheeded } of [...hiddenFileRuns(ctx), ...inCode]) {
         if (reported.has(line) || how !== "downloaded") continue;
         reported.add(line);
-        findings.push(commandFinding(ctx, this, line, "Runs a file that was downloaded before, without checking what was downloaded."));
+        findings.push(
+          isUnheeded
+            ? {
+                ...commandFinding(ctx, this, line, "Runs a file that was downloaded before. The script checks it, but goes on when that check fails."),
+                remediation: "Let a failed check end the script: with `set -e` at the top, or `|| exit 1` after the check."
+              }
+            : commandFinding(ctx, this, line, "Runs a file that was downloaded before, without checking what was downloaded.")
+        );
       }
       return findings;
     }

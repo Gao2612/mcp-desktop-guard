@@ -3,7 +3,7 @@ import path from "node:path";
 import { PY_STORED_CODE } from "./pythonStoredCode.js";
 
 export interface PythonAstHit {
-  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "start" | "checked";
+  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "unpack" | "own" | "start" | "checked";
   line: number;
   column: number;
   detail: string;

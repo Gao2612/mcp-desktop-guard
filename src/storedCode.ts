@@ -10,22 +10,35 @@ export type Hidden = "decoded" | "downloaded";
 export type FileStep =
   | { kind: "store"; file: string; how: Hidden }
   | { kind: "copy"; from: string; to: string }
+  /** An archive is unpacked into a folder, or only `members` of it. `how` is for one that comes through a pipe; then `from` is only its name. */
+  | { kind: "unpack"; from?: string; how?: Hidden; to: string; members: string[] }
+  /** A file that the script writes itself, or a folder that is made with everything in it, such as a virtual environment. */
+  | { kind: "own"; file: string; isFolder?: boolean }
+  /** Another working folder; without `to` it is not known. A new step or container layer starts in `WORKDIR` again. */
+  | { kind: "cd"; to?: string; isBase?: boolean }
+  | { kind: "start" }
+  /** `( ... )`, after which the working folder is what it was. */
+  | { kind: "group"; isOpen: boolean }
   /** With `isCommand`, a file without a folder is looked up as a program. */
   | { kind: "run"; file: string; isCommand?: boolean }
   /** A folder that is added to the search path of programs. */
   | { kind: "path"; folders: string }
-  /** `NAME=value`; without a value when that is not written out. */
-  | { kind: "name"; name: string; value?: string }
+  /** `NAME=value`; without a value when that is not written out. `$(mktemp -d)` is a folder of its own. */
+  | { kind: "name"; name: string; value?: string; isTemporary?: boolean }
   /** A checksum that is only worked out; `compare` is a test that may use it. */
   | { kind: "hash"; names: string }
-  | { kind: "compare"; isLoose: boolean }
-  /** `names` is what the check is about; undefined when a list of checksums decides that. A loose check fails without stopping anything by itself. */
-  | { kind: "check"; names?: string; isLoose: boolean };
+  | { kind: "compare"; isLoose: boolean; isIgnored: boolean }
+  /** `names` is what the check is about; undefined when a list of checksums decides that. A loose check fails without stopping anything by itself; an ignored one is followed by `|| true`. */
+  | { kind: "check"; names?: string; isLoose: boolean; isIgnored: boolean };
 
 interface Command {
   words: string[];
   /** Where `>` or `>>` sends the output. */
   output?: string;
+  /** `>>` */
+  isAppended: boolean;
+  /** How many parentheses are open around it. */
+  depth: number;
   /** Where `<` takes the input from. */
   input?: string;
   /** What stands between this command and the next: `|`, `||`, `&&`, `;` or nothing. */
@@ -55,6 +68,8 @@ function commandsOf(text: string): Command[] {
   let words: string[] = [];
   let word: string | undefined;
   let output: string | undefined;
+  let isAppended = false;
+  let depth = 0;
   let input: string | undefined;
   let next: "output" | "input" | "nothing" | undefined;
   let quote = "";
@@ -68,10 +83,11 @@ function commandsOf(text: string): Command[] {
   };
   const endCommand = (link: string) => {
     endWord();
-    if (words.length > 0 || output !== undefined) commands.push({ words, output, input, next: link });
+    if (words.length > 0 || output !== undefined) commands.push({ words, output, isAppended, depth, input, next: link });
     else if (commands.length > 0 && link && commands[commands.length - 1].next === "") commands[commands.length - 1].next = link;
     words = [];
     output = input = next = undefined;
+    isAppended = false;
   };
   const source = text.slice(0, MAX_LENGTH);
   for (let i = 0; i < source.length; i++) {
@@ -90,6 +106,11 @@ function commandsOf(text: string): Command[] {
       else i++;
     } else if (char === "#" && word === undefined) {
       while (i + 1 < source.length && source[i + 1] !== "\n") i++;
+    } else if (char === "⟦") {
+      // A part of a path that the code does not settle, such as `⟦os.tmpdir()⟧`, is one piece.
+      const start = i;
+      for (let open = 1; open > 0 && i + 1 < source.length; ) open += { "⟦": 1, "⟧": -1 }[source[++i]] ?? 0;
+      word = (word ?? "") + source.slice(start, i + 1);
     } else if (char === "$" && following === "{") {
       const end = source.indexOf("}", i);
       const stop = end === -1 ? source.length - 1 : end;
@@ -103,6 +124,7 @@ function commandsOf(text: string): Command[] {
       if (word === "2" || word === "1") word = undefined;
       const isError = source[i - 1] === "2";
       endWord();
+      if (following === ">") isAppended = true;
       while (/[>|]/.test(source[i + 1] ?? "")) i++;
       if (source[i + 1] === "&") i += 2;
       else next = isError ? "nothing" : "output";
@@ -121,8 +143,11 @@ function commandsOf(text: string): Command[] {
     } else if (/[;(){}`]/.test(char) || char === "$" && following === "(") {
       // Braces inside a word are text: `a{b,c}`.
       if (/[{}]/.test(char) && (word !== undefined || !/\s|^$/.test(following))) word = (word ?? "") + char;
-      else if (char !== "$") endCommand(char === ";" ? ";" : "");
-      else endWord();
+      else if (char !== "$") {
+        endCommand(char === ";" ? ";" : "");
+        if (char === "(") depth++;
+        else if (char === ")") depth = Math.max(0, depth - 1);
+      } else endWord();
     } else word = (word ?? "") + char;
   }
   endCommand("");
@@ -197,6 +222,87 @@ function copies(program: string, args: string[]): FileStep[] {
   return files.flatMap((file) => movedTo(file, target, folder !== undefined || files.length > 1).map((to): FileStep => ({ kind: "copy", from: fileKey(file), to })));
 }
 
+interface Unpacked {
+  /** The archive; undefined when it is read from standard input. */
+  from?: string;
+  to: string;
+  members: string[];
+  /** Sent to standard output instead of written to files. */
+  isPrinted: boolean;
+}
+
+/** Short options of `tar` that take a value. */
+const TAR_VALUE = /[fCITXbKNHVg]/;
+
+/** What `tar x`, `unzip`, `7z x` and `Expand-Archive` unpack. */
+function unpackedBy(program: string, args: string[]): Unpacked | undefined {
+  const words: string[] = [];
+  const options = new Map<string, string>();
+  if (/^(?:bsd|g)?tar$/.test(program)) {
+    let flags = "";
+    for (let i = 0; i < args.length; i++) {
+      const long = /^--([\w-]+)(?:=(.*))?$/s.exec(args[i]);
+      if (long) {
+        const [, name, value] = long;
+        if (/^(?:extract|get)$/.test(name)) flags += "x";
+        else if (name === "to-stdout") flags += "O";
+        else options.set({ file: "f", directory: "C" }[name] ?? name, value ?? (/^(?:file|directory|strip-components|exclude|use-compress-program|files-from|transform)$/.test(name) ? (args[++i] ?? "") : ""));
+      } else if (args[i].startsWith("-") && args[i] !== "-") {
+        const at = args[i].search(TAR_VALUE);
+        flags += at === -1 ? args[i] : args[i].slice(0, at);
+        if (at > 0) options.set(args[i][at], args[i].slice(at + 1) || (args[++i] ?? ""));
+      } else if (i === 0) {
+        // `tar xzfC a.tgz dir`: the values follow in the order of the letters.
+        flags += args[0];
+        for (const letter of args[0]) if (TAR_VALUE.test(letter)) options.set(letter, args[++i] ?? "");
+      } else words.push(args[i]);
+    }
+    if (!flags.includes("x")) return undefined;
+    const strip = Number(options.get("strip-components") ?? options.get("strip") ?? 0) || 0;
+    const from = options.get("f");
+    return { from: from === "-" ? undefined : from, to: options.get("C") ?? "", members: words.map((word) => word.replace(/^\.\//, "").split("/").slice(strip).join("/")), isPrinted: flags.includes("O") };
+  }
+  if (program === "unzip") {
+    let flags = "";
+    for (let i = 0; i < args.length && args[i] !== "-x"; i++) {
+      if (/^-\w*[dP]$/.test(args[i])) options.set(args[i].slice(-1), args[++i] ?? "");
+      else if (/^-d./.test(args[i])) options.set("d", args[i].slice(2));
+      else if (args[i].startsWith("-")) flags += args[i];
+      else words.push(args[i]);
+    }
+    const [from, ...members] = words;
+    if (from === undefined || /[ltvZ]/.test(flags)) return undefined;
+    return { from, to: options.get("d") ?? "", members: flags.includes("j") ? members.map((member) => member.split("/").pop()!) : members, isPrinted: /[pc]/.test(flags) };
+  }
+  if (/^7z[ar]?$/.test(program) && /^[xe]$/.test(args[0] ?? "")) {
+    const [from, ...members] = args.slice(1).filter((arg) => !arg.startsWith("-"));
+    return from === undefined ? undefined : { from, to: args.find((arg) => /^-o./.test(arg))?.slice(2) ?? "", members, isPrinted: args.includes("-so") };
+  }
+  if (/^expand-archive$/i.test(program)) {
+    for (let i = 0; i < args.length; i++) {
+      if (/^-(?:literal)?path$/i.test(args[i])) options.set("path", args[++i] ?? "");
+      else if (/^-destinationpath$/i.test(args[i])) options.set("to", args[++i] ?? "");
+      else if (!args[i].startsWith("-")) words.push(args[i]);
+    }
+    const from = options.get("path") ?? words.shift();
+    return from === undefined ? undefined : { from, to: options.get("to") ?? words.shift() ?? "", members: [], isPrinted: false };
+  }
+  return undefined;
+}
+
+const COMPRESSED = /\.(?:gz|bz2|xz|zst|lz4|Z)$/;
+
+/** The file that `gunzip` and its relatives unpack, and whether the result goes to standard output. */
+function decompressedBy(program: string, args: string[]): { from: string; isPrinted: boolean } | undefined {
+  const isReader = /^(?:g|bz|xz|zstd?)cat$/.test(program);
+  if (!isReader && !/^(?:gunzip|bunzip2|unxz|unzstd)$/.test(program) && !(/^(?:gzip|bzip2|xz|zstd)$/.test(program) && args.some((arg) => /^(?:-\w*d\w*|--decompress|--uncompress)$/.test(arg)))) return undefined;
+  const from = args.find((arg) => !arg.startsWith("-"));
+  return from === undefined ? undefined : { from, isPrinted: isReader || args.some((arg) => /^(?:-\w*c\w*|--stdout|--to-stdout)$/.test(arg)) };
+}
+
+/** What `"$(mktemp -d)"` stands for: a folder of its own. */
+const TEMPORARY = /^(?:\$\(|`)\s*mktemp\b/;
+
 function isDecoder(program: string, args: string[]): boolean {
   if (/^(?:g?base64|base32)$/.test(program)) return args.some((arg) => /^(?:-\w*[dD]\w*|--decode)$/.test(arg));
   if (program === "xxd") return args.some((arg) => /^-\w*r/.test(arg));
@@ -230,11 +336,20 @@ export function fileSteps(text: string, depth = 0): FileStep[] {
   const commands = commandsOf(text);
   // What flows through the pipe that the current command is part of.
   let flowing: Hidden | undefined;
+  /** The name of the file that flows, and whether it is only a name for what comes from the network. */
+  let source: string | undefined;
   let fed = "";
+  const groups: number[] = [];
+  const leave = (depth: number) => {
+    for (; groups.length > 0 && groups[groups.length - 1] > depth; groups.pop()) steps.push({ kind: "group", isOpen: false });
+  };
+  if (/^\s*(?:RUN\s|(?:-\s+)?(?:run|script|command|before_script|after_script):)/.test(text)) steps.push({ kind: "start" });
+  else if (/^\s*\)/.test(text)) steps.push({ kind: "cd" });
   commands.forEach((command, index) => {
+    leave(command.depth);
     const isPiped = index > 0 && commands[index - 1].next === "|";
     if (!isPiped) {
-      flowing = undefined;
+      flowing = source = undefined;
       fed = "";
     }
     const words = withoutPrefix(command.words);
@@ -242,49 +357,88 @@ export function fileSteps(text: string, depth = 0): FileStep[] {
     for (const word of named) {
       const [, name, value] = /^([A-Za-z_]\w*)=(.*)$/s.exec(word) ?? [];
       if (name === "PATH") steps.push({ kind: "path", folders: value });
+      else if (name && (TEMPORARY.test(value) || (!value && commands[index + 1]?.words[0] === "mktemp"))) steps.push({ kind: "name", name, isTemporary: true });
       else if (name) steps.push({ kind: "name", name, value: value && !/[$`*?]/.test(value.replace(/\$\{?\w+\}?/g, "")) ? fileKey(value) : undefined });
     }
     const program = (words[0] ?? "").replace(/\\/g, "/").split("/").pop()!.replace(/\.exe$/i, "");
     const args = words.slice(1);
+    // `./install`, `/opt/node/bin/node app.js`: also a program that is known by name can come from somewhere.
+    if (/[\\/]/.test(words[0] ?? "")) steps.push({ kind: "run", file: fileKey(words[0]) });
     const isLoose = !/^(?:&&|\|\|)$/.test(command.next) && !command.words.some((word) => /^(?:if|elif|while|until|!)$/.test(word));
+    const unpacked = unpackedBy(program, args);
+    const decompressed = decompressedBy(program, args);
     const isIgnored = command.next === "||" && /^(?:true|:|echo|printf)$/.test(commands[index + 1]?.words[0] ?? "");
     if (/^(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)$/i.test(program)) {
       const files = downloadedFiles(program.toLowerCase(), args);
       for (const file of files) steps.push({ kind: "store", file: fileKey(file), how: "downloaded" });
-      if (files.length === 0) flowing = "downloaded";
+      if (files.length === 0) {
+        flowing = "downloaded";
+        source = args.find(isAddress)?.replace(/[?#].*$/, "").split("/").pop();
+      }
     } else if (isDecoder(program, args)) flowing = "decoded";
+    else if (unpacked) {
+      const from = unpacked.from === undefined ? (command.input ?? source) : unpacked.from;
+      const how = unpacked.from === undefined && command.input === undefined ? flowing : undefined;
+      if (!unpacked.isPrinted) {
+        if (from !== undefined || how) steps.push({ kind: "unpack", from: from === undefined ? undefined : fileKey(from), how, to: fileKey(unpacked.to), members: unpacked.members.map(fileKey) });
+        flowing = source = undefined;
+      } else if (from !== undefined && !how) source = from;
+    } else if (decompressed) {
+      const { from, isPrinted } = decompressed;
+      if (isPrinted) source = from;
+      else if (COMPRESSED.test(from)) steps.push({ kind: "copy", from: fileKey(from), to: fileKey(from.replace(COMPRESSED, "")) });
+    } else if (/^(?:cd|pushd|popd|WORKDIR)$/.test(program)) {
+      const to = args.find((arg) => !/^-./.test(arg));
+      if (command.depth > (groups[groups.length - 1] ?? 0)) {
+        groups.push(command.depth);
+        steps.push({ kind: "group", isOpen: true });
+      }
+      const isTemporary = to === undefined ? commands[index + 1]?.words[0] === "mktemp" : TEMPORARY.test(to);
+      const isKnown = to !== undefined && to !== "-" && !/[`(*?]/.test(to);
+      steps.push({ kind: "cd", to: isTemporary ? "/tmp/mktemp-" : isKnown ? fileKey(to) : undefined, isBase: program === "WORKDIR" });
+    } else if (program === "FROM") steps.push({ kind: "cd", isBase: true });
     else if (/^(?:mv|cp|install|ln)$/.test(program)) {
       steps.push(...copies(program, args));
-    } else if (program === "ADD") {
+    } else if (/^(?:ADD|COPY)$/.test(program)) {
       const files = args.filter((arg) => !arg.startsWith("--"));
+      if (!files.some(isAddress)) steps.push(...copies("cp", files));
       if (files.length === 2 && isAddress(files[0]) && !args.some((arg) => arg.startsWith("--checksum="))) steps.push({ kind: "store", file: fileKey(files[1]), how: "downloaded" });
     } else if (program === "openssl" && args[0] === "dgst" && !args.includes("-verify")) steps.push({ kind: "hash", names: fileKey(args.join(" ")) });
     else if (HASH.test(program)) {
       const reads = args.some((arg) => /^(?:-\w*c|--check)$/.test(arg));
-      if (reads && !isIgnored) steps.push({ kind: "check", names: isPiped && fed ? fileKey(fed) : undefined, isLoose });
-      else if (!reads) steps.push({ kind: "hash", names: fileKey(args.join(" ")) });
+      if (reads) steps.push({ kind: "check", names: isPiped && fed ? fileKey(fed) : undefined, isLoose, isIgnored });
+      else steps.push({ kind: "hash", names: fileKey(args.join(" ")) });
     } else if (/^(?:\[\[?|test|grep|cmp|diff|awk)$/.test(program)) {
       // `[ "$(sha256sum a.sh)" = "$SUM" ]`
       if (/\b(?:(?:md5|sha\d+|b2)sum|shasum)\b/.test(args.join(" "))) steps.push({ kind: "hash", names: fileKey(args.join(" ")) });
       // `openssl dgst a.sh | awk '$2 != "..." { exit 1 }'`
       const compares = program === "awk" ? isPiped && /[!=]=[^]*\bexit\b/.test(args.join(" ")) : !/^\[\[?$|^test$/.test(program) || args.some((arg) => /^(?:==?|!=|=~)$/.test(arg));
-      if (compares && !isIgnored) steps.push({ kind: "compare", isLoose });
+      if (compares) steps.push({ kind: "compare", isLoose, isIgnored });
     } else if (/^(?:gpgv?2?|cosign|minisign|openssl|slsa-verifier|signify|gh)$/.test(program)) {
-      if ((program.startsWith("gpgv") || args.some((arg) => /^-{0,2}(?:verify(?:-blob|-artifact)?|V|attestation)$/.test(arg))) && !isIgnored) steps.push({ kind: "check", names: fileKey(args.join(" ")), isLoose });
+      if ((program.startsWith("gpgv") || args.some((arg) => /^-{0,2}(?:verify(?:-blob|-artifact)?|V|attestation)$/.test(arg)))) steps.push({ kind: "check", names: fileKey(args.join(" ")), isLoose, isIgnored });
     } else if (/^(?:echo|printf|cat)$/.test(program)) {
       fed = args.join(" ");
+      if (program === "cat" && args.length === 1 && !flowing) source = args[0];
       if (/\bGITHUB_PATH\b/.test(command.output ?? "")) steps.push({ kind: "path", folders: fed });
+    } else if (program === "git" && args.includes("clone")) {
+      const [, , folder] = args.filter((arg) => !arg.startsWith("-") && !/^\d+$/.test(arg));
+      if (folder) steps.push({ kind: "own", file: fileKey(folder), isFolder: true });
     } else if (INTERPRETER.test(program)) {
       const run = runBy(program, args);
+      const environment = /^python/.test(program) && args[0] === "-m" && /^(?:venv|virtualenv)$/.test(args[1] ?? "") ? args.slice(2).find((arg) => !arg.startsWith("-")) : undefined;
+      if (environment) steps.push({ kind: "own", file: fileKey(environment), isFolder: true });
       // `sh < a.sh`, `cat a.sh | sh`
       const sent = command.input ?? (isPiped && commands[index - 1].words[0] === "cat" ? commands[index - 1].words[1] : undefined);
       if (sent && !run.file && run.program === undefined) steps.push({ kind: "run", file: fileKey(sent) });
       if (run.file) steps.push({ kind: "run", file: fileKey(run.file) });
       if (run.program) steps.push(...fileSteps(run.program, depth + 1));
-    } else if (words[0]) steps.push({ kind: "run", file: fileKey(words[0]), isCommand: !/[\\/]/.test(words[0]) });
+    } else if (words[0] && !/[\\/]/.test(words[0])) steps.push({ kind: "run", file: fileKey(words[0]), isCommand: true });
     if (flowing && command.output) steps.push({ kind: "store", file: fileKey(command.output), how: flowing });
+    else if (source !== undefined && command.output) steps.push({ kind: "copy", from: fileKey(source), to: fileKey(command.output) });
+    else if (command.output && !command.isAppended) steps.push({ kind: "own", file: fileKey(command.output) });
     if (flowing && program === "tee") for (const file of args.filter((arg) => !arg.startsWith("-"))) steps.push({ kind: "store", file: fileKey(file), how: flowing });
   });
+  leave(0);
   return steps.filter((step) => step.kind !== "store" || !step.file.startsWith("/dev/"));
 }
 
@@ -297,31 +451,133 @@ export function covers(names: string | undefined, file: string): boolean {
   return false;
 }
 
+interface Stored {
+  how: Hidden;
+  /** Every name it went by, first the one it was downloaded under. */
+  trail: string[];
+  /** It was checked, but nothing came of the result. */
+  isUnheeded?: boolean;
+}
+
+const MAX_TRAIL = 20;
+const MAX_NOTED = 2_000_000;
+/** Folders that hold more than what one archive puts there. */
+const SHARED_FOLDER =
+  /^(?:|\.\.?|\/|~|\$(?:HOME|PWD|TMPDIR|TEMP|TMP|RUNNER_TEMP|GITHUB_WORKSPACE|PREFIX)|(?:~|\$HOME|\/root|\/home\/[^/]+)(?:\/\.local(?:\/(?:share|lib))?)?|(?:\/usr)?(?:\/local)?(?:\/(?:s?bin|lib(?:64|exec)?|share|src|opt|etc|include))?|\/(?:var\/)?tmp|\/(?:opt|app|src|srv|code|work|workspace|build|home|root|mnt|data)|.*\/s?bin|⟦[^⟧]*(?:homedir|tmpdir|gettempdir|cwd|getPath|getAppPath|expanduser|Path\.home)[^⟧]*⟧)$/;
+const ARCHIVE = /(?:\.(?:tar|t?gz|tgz|tbz2?|txz|bz2|xz|zst|zip|7z))+$/i;
+
+const parentOf = (file: string) => file.slice(0, Math.max(0, file.lastIndexOf("/")));
+const nameOf = (file: string) => file.slice(file.lastIndexOf("/") + 1);
+const inFolder = (folder: string, file: string) => (folder === "" ? file : fileKey(`${folder}/${file}`));
+
+/** Folders that `tool-1.2-linux.tar.gz` may hold: `tool-1.2-linux` and `tool-1.2`. */
+function foldersNamed(archive: string): string[] {
+  let name = ARCHIVE.test(archive) ? nameOf(archive).replace(ARCHIVE, "") : "";
+  const found: string[] = [];
+  for (; name && found.length < 8; name = name.replace(/(?:^|[-_])[^-_]*$/, "")) if (found.length === 0 || /[\d$⟦]/.test(name)) found.push(name);
+  return found;
+}
+
 /** Files that were stored unseen, also by the name that starts them. */
 class StoredFiles {
-  private readonly files = new Map<string, Hidden>();
+  private readonly files = new Map<string, Stored>();
+  /** Folders that an archive was unpacked into, with everything in them. */
+  private readonly folders = new Map<string, Stored>();
+  /** Files in such folders that came from elsewhere. */
+  private readonly own = new Set<string>();
+  private readonly ownFolders = new Set<string>();
+  /** Names such as `$TMPDIR` that stand for a new folder here. */
+  private readonly fresh = new Set<string>();
   /** Programs by name; a shell finds these without their folder. */
   private readonly programs = new Map<string, Set<string>>();
   private readonly searched = new Set<string>();
+  private noted = 0;
 
-  get names(): string[] {
-    return [...this.files.keys()];
+  get isEmpty(): boolean {
+    return this.files.size === 0 && this.folders.size === 0;
   }
 
-  get(file: string): Hidden | undefined {
-    return this.files.get(file);
+  /** A file or an unpacked folder, by its own name or as a part of an unpacked folder. */
+  get(file: string): Stored | undefined {
+    const known = this.files.get(file);
+    if (known || this.folders.size === 0 || this.own.has(file)) return known;
+    for (let folder = file, depth = 0; folder && depth < 40; folder = parentOf(folder), depth++) {
+      if (this.ownFolders.has(folder)) return undefined;
+      const holder = this.folders.get(folder);
+      if (holder) return holder;
+    }
+    return undefined;
   }
 
-  set(file: string, how: Hidden): void {
-    this.files.set(file, how);
-    const name = file.slice(file.lastIndexOf("/") + 1);
-    const known = this.programs.get(name);
+  has(file: string): boolean {
+    return this.files.has(file) || this.folders.has(file);
+  }
+
+  set(file: string, how: Hidden, source?: Stored): void {
+    this.files.set(file, movedOn({ how, trail: [], ...source }, file));
+    this.own.delete(file);
+    const known = this.programs.get(nameOf(file));
     if (known) known.add(file);
-    else this.programs.set(name, new Set([file]));
+    else this.programs.set(nameOf(file), new Set([file]));
   }
 
-  delete(file: string): void {
-    this.files.delete(file);
+  /** What is copied is the same code under another name; a folder brings all it holds. */
+  copy(from: string, to: string): boolean {
+    const source = this.get(from);
+    if (!source || from === to) return false;
+    this.set(to, source.how, source);
+    if (!this.files.has(from)) this.addFolder(to, source);
+    return true;
+  }
+
+  /** Whether anything is known about the archive. `folder` is where a relative name is. */
+  unpack(step: FileStep & { kind: "unpack" }, archive: Stored | undefined, folders: readonly string[]): boolean {
+    const source = step.how ? { how: step.how, trail: [originOf(step.from, folders)] } : archive;
+    if (!source) return false;
+    for (const folder of folders) {
+      const members = step.members.filter((member) => member && !/[*?[]/.test(member));
+      for (const member of members) this.set(inFolder(folder, member), source.how, source);
+      if (step.members.length > 0) continue;
+      this.addFolder(folder, source);
+      for (const name of foldersNamed(step.from ?? "")) this.addFolder(inFolder(folder, name), source);
+    }
+    return true;
+  }
+
+  private addFolder(folder: string, source: Stored): void {
+    if (this.fresh.has(folder) || !SHARED_FOLDER.test(folder)) this.folders.set(folder, movedOn(source, folder));
+  }
+
+  addFresh(name: string): void {
+    this.fresh.add(`$${name}`);
+  }
+
+  isFresh(folder: string): boolean {
+    return this.fresh.has(folder) || /^\/(?:var\/)?tmp\/[^/]/.test(folder);
+  }
+
+  addOwnFolder(folder: string): void {
+    this.ownFolders.add(folder);
+  }
+
+  /** The script puts something of its own here. */
+  addOwn(file: string, from = ""): void {
+    if (this.folders.size === 0) return;
+    // `cp -r . /opt/tool`: what is in the folder is no longer only the archive's.
+    if (/^(?:\.|\*)$/.test(nameOf(from))) this.folders.delete(file);
+    else this.own.add(file);
+  }
+
+  /** Forgets what a check is about. */
+  clear(names: string | undefined): void {
+    for (const known of [this.files, this.folders]) for (const [file, { trail }] of known) if (isNamed(names, trail)) known.delete(file);
+  }
+
+  /** Notes a check that the script does not wait for. */
+  leaveUnheeded(names: string | undefined): void {
+    // This only words the finding, so a script with thousands of checks gets the plain words.
+    if ((this.noted += this.files.size + this.folders.size) > MAX_NOTED) return;
+    for (const known of [this.files, this.folders]) for (const stored of known.values()) if (isNamed(names, stored.trail)) stored.isUnheeded = true;
   }
 
   /** `PATH="$D:$PATH"` */
@@ -330,20 +586,71 @@ class StoredFiles {
   }
 
   /** The stored file that a run starts, if it starts one. */
-  startedBy(file: string, isCommand: boolean | undefined): string | undefined {
-    if (this.files.has(file)) return file;
-    if (!isCommand || file.includes("/")) return undefined;
-    return [...(this.programs.get(file) ?? [])].find((stored) => {
-      const folder = stored.slice(0, Math.max(0, stored.lastIndexOf("/")));
-      return this.files.has(stored) && (PROGRAM_FOLDER.test(folder) || this.searched.has(folder));
-    });
+  startedBy(file: string, isCommand: boolean | undefined): Stored | undefined {
+    if (!isCommand || file.includes("/")) return this.folders.has(file) ? this.files.get(file) : this.get(file);
+    if (this.files.has(file)) return this.files.get(file);
+    const stored = [...(this.programs.get(file) ?? [])].find((name) => this.files.has(name) && (PROGRAM_FOLDER.test(parentOf(name)) || this.searched.has(parentOf(name))));
+    return stored === undefined ? undefined : this.files.get(stored);
   }
+}
+
+const movedOn = (source: Stored, name: string): Stored => ({ ...source, trail: [...source.trail.slice(0, MAX_TRAIL), name] });
+
+/** What an archive is known by that comes through a pipe. */
+const originOf = (name: string | undefined, folders: readonly string[]) => name || `| ${folders[0]}`;
+
+function isNamed(names: string | undefined, trail: readonly string[]): boolean {
+  return trail.some((name) => name !== "" && covers(names, name));
+}
+
+/** The working folder, as far as the commands say. */
+class WorkingFolder {
+  private base: string | undefined = "";
+  private at: string | undefined = "";
+  private readonly outer: (string | undefined)[] = [];
+
+  apply(step: FileStep & { kind: "cd" | "start" | "group" }, to: string | undefined): void {
+    if (step.kind === "start") this.at = this.base;
+    else if (step.kind === "group") {
+      if (step.isOpen) this.outer.push(this.at);
+      else this.at = this.outer.pop();
+    } else {
+      this.at = to === undefined ? (step.isBase ? "" : undefined) : /^[/~$]/.test(to) ? resolved(to[0] === "/" ? "/" : "", to) : this.at === undefined ? undefined : resolved(this.at, to);
+      if (step.isBase) this.base = this.at;
+    }
+  }
+
+  /** The names a file can have: as written, and with the working folder. */
+  namesOf(file: string): string[] {
+    if (!this.at || /^[/~$]|^\w:/.test(file)) return [file];
+    const full = resolved(this.at, file);
+    return full === undefined || full === file ? [file] : [file, full];
+  }
+
+  /** Where something is unpacked. The working folder counts only when the script has just made it. */
+  placesOf(folder: string, isFresh: (folder: string) => boolean): string[] {
+    if (!/^\.?$/.test(folder)) return this.namesOf(folder);
+    return this.at && isFresh(this.at) ? ["", this.at] : [""];
+  }
+}
+
+/** Undefined when `..` leads out of what is known. */
+function resolved(folder: string, file: string): string | undefined {
+  const parts = folder.split("/").filter(Boolean);
+  for (const part of file.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part !== "..") parts.push(part);
+    else if (parts.pop() === undefined) return undefined;
+  }
+  return parts.length > 60 ? undefined : (folder[0] === "/" ? "/" : "") + parts.join("/");
 }
 
 export interface StoredRun {
   /** Which of the given texts runs the file. */
   at: number;
   how: Hidden;
+  /** It is checked, but the script goes on when the check fails. */
+  isUnheeded: boolean;
 }
 
 /**
@@ -354,15 +661,14 @@ export interface StoredRun {
  */
 export function storedRuns(texts: readonly string[], stopsOnError = true): StoredRun[] {
   const stored = new StoredFiles();
+  const folder = new WorkingFolder();
   const hashed = new Set<string>();
   const values = new Map<string, string>();
   // `F=/tmp/a.sh; curl -o $F ...; sh /tmp/a.sh`
   const settled = (text: string) => fileKey(text.replace(/\$(\w+)/g, (whole, name: string) => values.get(name) ?? whole).slice(0, MAX_LENGTH));
+  const known = (file: string) => folder.namesOf(settled(file)).map((name) => stored.get(name)).find((found) => found !== undefined);
   const found: StoredRun[] = [];
   const reported = new Set<string>();
-  const clear = (names: string | undefined) => {
-    for (const file of stored.names) if (covers(names, file)) stored.delete(file);
-  };
   texts.forEach((text, at) => {
     for (const step of fileSteps(text)) {
       if (step.kind === "store") {
@@ -370,24 +676,37 @@ export function storedRuns(texts: readonly string[], stopsOnError = true): Store
         stored.set(file, step.how);
         reported.delete(file);
       } else if (step.kind === "copy") {
-        const how = stored.get(settled(step.from));
-        if (how) stored.set(settled(step.to), how);
-      } else if (step.kind === "name") {
+        const to = settled(step.to);
+        if (!folder.namesOf(settled(step.from)).some((from) => stored.copy(from, to))) stored.addOwn(to, step.from);
+      } else if (step.kind === "unpack") {
+        const places = folder.placesOf(settled(step.to).replace(/(.)\/$/, "$1"), (name) => stored.isFresh(name));
+        const archive = step.from === undefined || step.how ? undefined : known(step.from);
+        if (step.how) reported.delete(originOf(step.from && settled(step.from), places));
+        stored.unpack({ ...step, from: step.from && settled(step.from), members: step.members.map(settled) }, archive, places);
+      } else if (step.kind === "own") {
+        for (const file of folder.namesOf(settled(step.file)))
+          if (step.isFolder) stored.addOwnFolder(file);
+          else stored.addOwn(file);
+      }
+      else if (step.kind === "cd" || step.kind === "start" || step.kind === "group") folder.apply(step, step.kind === "cd" && step.to !== undefined ? settled(step.to) : undefined);
+      else if (step.kind === "name") {
         // A name that changes is not the file it was before.
         if (step.value === undefined) values.delete(step.name);
         else values.set(step.name, settled(step.value));
+        if (step.isTemporary) stored.addFresh(step.name);
       } else if (step.kind === "path") stored.search(settled(step.folders));
       else if (step.kind === "hash") hashed.add(settled(step.names));
       else if (step.kind === "run") {
-        const file = stored.startedBy(settled(step.file), step.isCommand);
-        if (file === undefined || reported.has(file)) continue;
-        reported.add(file);
-        found.push({ at, how: stored.get(file)! });
-      } else if (step.isLoose && !stopsOnError) continue;
-      else if (step.kind === "check") clear(step.names === undefined ? undefined : settled(step.names));
-      else {
-        for (const names of hashed) clear(names);
-        hashed.clear();
+        const file = settled(step.file);
+        const started = stored.startedBy(file, step.isCommand) ?? (step.isCommand ? undefined : folder.namesOf(file).slice(1).map((name) => stored.startedBy(name, false))[0]);
+        if (started === undefined || reported.has(started.trail[0])) continue;
+        reported.add(started.trail[0]);
+        found.push({ at, how: started.how, isUnheeded: started.isUnheeded === true });
+      } else {
+        const isHeeded = !step.isIgnored && (stopsOnError || !step.isLoose);
+        const checked = step.kind === "compare" ? [...hashed] : [step.names === undefined ? undefined : settled(step.names)];
+        for (const names of checked) if (isHeeded) stored.clear(names); else stored.leaveUnheeded(names);
+        if (isHeeded && step.kind === "compare") hashed.clear();
       }
     }
   });
@@ -400,32 +719,36 @@ export function storedRuns(texts: readonly string[], stopsOnError = true): Store
  */
 export function hiddenRuns<At>(steps: readonly { at: At; step: FileStep }[], isChecked: (file: string) => boolean): { at: At; how: Hidden }[] {
   const stored = new StoredFiles();
-  const moves: { from: string; to: string }[] = [];
+  const moves: (FileStep & { kind: "copy" | "unpack" })[] = [];
   const checks: (string | undefined)[] = [];
   for (const { step } of steps) {
     if (step.kind === "store") stored.set(step.file, step.how);
-    else if (step.kind === "copy" && moves.length < 400) moves.push(step);
-    else if (step.kind === "check") checks.push(step.names);
+    else if ((step.kind === "copy" || step.kind === "unpack") && moves.length < 400) moves.push(step);
+    else if (step.kind === "check" && !step.isIgnored) checks.push(step.names);
     else if (step.kind === "path") stored.search(step.folders);
   }
-  if (stored.names.length === 0) return [];
-  // A file that is moved is the same code under another name.
-  const origins = new Map(stored.names.map((file) => [file, [file]]));
+  // A file that is moved is the same code under another name, and so is what comes out of an archive.
+  const done = new Set<FileStep>();
   for (let changed = true; changed; ) {
     changed = false;
-    for (const { from, to } of moves) {
-      const how = stored.get(from);
-      if (!how || stored.get(to)) continue;
-      stored.set(to, how);
-      origins.set(to, [to, ...origins.get(from)!]);
-      changed = true;
+    for (const step of moves) {
+      if (done.has(step)) continue;
+      const isKnown = step.kind === "copy" ? stored.has(step.to) || stored.copy(step.from, step.to) : stored.unpack(step, step.from === undefined ? undefined : stored.get(step.from), [step.to.replace(/(.)\/$/, "$1")]);
+      if (isKnown) done.add(step);
+      changed ||= isKnown;
     }
   }
+  if (stored.isEmpty) return [];
+  // Which came last, the archive or what the code writes there itself, is not known.
+  for (const { step } of steps)
+    if (step.kind === "own")
+      if (step.isFolder) stored.addOwnFolder(step.file);
+      else stored.addOwn(step.file);
   const found = new Map<At, Hidden>();
   for (const { at, step } of steps) {
     if (step.kind !== "run" || found.has(at)) continue;
     const started = stored.startedBy(step.file, step.isCommand);
-    if (started !== undefined && !origins.get(started)!.some((file) => isChecked(file) || checks.some((names) => covers(names, file)))) found.set(at, stored.get(started)!);
+    if (started !== undefined && !started.trail.some(isChecked) && !checks.some((names) => isNamed(names, started.trail))) found.set(at, started.how);
   }
   return [...found].map(([at, how]) => ({ at, how }));
 }
