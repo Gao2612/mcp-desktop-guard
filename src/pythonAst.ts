@@ -225,6 +225,7 @@ def joined_texts(parts, joiner):
 
 # Names built from names that are built from names fan out; a command that takes this long is not worth following.
 steps_left = [0]
+trusts_constants = [False]
 
 def settled_texts(value):
     """Every text an expression can have when it is made of literals, numbers and facts about the machine alone."""
@@ -254,7 +255,7 @@ def settled_texts(value):
     if not isinstance(value, ast.Name) or not is_settled(value) or value.id in visiting or not is_plainly_bound(value.id):
         return None
     # Another module can give a name at the top of this one a new value; a loop sets its own each time round.
-    if (scope_of.get(id(value)) is None or (scope_of[id(value)], value.id) not in assigned) and any(id(source) not in iterated for source in values_of(value)):
+    if not (trusts_constants[0] and re.fullmatch(r"_*[A-Z][A-Z0-9_]*", value.id)) and (scope_of.get(id(value)) is None or (scope_of[id(value)], value.id) not in assigned) and any(id(source) not in iterated for source in values_of(value)):
         return None
     visiting.add(value.id)
     found = []
@@ -282,20 +283,53 @@ def with_command(hit, call):
     return hit
 
 def shell_program(value):
-    """The program in ["bash", "-c", program], when it is not fixed."""
+    """The shell in ["bash", "-c", program], and the program."""
     if not isinstance(value, (ast.List, ast.Tuple)) or len(value.elts) < 3:
-        return None
+        return None, None
     name = (text_of(value.elts[0]) or "").replace(chr(92), "/").split("/")[-1].lower()
     if name[:-4] in SHELLS and name.endswith(".exe"):
         name = name[:-4]
     if name not in SHELLS:
-        return None
+        return None, None
     for index, item in enumerate(value.elts[1:-1], 1):
         flag = (text_of(item) or "").lower()
         if flag in ("/c", "/k", "-command") or (flag.startswith("-") and not flag.startswith("--") and flag.endswith("c")):
-            program = value.elts[index + 1]
-            return None if constant_text(program) is not None else program
-    return None
+            return name, value.elts[index + 1]
+    return None, None
+
+def handed_variables(call):
+    """Environment variables that a call gives a value which is not fixed."""
+    names = set()
+    for kw in call.keywords:
+        if kw.arg == "env":
+            for given in [kw.value, *(values_of(kw.value) if isinstance(kw.value, ast.Name) else [])]:
+                if isinstance(given, ast.Dict):
+                    names |= {text_of(key) for key, value in zip(given.keys, given.values) if key is not None and text_of(key) and constant_text(value) is None}
+    return names
+
+def runs_variable(shell, program, name):
+    """Whether a shell program runs the text in an environment variable, rather than using it as a value."""
+    name = re.escape(name)
+    if shell == "cmd":
+        # The text is put in place before the line is read.
+        return re.search("%" + name + "%", program, re.I) is not None
+    if shell in ("powershell", "pwsh"):
+        return re.search(r"\\$\\{?env:" + name + r"\\b", program, re.I) is not None and re.search(r"\\b(?:iex|invoke-expression)\\b|scriptblock\\]::create|invokescript|&\\s*\\(?\\s*\\$", program, re.I) is not None
+    used = r"[\\"']?\\$\\{?" + name + r"\\b"
+    return re.search(r"\\beval\\b[^\\n;]*" + used + r"|(?:^|[;&|(\\n]|\\b(?:then|do|else|exec)\\b)\\s*" + used + r"|\\b(?:ba|z|da|k)?sh\\s+-c\\s+" + used, program) is not None
+
+def has_open_program(call):
+    """Whether a call starts a shell with a program that is not fixed, or that runs what it is handed."""
+    shell, program = shell_program(call.args[0])
+    if program is None:
+        return False
+    steps_left[0] = 400
+    text = constant_text(program)
+    # A script that is too long for the call is kept in a constant.
+    trusts_constants[0] = True
+    texts = [text] if text is not None else settled_texts(program)
+    trusts_constants[0] = False
+    return not texts or any(runs_variable(shell, text, name) for name in handed_variables(call) for text in texts)
 
 PRIVATE_FILES = re.compile(r"\\.ssh/id_\\w+$|\\.aws/credentials$|\\.netrc$|\\.npmrc$|\\.pypirc$|\\.git-credentials$|\\.kube/config$|\\.docker/config\\.json$|/etc/shadow$|application_default_credentials\\.json$")
 
@@ -724,7 +758,7 @@ for node in nodes:
     elif name in SUBPROCESS_CALLS:
         if any(kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value for kw in node.keywords):
             hits.append(with_command({"kind": "shell", "line": line, "column": col, "detail": f"{name}(..., shell=True)"}, node))
-        elif node.args and shell_program(node.args[0]) is not None:
+        elif node.args and has_open_program(node):
             hits.append({"kind": "shell", "line": line, "column": col, "detail": f"{name}() starting a shell with a dynamic program"})
     elif name == "http:connection.request":
         variables = set().union(*(environment_in(part) for part in [*node.args[1:3], *(kw.value for kw in node.keywords if kw.arg == "body")]))
