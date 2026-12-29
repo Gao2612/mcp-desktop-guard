@@ -362,17 +362,17 @@ const JS_ARCHIVES_THAT_DO_NOT = [
 ];
 const PYTHON_ARCHIVES_THAT_RUN = [
   `urllib.request.urlretrieve(u, "a.zip")\nwith zipfile.ZipFile("a.zip") as z:\n    z.extractall(d)\nsubprocess.run([os.path.join(d, "tool"), "run"])`,
-  `urllib.request.urlretrieve(u, p)\nt = tarfile.open(p, "r:gz")\nt.extractall(path=d, filter="data")\nsubprocess.run([sys.executable, os.path.join(d, "setup.py")])`,
+  `urllib.request.urlretrieve(u, p)\nt = tarfile.open(p, "r:gz")\nt.extractall(path=d)\nsubprocess.run([sys.executable, os.path.join(d, "setup.py")])`,
   `urllib.request.urlretrieve(u, p)\nshutil.unpack_archive(p, d)\nos.system(f"sh {d}/install.sh")`,
   `r = requests.get(u)\nzipfile.ZipFile(io.BytesIO(r.content)).extractall(d)\nsubprocess.run([d + "/tool"])`,
-  `r = requests.get(u, stream=True)\nwith tarfile.open(fileobj=r.raw, mode="r|gz") as t:\n    t.extractall(d, filter="data")\nsubprocess.Popen([Path(d) / "tool"])`,
+  `r = requests.get(u, stream=True)\nwith tarfile.open(fileobj=r.raw, mode="r|gz") as t:\n    t.extractall(d)\nsubprocess.Popen([Path(d) / "tool"])`,
   `urllib.request.urlretrieve(u, p)\nwith zipfile.ZipFile(p) as z:\n    z.extract("tool", "/usr/local/bin")\nsubprocess.run(["tool", "run"])`,
   `urllib.request.urlretrieve(u, p)\nsubprocess.run(["tar", "-xzf", p, "-C", d])\nshutil.move(f"{d}/tool", dest)\nsubprocess.run([dest])`
 ];
 const PYTHON_ARCHIVES_THAT_DO_NOT = [
-  `subprocess.run(["curl", "-o", p, u], check=True)\nif hashlib.sha256(Path(p).read_bytes()).hexdigest() != s:\n    sys.exit("bad")\ntarfile.open(p).extractall(d, filter="data")\nsubprocess.run([f"{d}/tool"])`,
-  `urllib.request.urlretrieve(u, p)\ntarfile.open(p).extractall(d, filter="data")\nv = os.path.join(d, "venv")\nsubprocess.run([sys.executable, "-m", "venv", v])\nsubprocess.run([os.path.join(v, "bin", "python3"), "-m", "pip", "list"])`,
-  `urllib.request.urlretrieve(u, p)\ntarfile.open(p).extractall(d, filter="data")\nwith open(f"{d}/run.py", "w") as f:\n    f.write("print(1)")\nsubprocess.run(["python3", f"{d}/run.py"])`,
+  `subprocess.run(["curl", "-o", p, u], check=True)\nif hashlib.sha256(Path(p).read_bytes()).hexdigest() != s:\n    sys.exit("bad")\ntarfile.open(p).extractall(d)\nsubprocess.run([f"{d}/tool"])`,
+  `urllib.request.urlretrieve(u, p)\ntarfile.open(p).extractall(d)\nv = os.path.join(d, "venv")\nsubprocess.run([sys.executable, "-m", "venv", v])\nsubprocess.run([os.path.join(v, "bin", "python3"), "-m", "pip", "list"])`,
+  `urllib.request.urlretrieve(u, p)\ntarfile.open(p).extractall(d)\nwith open(f"{d}/run.py", "w") as f:\n    f.write("print(1)")\nsubprocess.run(["python3", f"{d}/run.py"])`,
   `urllib.request.urlretrieve(u, p)\nif hashlib.sha256(Path(p).read_bytes()).hexdigest() != s:\n    raise RuntimeError("bad")\nshutil.unpack_archive(p, d)\nsubprocess.run([f"{d}/tool"])`,
   `b = requests.get(u).content\nif hashlib.sha256(b).hexdigest() != s:\n    raise SystemExit(1)\nzipfile.ZipFile(io.BytesIO(b)).extractall(d)\nsubprocess.run([f"{d}/tool"])`,
   `urllib.request.urlretrieve(u, p)\nzipfile.ZipFile(p).extractall(d)\nsubprocess.run([f"{e}/tool"])\nopen(f"{d}/a.txt").read()`,

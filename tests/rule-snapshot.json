@@ -335,7 +335,7 @@
     ],
     "description": "Detects dynamic filesystem access via path.join/resolve or Python open() without visible root-directory boundary enforcement.",
     "remediation": "Canonicalize paths with `path.resolve()` + `fs.realpathSync()` (or `Path.resolve()` in Python) and verify the resolved path stays inside an explicit allowlisted root directory.",
-    "evaluateHash": "7f200ffacd155176e3875cafdb04fc6ad4173f55db57c4a48073f4ca53bfe769"
+    "evaluateHash": "0bedd7c5d4fe85cbfb6aaf659a113fc4ce4691fb7ae5e3bb04ffa46ee5e0b715"
   },
   {
     "id": "MCP-003",

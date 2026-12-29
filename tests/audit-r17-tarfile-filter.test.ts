@@ -10,12 +10,12 @@ import { scanDirectory } from "../src/scanner.js";
  * pattern only): a runtime installer downloaded a tarball from a fixed
  * vendor URL and extracted it with no extraction filter, while zipfile
  * extraction in the same audit was already traversal-safe by construction.
- * MCP-005 had no archive-extraction coverage. Tarfile extract/extractall
- * without a filter (or with a fully-trusted one) must fire; filter='data',
- * a filter the file cannot settle, zipfile extraction, and an archive the
+ * No rule covered archive extraction. An entry that leaves the folder is a
+ * path problem, so MCP-002 reports it. Tarfile extract/extractall without a
+ * filter (or with a fully-trusted one) must fire; filter='data', a filter the file cannot settle, zipfile extraction, and an archive the
  * file did not open itself must not.
  */
-test("MCP-005 flags tarfile extraction without a filter only", () => {
+test("MCP-002 flags tarfile extraction without a filter only", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mdg-r17-"));
   try {
     fs.writeFileSync(
@@ -37,12 +37,12 @@ test("MCP-005 flags tarfile extraction without a filter only", () => {
       ].join("\n"),
       "utf8"
     );
-    const result = scanDirectory({ targetDir: dir, ruleIds: ["MCP-005"] });
+    const result = scanDirectory({ targetDir: dir, ruleIds: ["MCP-002"] });
     assert.equal(result.findings.length, 2);
     const lines = result.findings.map((f) => f.line).sort((a, b) => a - b);
     assert.deepEqual(lines, [6, 8]);
     const messages = result.findings.map((f) => f.message).join("\n");
-    assert.match(messages, /tarfile extractall\(\) without an extraction filter/);
+    assert.match(messages, /`extractall\(\)` without a filter/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

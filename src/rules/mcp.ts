@@ -119,6 +119,7 @@ export const mcpRules: AuditRule[] = [
         if (ctx.pythonAstHits !== undefined) {
           return ctx.pythonAstHits
             .filter((h) => {
+              if (h.kind === "archive") return true;
               if (h.kind !== "open") return false;
               const nearby = ctx.lines.slice(Math.max(0, h.line - 7), h.line).join("\n");
               if (/is_relative_to|commonpath|startswith\s*\(\s*str\(/i.test(nearby)) return false;
@@ -147,7 +148,10 @@ export const mcpRules: AuditRule[] = [
               line: h.line,
               column: h.column,
               snippet: (ctx.lines[h.line - 1] ?? "").trim().slice(0, 180),
-              message: "Python AST detected bare open() with dynamic path and no visible root boundary check (`is_relative_to` / `commonpath`).",
+              message:
+                h.kind === "archive"
+                  ? `Unpacks a tar archive with \`${h.detail}\` without a filter or a check of its entries; before Python 3.14, an entry named \`../../x\` or a link can then write outside the folder. Pass \`filter="data"\`.`
+                  : "Python AST detected bare open() with dynamic path and no visible root boundary check (`is_relative_to` / `commonpath`).",
               remediation: this.remediation
             }));
         }
