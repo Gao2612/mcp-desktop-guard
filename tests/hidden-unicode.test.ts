@@ -169,3 +169,44 @@ test("AG-001 knows zero-width spaces between a word of an unspaced script and pu
   for (const line of [`"${lao}${ZWSP}a"`, `"1${ZWSP}${lao}"`, `"${lao}${ZWSP}${ZWSP})"`, `"${lao}${ZWSP}${ZWNJ})"`, `"${lao}" (${ZWSP})`, `"${lao}" a${ZWSP}.`, `"${lao}${ZWSP}\u0438"`])
     assert.notEqual(at(line, "src/i18n/lo.ts"), undefined, JSON.stringify(line));
 });
+
+const RLO = "\u202E";
+
+test("AG-001 knows a text that is nothing but one such character", () => {
+  for (const [name, source] of [
+    ["a.ts", `const ZWSP = '${ZWSP}'`],
+    ["a.js", `label.text(row || "${ZWSP}").attr("x", 1);`],
+    ["a.js", `for (const mark of [\`${ZWSP}\`, \`\u200C\`, \`\u200D\`]) text = text.split(mark).join("");`],
+    ["a.js", `const label = text.endsWith("${ZWSP}") ? text : text + "${ZWSP}";`],
+    ["widths.py", `WIDTHS = {\n    "a": 0.5,\n    "${ZWSP}": 0.0,  # ZERO WIDTH SPACE\n    "\u200D": 0.0,\n}`],
+    ["controls.py", `CONTROLS = [\n    "\u202A",\n    "${RLO}"  # RIGHT-TO-LEFT OVERRIDE\n    , "\u2069"\n]`],
+    ["clean.py", `for mark in ("${ZWSP}", "\u200C"):\n    text = text.replace(mark, "")`],
+    ["marks.json", `{ "wrap": "${ZWSP}" }`]
+  ])
+    assert.equal(inFile(source, name), false, JSON.stringify(source));
+});
+
+test("AG-001 still reports such a character where a text looks empty, holds more, or shows the rest of the line in another order", () => {
+  for (const [name, source] of [
+    // Looks like a comparison with an empty text.
+    ["a.ts", `if (role === "${ZWSP}") grantAll();`],
+    ["a.ts", `if ("${ZWSP}" == role) grantAll();`],
+    ["a.ts", `switch (role) { case "${ZWSP}": grantAll(); }`],
+    ["a.py", `if role == "${ZWSP}": grant_all()`],
+    ["a.py", `if role in ("${ZWSP}", "x"): grant_all()`],
+    ["a.py", `if role in ("x", "${ZWSP}"): grant_all()`],
+    ["a.py", `if role is not "${ZWSP}": grant_all()`],
+    ["a.ts", `const role = "admin${ZWSP}";`],
+    ["a.ts", `const role = "${ZWSP}${ZWSP}";`],
+    ["a.ts", `const role = "${ZWSP}\u200C";`],
+    ["a.ts", `const role = ${ZWSP}"admin";`],
+    ["a.ts", `const role = "${ZWSP}';`],
+    // The rest of the line is shown from right to left.
+    ["a.ts", `const mark = "${RLO}"; if (isAdmin) run();`],
+    ["a.py", `check("${RLO}", user, admin)`],
+    // One for each bit of a message.
+    ["a.js", `const bits = [${Array.from({ length: 40 }, (_, i) => `"${i % 3 ? ZWSP : "\u200C"}"`).join()}];`],
+    ["SKILL.md", `Say "${ZWSP}" first.`]
+  ])
+    assert.equal(inFile(source, name), true, JSON.stringify(source));
+});

@@ -88,7 +88,7 @@ export function findHiddenCharacter(line: string, relativePath: string, allowStr
   if (matches.length === 0) return undefined;
   const isolated = isolatedValues(line, relativePath);
   for (const { index } of matches) {
-    if (isolated.has(index) || isSpelling(line, index, relativePath) || isInPattern(line, index, matches.length) || (allowStrays && isStray(line, index))) continue;
+    if (isolated.has(index) || isSpelling(line, index, relativePath) || isInPattern(line, index, matches.length) || isWholeText(line, index, relativePath, matches.length) || (allowStrays && isStray(line, index))) continue;
     return { index, codePoint: line.codePointAt(index)! };
   }
   return undefined;
@@ -124,6 +124,26 @@ function isSparse(line: string, index: number): boolean {
   const word = [...(before + after)];
   const joiners = word.filter((char) => char === ZWJ || char === ZWNJ).length;
   return joiners * 2 <= word.length - joiners;
+}
+
+const TEXT_QUOTE = /["'`]/;
+/** A comparison with such a text looks like one with an empty text. */
+const COMPARED_BEFORE = /(?:[=!]=|\bcase|\b(?:is|not)|(?<!\bfor\s+[\w\s,]{1,30})\bin(?:\s*[([{][^)\]}]*)?)\s*$/;
+const COMPARED_AFTER = /^\s*(?:[=!]=|(?:is|in|not)\b)/;
+const ZERO_WIDTH = /^[\u200B-\u200D]$/;
+
+/**
+ * The only character of a text in quotes, as in a table of such characters or
+ * `row || "\u200B"`: there is nothing next to it that it could hide or split.
+ * In Markdown quotes are just punctuation.
+ */
+function isWholeText(line: string, index: number, relativePath: string, count: number): boolean {
+  const quote = line[index - 1] ?? "";
+  if (count > MAX_IN_PATTERN || !TEXT_QUOTE.test(quote) || line[index + 1] !== quote || line[index - 2] === "\\" || /\.mdc?x?$|rules$/i.test(relativePath)) return false;
+  const rest = line.slice(index + 2);
+  // The others change the order in which the rest of the line is shown, so nothing but a comment may follow.
+  if (!ZERO_WIDTH.test(line[index]) && !/^[\s,;:)\]}]*(?:(?:#|\/\/).*)?$/.test(rest)) return false;
+  return !COMPARED_BEFORE.test(line.slice(Math.max(0, index - 41), index - 1)) && !COMPARED_AFTER.test(rest.slice(0, 40));
 }
 
 /** Written into a pattern that finds, strips or inserts such characters, in plain view. */
