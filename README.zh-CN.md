@@ -40,6 +40,7 @@
 
 用本工具审计出的发现会以修复形式反哺上游，而不只是报问题：
 
+- [modelcontextprotocol/inspector（`GHSA-2qr3-gwqx-23xc`）](https://github.com/modelcontextprotocol/inspector/security/advisories/GHSA-2qr3-gwqx-23xc)（2026-12-26 正式公开）——负责任披露 OAuth `fetchGuard` `isBlockedAddress` 遗漏 SIIT IPv4 转换前缀（`::ffff:0:0:0/96`）与 6to4 前缀（`2002::/16`）的 SSRF 过滤缺口。
 - [Mintplex-Labs/anything-llm#7877](https://github.com/Mintplex-Labs/anything-llm/pull/7877)（2026-12-24 合并）——把 Confluence 连接器的 `bypassSSL` 选项从进程全局的 `NODE_TLS_REJECT_UNAUTHORIZED` 开关收窄为单请求 `https.Agent`，为自托管 Confluence 同步关闭证书验证时，不再与采集进程内其他出站请求竞态、也不会削弱它们的验证。
 
 ---

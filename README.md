@@ -40,6 +40,7 @@ See [docs/RULES.md](docs/RULES.md) for the complete rule reference and [ROADMAP.
 
 Findings from audits with this tool are fed back upstream as fixes, not just reports:
 
+- [modelcontextprotocol/inspector (`GHSA-2qr3-gwqx-23xc`)](https://github.com/modelcontextprotocol/inspector/security/advisories/GHSA-2qr3-gwqx-23xc) (published 2026-12-26) — Responsible disclosure of SIIT IPv4-translated (`::ffff:0:0:0/96`) and 6to4 (`2002::/16`) prefix gaps in OAuth `fetchGuard` `isBlockedAddress`.
 - [Mintplex-Labs/anything-llm#7877](https://github.com/Mintplex-Labs/anything-llm/pull/7877) (merged 2026-12-24) — Scoped the Confluence connector's `bypassSSL` option from the process-global `NODE_TLS_REJECT_UNAUTHORIZED` flag to a per-request `https.Agent`, so disabling certificate verification for one self-hosted Confluence sync no longer races with — or weakens — every other outbound request in the collector process.
 
 ---
