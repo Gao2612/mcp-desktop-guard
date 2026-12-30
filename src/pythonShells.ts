@@ -30,6 +30,8 @@ class ShellReader:
         self.text, self.at, self.depth, self.count = text, 0, depth, 0
         # Each use of a variable as code, and each value that the program gives one: where, when, and from which variables.
         self.uses, self.sets = [], {}
+        # The variables that "read" fills inside each block, for a block that is fed at its end: done <<< "$STEPS".
+        self.reads = {}
         # A word is its text, with a mark for each variable, those variables, and whether it is quoted or a file made on the spot.
         self.read(None, (), 0)
 
@@ -53,7 +55,7 @@ class ShellReader:
             if done is None:
                 return
             target, state["target"] = state["target"], None
-            if target == "<<<":
+            if target == "<<<" or target == "<" and done[2] == "file":
                 fed.extend(done[1])
             elif target in ("<<", "<<-"):
                 waiting.append((done[0], done[2] is not None, target == "<<-"))
@@ -79,7 +81,8 @@ class ShellReader:
                         if first in OPENS:
                             path.append((first, self.number()))
                         elif path and first in CLOSES:
-                            path.pop()
+                            for names in self.reads.pop(path.pop(), []):
+                                names.extend(fed)
                         elif path and first in ("else", "elif"):
                             path[-1] = (path[-1][0], self.number())
                 place = (*path[:200], ("&&", state["chain"])) if state["chain"] else tuple(path[:200])
@@ -331,7 +334,10 @@ class ShellReader:
         elif name == "read":
             for item in rest:
                 if VARIABLE.fullmatch(item[0]):
-                    self.sets.setdefault(item[0], []).append((path, order, fed))
+                    names = list(fed)
+                    self.sets.setdefault(item[0], []).append((path, order, names))
+                    for block in path if not fed else ():
+                        self.reads.setdefault(block, []).append(names)
         elif name in ("echo", "printf"):
             return everything
         elif name in FILTERS:
@@ -448,7 +454,7 @@ def values_given(name):
     """What this file puts into a variable of that name, for itself or for a program it starts."""
     if not environment_values:
         environment_values[""] = []
-        for node in nodes:
+        for node in nodes_of(ast.Assign, ast.Dict, ast.Call):
             pairs = []
             if isinstance(node, ast.Assign):
                 pairs = [(key_text(target), node.value) for target in node.targets if isinstance(target, ast.Subscript)]

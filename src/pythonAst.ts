@@ -23,22 +23,69 @@ export interface PythonAstHit {
    * the command lines it starts, and the files whose hash it insists on.
    */
   texts?: string[];
+  /** The code hands the entries of the archive to something that is named like a check. */
+  inspected?: boolean;
   /** Environment variables a request carries (`*`: all of them), and the fixed start of its address. */
   variables?: string[];
   address?: string;
 }
 
-/** Exit code for a file that this Python cannot parse, such as one for Python 2. */
-const NOT_THIS_PYTHON = 3;
+/**
+ * Loads the scripts below from standard input: with the files they read, they
+ * would be longer than the command line of Windows can be (32,767 characters).
+ */
+const PY_LOADER = "import sys; given = sys.stdin.buffer; exec(given.read(int(given.readline())))";
 
-const PY_AST_SCRIPT = `
-import ast, json, re, sys
+/**
+ * Reads files one after another and answers each with a line: its hits, `null` for one that this
+ * Python cannot parse, such as one for Python 2, or `false` for one that could not be followed to
+ * the end. A file that takes too long or brings Python down ends the process; the answers so far
+ * tell which one it was.
+ */
+const PY_READER = `
+import ast, faulthandler, gc, json, sys, warnings
 
 sys.setrecursionlimit(5000)
-try:
-    tree = ast.parse(sys.stdin.buffer.read())
-except (SyntaxError, ValueError):
-    sys.exit(${NOT_THIS_PYTHON})
+# A syntax tree is many objects that all stay until the file is done. Looking through them for garbage before then is in vain.
+gc.disable()
+gc.freeze()
+warnings.simplefilter("ignore")
+analysis = compile(given.read(int(given.readline())), "analysis", "exec")
+files = []
+while True:
+    size = given.readline()
+    if not size:
+        break
+    files.append(given.read(int(size)))
+files.reverse()
+answered = 0
+# What is written so far fits the buffer of the caller; the rest is asked for again.
+while files and answered < ${8 * 1024 * 1024}:
+    # This clock has a thread of its own, so nothing that a file makes Python do can hold it up.
+    faulthandler.dump_traceback_later(4, exit=True)
+    try:
+        try:
+            # Each file gets names of its own.
+            names = {"__name__": "analysis", "tree": ast.parse(files.pop())}
+        except (SyntaxError, ValueError):
+            answer = "null"
+        else:
+            exec(analysis, names)
+            answer = json.dumps(names["hits"])
+    except Exception:
+        answer = "false"
+    names = None
+    gc.collect()
+    faulthandler.cancel_dump_traceback_later()
+    if len(answer) > ${8 * 1024 * 1024}:
+        answer = "false"
+    answered += len(answer)
+    print(answer, flush=True)
+`;
+
+/** Finds the hits in the syntax tree of one file, \`tree\`, and leaves them in \`hits\`. */
+const PY_ANALYSIS = `
+import ast, json, re, sys
 
 DECODERS = {
     "b64decode", "urlsafe_b64decode", "standard_b64decode", "b32decode", "b16decode", "b85decode", "a85decode",
@@ -113,16 +160,14 @@ def dotted(node):
             base = "socket:connection"
     return base and ".".join([base, *reversed(parts)])
 
-nodes = list(ast.walk(tree))
-# Names that a function may set from inside.
-shared = {name for node in nodes if isinstance(node, (ast.Global, ast.Nonlocal)) for name in node.names}
-
 # The function each node belongs to, the one around that function, and its parameters.
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 scope_of, outer, parameters, all_parameters, functions = {}, {None: None}, {}, {}, {}
-pending = [(tree, None)]
-while pending:
-    parent, scope = pending.pop()
+# Every node, in the order of ast.walk, and the places of each kind in it. This grows while it is read.
+nodes, places_of = [tree], {}
+for place, parent in enumerate(nodes):
+    places_of.setdefault(type(parent), []).append(place)
+    scope = scope_of.get(id(parent))
     if isinstance(parent, FUNCTIONS):
         outer[id(parent)] = scope
         scope = id(parent)
@@ -131,9 +176,22 @@ while pending:
         all_parameters[scope] = {*parameters[scope], *(arg.arg for arg in extra if arg)}
         if not isinstance(parent, ast.Lambda):
             functions.setdefault(parent.name, []).append(scope)
-    for child in ast.iter_child_nodes(parent):
-        scope_of[id(child)] = scope
-        pending.append((child, scope))
+    for field in parent._fields:
+        # Whether a name is read or set is asked of the name itself.
+        value = getattr(parent, field, None) if field != "ctx" else None
+        for child in value if isinstance(value, list) else (value,):
+            if isinstance(child, ast.AST):
+                scope_of[id(child)] = scope
+                nodes.append(child)
+
+def nodes_of(*kinds):
+    """The nodes of these kinds. Going over all of them for each question takes most of the time in a long file."""
+    if len(kinds) == 1:
+        return [nodes[place] for place in places_of.get(kinds[0], [])]
+    return [nodes[place] for place in sorted(place for kind in kinds for place in places_of.get(kind, []))]
+
+# Names that a function may set from inside.
+shared = {name for node in nodes_of(ast.Global, ast.Nonlocal) for name in node.names}
 
 def values_of(name):
     """Every value the nearest assignments give a name; for a parameter, what callers in this file pass."""
@@ -145,7 +203,7 @@ def values_of(name):
             return []
         scope = outer[scope]
 
-for node in nodes:
+for node in nodes_of(ast.Import, ast.ImportFrom):
     if isinstance(node, ast.Import):
         for item in node.names:
             origins[item.asname or item.name.split(".")[0]] = item.name if item.asname else item.name.split(".")[0]
@@ -154,7 +212,7 @@ for node in nodes:
             origins[item.asname or item.name] = node.module + "." + item.name
 # Lists that a loop walks over, and names that are given a value in a way that assigned records.
 iterated, plain_targets = set(), set()
-for node in nodes:
+for node in nodes_of(ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr, ast.With, ast.AsyncWith, ast.For, ast.AsyncFor, ast.comprehension, ast.Call):
     pairs = []
     if isinstance(node, ast.Assign):
         pairs = [(target, node.value) for target in node.targets]
@@ -181,9 +239,9 @@ for node in nodes:
                     origins[target.id] = origin
 
 # Names that are also set by an augmented assignment, unpacking, "with", "except", "del" or a match pattern.
-bound_otherwise = {node.id for node in nodes if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load) and id(node) not in plain_targets}
+bound_otherwise = {node.id for node in nodes_of(ast.Name) if not isinstance(node.ctx, ast.Load) and id(node) not in plain_targets}
 bound_otherwise |= {
-    getattr(node, field) for node in nodes if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.alias))
+    getattr(node, field) for node in nodes_of(*(kind for kind in places_of if {"name", "rest"} & set(kind._fields) and kind not in (ast.FunctionDef, ast.AsyncFunctionDef, ast.alias)))
     for field in ("name", "rest") if isinstance(getattr(node, field, None), str)
 }
 
@@ -511,7 +569,7 @@ def in_scope(name):
 
 # Where PyYAML itself is imported, and under which name.
 yaml_imports = {
-    (scope_of.get(id(node)), item.asname or item.name) for node in nodes if isinstance(node, (ast.Import, ast.ImportFrom))
+    (scope_of.get(id(node)), item.asname or item.name) for node in nodes_of(ast.Import, ast.ImportFrom)
     for item in node.names if origins.get(item.asname or item.name, "").split(".")[0] == "yaml"
 }
 
@@ -543,9 +601,8 @@ def is_unsafe_parser(value):
 YAML_DATA_LOADERS = {"SafeLoader", "CSafeLoader", "BaseLoader", "CBaseLoader"}
 YAML_OBJECT_LOADERS = {"Loader", "CLoader", "UnsafeLoader", "CUnsafeLoader", "FullLoader", "CFullLoader"}
 classes = {}
-for node in nodes:
-    if isinstance(node, ast.ClassDef):
-        classes.setdefault(node.name, []).append(node)
+for node in nodes_of(ast.ClassDef):
+    classes.setdefault(node.name, []).append(node)
 
 loader_kinds = {}
 
@@ -595,14 +652,13 @@ def parameter_default(name):
     return defaults.get((scope, name.id), [])
 
 defaults = {}
-for node in nodes:
-    if isinstance(node, FUNCTIONS):
-        positional = [*node.args.posonlyargs, *node.args.args]
-        given = node.args.defaults
-        pairs = [*zip(positional[len(positional) - len(given):], given), *zip(node.args.kwonlyargs, node.args.kw_defaults)]
-        for arg, value in pairs:
-            if value is not None:
-                defaults[(id(node), arg.arg)] = [value]
+for node in nodes_of(*FUNCTIONS):
+    positional = [*node.args.posonlyargs, *node.args.args]
+    given = node.args.defaults
+    pairs = [*zip(positional[len(positional) - len(given):], given), *zip(node.args.kwonlyargs, node.args.kw_defaults)]
+    for arg, value in pairs:
+        if value is not None:
+            defaults[(id(node), arg.arg)] = [value]
 
 def yaml_loader_is_safe(call):
     loader = call.args[1] if len(call.args) > 1 else next((kw.value for kw in call.keywords if kw.arg == "Loader"), None)
@@ -668,7 +724,7 @@ def argument_gates(function):
     return [node.test for node in own if flags and isinstance(node, ast.If) and (is_missing(node.test) and leaves(node.body) or is_flag(node.test) and leaves(node.orelse))]
 
 approvals = []
-for node in nodes:
+for node in nodes_of(ast.FunctionDef, ast.AsyncFunctionDef, ast.Call, ast.Subscript, ast.Attribute):
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         name = tool_name(node)
         if name:
@@ -701,9 +757,7 @@ def in_private_folder(value):
 ${PY_STORED_CODE}
 ${PY_ARCHIVES}
 hits = stored_steps() + approvals
-for node in nodes:
-    if not isinstance(node, ast.Call):
-        continue
+for node in nodes_of(ast.Call):
     line = getattr(node, "lineno", 1)
     col = getattr(node, "col_offset", 0) + 1
     func = node.func
@@ -724,7 +778,7 @@ for node in nodes:
     elif name == "yaml.unsafe_load" and node.args and is_yaml_module(func):
         hits.append({"kind": "eval", "line": line, "column": col, "detail": "yaml.unsafe_load() (use yaml.safe_load or Loader=yaml.SafeLoader)"})
     elif unpacks_unchecked_tar(node):
-        hits.append({"kind": "archive", "line": line, "column": col, "detail": func.attr + "()"})
+        hits.append({"kind": "archive", "line": line, "column": col, "detail": func.attr + "()", "inspected": looks_at_entries_somehow(node)})
     elif isinstance(func, ast.Attribute) and func.attr in ("load", "load_all") and node.args and is_unsafe_parser(func.value):
         hits.append({"kind": "eval", "line": line, "column": col, "detail": f"{func.attr}() of a YAML parser made with typ=unsafe (use typ=safe)"})
     # Bare builtin open() with dynamic path (never opener.open() or urllib)
@@ -760,7 +814,6 @@ for node in nodes:
     elif name in ("socket:connection.send", "socket:connection.sendall") and node.args:
         if "*" in environment_in(node.args[0]):
             hits.append({"kind": "leak", "line": line, "column": col, "detail": "socket.send()", "variables": ["*"], "address": ""})
-print(json.dumps(hits))
 `;
 
 let detectedPythonBin: string | null | undefined;
@@ -770,20 +823,21 @@ let detectedPythonBin: string | null | undefined;
  * variables out of it: the current directory is often the code being audited,
  * and `import ast` must never pick up a file from there.
  */
-function runPython(bin: string, script: string, input: string): SpawnSyncReturns<string> {
+function runPython(bin: string, script: string, input: string | Buffer, timeout: number): SpawnSyncReturns<string> {
   return spawnSync(bin, ["-I", "-c", script], {
     input,
     cwd: path.dirname(process.execPath),
     encoding: "utf8",
-    timeout: 4000,
-    maxBuffer: 8 * 1024 * 1024
+    stdio: ["pipe", "pipe", "ignore"],
+    timeout,
+    maxBuffer: 20 * 1024 * 1024
   });
 }
 
 function getPythonBin(): string | null {
   if (detectedPythonBin !== undefined) return detectedPythonBin;
   for (const candidate of ["python3", "python"]) {
-    const res = runPython(candidate, "import ast, json", "");
+    const res = runPython(candidate, "import ast, faulthandler, json", "", 4000);
     if (res.status === 0) {
       detectedPythonBin = candidate;
       return candidate;
@@ -793,30 +847,47 @@ function getPythonBin(): string | null {
   return null;
 }
 
+/** What Python made of a file: its hits, or why there are none. */
+export type PythonAstResult = PythonAstHit[] | "not-parsed" | "not-followed";
+
+function hitsIn(answer: string, content: string): PythonAstResult {
+  const parsed = JSON.parse(answer) as PythonAstHit[] | null | false;
+  if (!Array.isArray(parsed)) return parsed === null ? "not-parsed" : "not-followed";
+  // Python counts columns in UTF-8 bytes; everything else here counts characters.
+  const lines = parsed.length > 0 ? content.split(/\r?\n/) : [];
+  return parsed.map((hit) => ({
+    ...hit,
+    column: Buffer.from(lines[hit.line - 1] ?? "", "utf8").subarray(0, hit.column - 1).toString("utf8").length + 1
+  }));
+}
+
 /**
- * Parses Python source via Python's built-in `ast` module when available.
- * Returns `undefined` if Python is unavailable or cannot parse the file, so callers fall back to
- * text heuristics instead of taking a file nobody could read for a clean one. `onError` hears of
- * files that parse and still could not be followed to the end.
+ * Parses Python files with Python's own `ast` module, all in one process where nothing goes wrong.
+ * Returns `undefined` if there is no Python. For a file without hits of its own, callers fall back
+ * to text heuristics instead of taking a file nobody could read for a clean one.
  */
-export function inspectPythonAst(content: string, onError?: () => void): PythonAstHit[] | undefined {
-  const py = getPythonBin();
-  if (!py) return undefined;
-  const res = runPython(py, PY_AST_SCRIPT, content);
-  if (res.status !== 0 || !res.stdout) {
-    if (res.status !== NOT_THIS_PYTHON) onError?.();
-    return undefined;
+export function inspectPythonFiles(contents: readonly string[]): PythonAstResult[] | undefined {
+  const bin = getPythonBin();
+  if (!bin) return undefined;
+  const block = (text: string): Buffer[] => {
+    const bytes = Buffer.from(text, "utf8");
+    return [Buffer.from(`${bytes.length}\n`), bytes];
+  };
+  const results: PythonAstResult[] = [];
+  while (results.length < contents.length) {
+    const rest = contents.slice(results.length);
+    const input = Buffer.concat([PY_READER, PY_ANALYSIS, ...rest].flatMap(block));
+    // Python itself stops at a file that takes too long. This limit is for a Python that does not.
+    const res = runPython(bin, PY_LOADER, input, 10_000 + rest.length * 5000);
+    const answers = (res.stdout ?? "").split("\n").slice(0, -1);
+    try {
+      for (const answer of answers) results.push(hitsIn(answer, contents[results.length]));
+    } catch {
+      results.push("not-followed");
+      continue;
+    }
+    // The first file without an answer is the one that ended the process.
+    if (results.length < contents.length && (res.status !== 0 || answers.length === 0)) results.push("not-followed");
   }
-  try {
-    const parsed = JSON.parse(res.stdout) as PythonAstHit[];
-    if (!Array.isArray(parsed)) return undefined;
-    // Python counts columns in UTF-8 bytes; everything else here counts characters.
-    const lines = content.split(/\r?\n/);
-    return parsed.map((hit) => ({
-      ...hit,
-      column: Buffer.from(lines[hit.line - 1] ?? "", "utf8").subarray(0, hit.column - 1).toString("utf8").length + 1
-    }));
-  } catch {
-    return undefined;
-  }
+  return results;
 }

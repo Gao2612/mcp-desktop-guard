@@ -10,7 +10,7 @@ TAR_OPENERS = {"tarfile.open", "tarfile.TarFile", "tarfile.TarFile.open", "tarfi
 CONTAINMENT = {"is_relative_to", "relative_to", "commonpath", "commonprefix"}
 # A checking function that is imported is taken at its name.
 CONTAINING_NAME = re.compile(r"(?:safe|within|inside|contain|travers|valid|check|verif|sanit|filter)", re.I)
-blocks = [node for node in nodes if isinstance(node, (ast.With, ast.AsyncWith))]
+blocks = nodes_of(ast.With, ast.AsyncWith)
 held_by_block = {id(item.context_expr) for block in blocks for item in block.items}
 # "with ... as t", by the function it is in and the name.
 named_blocks = {}
@@ -19,14 +19,14 @@ for block in blocks:
         if isinstance(item.optional_vars, ast.Name):
             named_blocks.setdefault((scope_of.get(id(block)), item.optional_vars.id), []).append((block, item.context_expr))
 annotations = {
-    (id(node), arg.arg): arg.annotation for node in nodes if isinstance(node, FUNCTIONS)
+    (id(node), arg.arg): arg.annotation for node in nodes_of(*FUNCTIONS)
     for arg in [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs] if arg.annotation
 }
 
-imported_names = {item.asname or item.name for node in nodes if isinstance(node, ast.ImportFrom) for item in node.names}
+imported_names = {item.asname or item.name for node in nodes_of(ast.ImportFrom) for item in node.names}
 # What can hold a check or another way to unpack, by the function it is in.
 by_scope = {}
-for node in nodes:
+for node in nodes_of(ast.Call, ast.For, ast.AsyncFor, ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp, ast.Try, ast.If):
     is_handed = isinstance(node, ast.Call) and any(isinstance(arg, ast.Name) for arg in node.args)
     if is_handed or isinstance(node, (ast.For, ast.AsyncFor, ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp, ast.Try, ast.If)):
         by_scope.setdefault(scope_of.get(id(node)), []).append(node)
@@ -185,10 +185,32 @@ def is_check(node, name, scope):
     inside = {parameters[made][index] for index in handed if index < len(parameters[made])}
     return any(looks_at_entries(part, inside) for body in function_bodies.get(made, []) for part in ast.walk(body))
 
+first_looks = {}
+
+def looks_at_entries_somehow(call):
+    """Whether something that is named like a check gets each entry, though its code is not in view here."""
+    archive = call.func.value
+    if not isinstance(archive, ast.Name):
+        return False
+    key = (scope_of.get(id(call)), archive.id)
+    if key not in first_looks:
+        loops = [node for node in by_scope.get(key[0], []) if isinstance(node, (ast.For, ast.AsyncFor)) and mentions(node.iter, {archive.id})]
+        first_looks[key] = min((loop.lineno for loop in loops if hands_entry_to_check(loop)), default=None)
+    return first_looks[key] is not None and first_looks[key] <= call.lineno
+
+def hands_entry_to_check(loop):
+    entry, calls = names_in(loop.target), []
+    for sub in (sub for statement in loop.body for sub in ast.walk(statement)):
+        if isinstance(sub, ast.Assign) and names_in(sub.value) & entry:
+            entry |= {name for target in sub.targets for name in names_in(target)}
+        elif isinstance(sub, ast.Call) and CONTAINING_NAME.search(getattr(sub.func, "attr", getattr(sub.func, "id", ""))):
+            calls.append(sub)
+    return any(names_in(value) & entry for sub in calls for value in [*sub.args, *(kw.value for kw in sub.keywords)])
+
 def passes_filter(call):
     return is_extraction(call) and any(kw.arg == "filter" for kw in call.keywords) and not is_unfiltered(call)
 
-filtering_scopes = {scope_of.get(id(node)) for node in nodes if passes_filter(node)}
+filtering_scopes = {scope_of.get(id(node)) for node in nodes_of(ast.Call) if passes_filter(node)}
 
 def is_fallback(call):
     """Whether this is for a Python without filters: the other way to go passes one."""
@@ -212,10 +234,10 @@ def opened_mode(opener):
     mode = opener.args[1] if len(opener.args) > 1 else next((kw.value for kw in opener.keywords if kw.arg == "mode"), None)
     return (text_of(mode) or "r") if mode is not None else "r"
 
-tar_openers = [node for node in nodes if isinstance(node, ast.Call) and dotted(node.func) in TAR_OPENERS]
+tar_openers = [node for node in nodes_of(ast.Call) if dotted(node.func) in TAR_OPENERS]
 sets_filter = any(
     isinstance(target, ast.Attribute) and target.attr == "extraction_filter" and "fully_trusted" not in ast.dump(node.value)
-    for node in nodes if isinstance(node, ast.Assign) for target in node.targets
+    for node in nodes_of(ast.Assign) for target in node.targets
 )
 
 known_archives = {}
