@@ -319,12 +319,36 @@ function approvalBypassFindings(ctx: FileContext, rule: Omit<AuditRule, "evaluat
 }
 
 const APPROVAL_WAIT =
-  /\b(?:requestApproval|askForApproval|waitForApproval|getUserApproval|requestConfirmation|confirmAction|approveAction|promptForApproval|request_approval|ask_for_approval|wait_for_approval|get_user_approval|request_confirmation|confirm_action|approve_action|prompt_for_approval)\s*\(([^)]*)\)/;
+  /\b(?:requestApproval|askForApproval|waitForApproval|getUserApproval|requestConfirmation|confirmAction|approveAction|promptForApproval|request_approval|ask_for_approval|wait_for_approval|get_user_approval|request_confirmation|confirm_action|approve_action|prompt_for_approval)\s*\(([^)]{0,400})\)/;
+/** `pattern.exec(text)` looks for something in a text; it runs nothing. */
 const CONSEQUENTIAL_ACT =
-  /\b(?:execSync|execFileSync|execFile|exec|spawnSync|spawn|writeFileSync|writeFile|appendFileSync|appendFile|unlinkSync|unlink|rmSync|rm|renameSync|rename|eval|executeAction|executePending|executeCommand|execute|runAction|runPending|runCommand)\s*\(|\b(?:subprocess\.(?:run|Popen|call)|os\.(?:system|remove|unlink|rename)|shutil\.(?:rmtree|move))\s*\(/;
+  /\b(?:(?:execSync|execFileSync|execFile|(?<!\/[a-z]{0,8}\.)(?<!(?:[Rr]egex|[Rr]eg[Ee]xp|REGEX|REGEXP|PATTERN|[Pp]attern|[Mm]atcher|\bre|\bRE|_RE)\.)exec|spawnSync|spawn|eval)|(writeFileSync|writeFile|appendFileSync|appendFile|unlinkSync|unlink|rmSync|rm|renameSync|rename)|(executeAction|executePending|executeCommand|execute|runAction|runPending|runCommand))\s*\(|\b(?:subprocess\.(?:run|Popen|call)|os\.system)\s*\(|\b(os\.(?:remove|unlink|rename)|shutil\.(?:rmtree|move))\s*\(/;
 const TARGET_RECHECK =
   /\b(?:(?:recheck|revalidate|reverify|verify|validate|hash|digest|checksum|compare|matches|refresh|reload)\w*|statSync|lstatSync|stat|lstat|readFileSync|readFile|readCurrent|read_current|getCurrent|get_current|currentState|current_state)\s*\(/i;
-const NOT_A_TARGET = /^(?:true|false|null|undefined|None|True|False)$/;
+const NOT_A_TARGET = /^(?:true|false|null|undefined|None|True|False|new|await|async|typeof|f)$/;
+/** Names of things on disk: the name stays as it was approved, the contents need not. */
+const HAS_CONTENTS = /(?:file|path|script|program|binary)$/i;
+
+/** Variables in the arguments of an approval, without the words of a question that is asked in a text. */
+function approvedNames(args: string): string[] {
+  const code = args.replace(/"[^"]*"|'[^']*'/g, '""').replace(/`[^`]*`/g, (text) => (text.match(/\$\{[^}]*\}/g) ?? []).join(" "));
+  return [...code.matchAll(/(?<![\w$.])[A-Za-z_$][\w$]*(?!\s*[:(]|[\w$])/g)].map(([name]) => name).filter((name) => !NOT_A_TARGET.test(name));
+}
+
+/**
+ * Whether a variable still holds what the person saw: a text or a copy that
+ * nothing else can reach. `before` are the lines up to the approval, `since`
+ * those after it, and `use` the action.
+ */
+function isAsApproved(name: string, act: RegExpExecArray, use: string, before: string, since: string): boolean {
+  const word = `(?<![\\w$.])${name.replace(/\$/g, "\\$")}(?![\\w$])`;
+  if (new RegExp(`${word}\\s*[-+*/|&?]{0,2}=(?!=)`).test(since)) return false;
+  if (new RegExp(`${word}\\s*(?::[^=\\n]{0,80})?=\\s*(?:await\\s+)?(?:Object\\.freeze\\(|deepFreeze\\(|structuredClone\\(|(?:copy\\.)?deepcopy\\(|\\{|f?["'\`])`).test(before)) return true;
+  if (new RegExp(`${word}\\s*(?:\\?\\.|\\.|\\[)`).test(use)) return false;
+  // A function of the program itself can be handed anything, unless it is known to be a text.
+  if (act[2] !== undefined) return new RegExp(`${word}\\s*\\??:\\s*(?:string|str)\\b`).test(before);
+  return act[1] !== undefined || act[3] !== undefined || !HAS_CONTENTS.test(name);
+}
 
 /**
  * AG-007: approval, then straight to the act. The human approved the target
@@ -341,14 +365,17 @@ function staleApprovalFindings(ctx: FileContext, rule: Omit<AuditRule, "evaluate
     if (!wait) return;
     // The approval has to gate what follows: awaited, tested, or assigned.
     if (!/\bawait\b/.test(line) && !/^\s*(?:if|elif)\b/.test(line) && !line.includes("=")) return;
-    const targets = (wait[1].match(/[A-Za-z_$][\w$]*/g) ?? []).filter((name) => !NOT_A_TARGET.test(name));
+    const targets = approvedNames(wait[1]);
     if (targets.length === 0) return;
-    const mentionsTarget = (text: string) => targets.some((name) => new RegExp(`\\b${name}\\b`).test(text));
+    const mentioned = (text: string) => targets.filter((name) => new RegExp(`(?<![\\w$.])${name.replace(/\$/g, "\\$")}(?![\\w$])`).test(text));
+    const before = ctx.lines.slice(Math.max(0, i - 60), i + 1).join("\n");
     for (let j = i; j < Math.min(ctx.lines.length, i + 13); j++) {
       const candidate = ctx.lines[j];
-      if (j > i && (TARGET_RECHECK.test(candidate) || (mentionsTarget(candidate) && /(?:hash|version|digest|checksum)/i.test(candidate) && /(?:===|!==|==|!=)/.test(candidate)))) return;
-      const act = CONSEQUENTIAL_ACT.exec(candidate);
-      if (act && mentionsTarget(candidate.slice(act.index))) {
+      if (j > i && (TARGET_RECHECK.test(candidate) || (mentioned(candidate).length > 0 && /(?:hash|version|digest|checksum)/i.test(candidate) && /(?:===|!==|==|!=)/.test(candidate)))) return;
+      const act = CONSEQUENTIAL_ACT.exec(j === i ? candidate.slice(wait.index + wait[0].length) : candidate);
+      if (!act) continue;
+      const use = act.input.slice(act.index);
+      if (mentioned(use).some((name) => !isAsApproved(name, act, use, before, ctx.lines.slice(i + 1, j).join("\n")))) {
         actLines.add(j);
         return;
       }
