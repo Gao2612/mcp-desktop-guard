@@ -185,6 +185,28 @@ def is_check(node, name, scope):
     inside = {parameters[made][index] for index in handed if index < len(parameters[made])}
     return any(looks_at_entries(part, inside) for body in function_bodies.get(made, []) for part in ast.walk(body))
 
+first_looks = {}
+
+def looks_at_entries_somehow(call):
+    """Whether something that is named like a check gets each entry, though its code is not in view here."""
+    archive = call.func.value
+    if not isinstance(archive, ast.Name):
+        return False
+    key = (scope_of.get(id(call)), archive.id)
+    if key not in first_looks:
+        loops = [node for node in by_scope.get(key[0], []) if isinstance(node, (ast.For, ast.AsyncFor)) and mentions(node.iter, {archive.id})]
+        first_looks[key] = min((loop.lineno for loop in loops if hands_entry_to_check(loop)), default=None)
+    return first_looks[key] is not None and first_looks[key] <= call.lineno
+
+def hands_entry_to_check(loop):
+    entry, calls = names_in(loop.target), []
+    for sub in (sub for statement in loop.body for sub in ast.walk(statement)):
+        if isinstance(sub, ast.Assign) and names_in(sub.value) & entry:
+            entry |= {name for target in sub.targets for name in names_in(target)}
+        elif isinstance(sub, ast.Call) and CONTAINING_NAME.search(getattr(sub.func, "attr", getattr(sub.func, "id", ""))):
+            calls.append(sub)
+    return any(names_in(value) & entry for sub in calls for value in [*sub.args, *(kw.value for kw in sub.keywords)])
+
 def passes_filter(call):
     return is_extraction(call) and any(kw.arg == "filter" for kw in call.keywords) and not is_unfiltered(call)
 

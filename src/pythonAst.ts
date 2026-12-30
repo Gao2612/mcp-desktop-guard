@@ -23,6 +23,8 @@ export interface PythonAstHit {
    * the command lines it starts, and the files whose hash it insists on.
    */
   texts?: string[];
+  /** The code hands the entries of the archive to something that is named like a check. */
+  inspected?: boolean;
   /** Environment variables a request carries (`*`: all of them), and the fixed start of its address. */
   variables?: string[];
   address?: string;
@@ -776,7 +778,7 @@ for node in nodes_of(ast.Call):
     elif name == "yaml.unsafe_load" and node.args and is_yaml_module(func):
         hits.append({"kind": "eval", "line": line, "column": col, "detail": "yaml.unsafe_load() (use yaml.safe_load or Loader=yaml.SafeLoader)"})
     elif unpacks_unchecked_tar(node):
-        hits.append({"kind": "archive", "line": line, "column": col, "detail": func.attr + "()"})
+        hits.append({"kind": "archive", "line": line, "column": col, "detail": func.attr + "()", "inspected": looks_at_entries_somehow(node)})
     elif isinstance(func, ast.Attribute) and func.attr in ("load", "load_all") and node.args and is_unsafe_parser(func.value):
         hits.append({"kind": "eval", "line": line, "column": col, "detail": f"{func.attr}() of a YAML parser made with typ=unsafe (use typ=safe)"})
     # Bare builtin open() with dynamic path (never opener.open() or urllib)

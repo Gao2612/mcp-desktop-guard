@@ -150,7 +150,7 @@ export const mcpRules: AuditRule[] = [
               snippet: (ctx.lines[h.line - 1] ?? "").trim().slice(0, 180),
               message:
                 h.kind === "archive"
-                  ? `Unpacks a tar archive with \`${h.detail}\` without a filter or a check of its entries; before Python 3.14, an entry named \`../../x\` or a link can then write outside the folder. Pass \`filter="data"\`.`
+                  ? `Unpacks a tar archive with \`${h.detail}\` without a filter${h.inspected ? ". The code looks at the entries, but whether that covers links as well as names is not visible here;" : " or a check of its entries;"} before Python 3.14, an entry named \`../../x\` or a link can then write outside the folder. Pass \`filter="data"\`.`
                   : "Python AST detected bare open() with dynamic path and no visible root boundary check (`is_relative_to` / `commonpath`).",
               remediation: this.remediation
             }));

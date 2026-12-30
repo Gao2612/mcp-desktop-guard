@@ -4,20 +4,22 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { scanDirectory } from "../src/scanner.js";
+import type { Finding } from "../src/types.js";
 
-/** Rules that report a line on which an archive is unpacked. */
-function found(body: string): string[] {
+/** What is reported on lines on which an archive is unpacked. */
+function findings(body: string): Finding[] {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mdg-tar-"));
   try {
     const source = `import contextlib, hashlib, os, sys, tarfile, zipfile\nfrom pathlib import Path\n${body}\n`;
     fs.writeFileSync(path.join(dir, "a.py"), source, "utf8");
     return scanDirectory({ targetDir: dir, ruleIds: ["MCP-002", "MCP-005"] }).findings
-      .filter((finding) => /\bextract(?:all)?\(/.test(finding.snippet ?? ""))
-      .map((finding) => `${finding.ruleId}:${finding.severity}`);
+      .filter((finding) => /\bextract(?:all)?\(/.test(finding.snippet ?? ""));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
+
+const found = (body: string) => findings(body).map((finding) => `${finding.ruleId}:${finding.severity}`);
 
 /** Each unpacks a tar archive once and leaves it to the archive where the files go. */
 const TRUSTS_THE_ARCHIVE = [
@@ -96,4 +98,14 @@ test("MCP-002 reports a tar archive that decides itself where its files go", () 
 
 test("MCP-002 stays silent when a filter, a check or the source keeps the files in place", () => {
   for (const body of KEEPS_FILES_IN) assert.deepEqual(found(body), [], body);
+});
+
+test("MCP-002 does not claim that nothing is checked when a method looks at the entries", () => {
+  const message = (check: string) =>
+    findings(`class Files:\n    def get(self, p, d):\n        with tarfile.open(p) as t:\n            for m in t.getmembers():\n                ${check}\n            t.extractall(d)`)[0]?.message ?? "";
+  for (const check of ["self._validate_path(m.name, d)", "if not Files.is_safe(m, d):\n                    raise ValueError(m.name)", "name = m.name\n                paths.check_inside(name)"]) {
+    assert.match(message(check), /looks at the entries.*link/, check);
+    assert.doesNotMatch(message(check), /or a check of its entries/, check);
+  }
+  for (const check of ["print(m.name)", "self.log.info(m.name)", "self._validate_path(d)"]) assert.match(message(check), /or a check of its entries/, check);
 });
