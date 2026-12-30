@@ -93,3 +93,52 @@ test("MCP-010 reads the same difference in Python", () => {
   for (const check of ["conn.mode == State.CLOSED", "state == None", 'state == ""', 'request.args.get("state") == None']) assert.ok(reported(check), check);
   for (const check of ['state != session["nonce"]', 'session["nonce"] != state', 'request.args.get("state") != session["nonce"]', 'session["state"] != returned']) assert.ok(!reported(check), check);
 });
+
+function countIn(source: string): number {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mdg-state-"));
+  try {
+    fs.writeFileSync(path.join(dir, "callback.py"), source, "utf8");
+    return scanDirectory({ targetDir: dir, ruleIds: ["MCP-010"] }).findings.length;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** A callback in Python that reads `code` and exchanges it, with `check` in between. */
+const inPython = (check: string, names = 'state = request.query_params.get("state")') =>
+  countIn([
+    "class Proxy:",
+    "    async def callback(self, request):",
+    '        code = request.query_params.get("code")',
+    `        ${names}`,
+    ...check.split("\n").map((line) => `        ${line}`),
+    '        return await self.http.post(self.token_endpoint, data={"grant_type": "authorization_code", "code": code})'
+  ].join("\n"));
+
+test("MCP-010 knows a Python callback that looks the state up and turns away what is not there", () => {
+  for (const check of [
+    'login = await self.logins.get(key=state) if state else None\nif not state or not login:\n    return HTMLResponse("Expired", status_code=400)',
+    "login = self.logins.pop(state, None)\nif login is None:\n    raise HTTPException(400)",
+    "login = await self.store.consume(state)\nif not login:\n    log.error('unknown login')\n    return error()",
+    "if state not in self.logins:\n    raise HTTPException(400)\nlogin = self.logins[state]"
+  ])
+    assert.equal(inPython(check), 0, check);
+  assert.equal(inPython("login = self.logins.pop(request.args.get('state'), None)\nif not login:\n    abort_login()\n    return None", "pass"), 0);
+  assert.equal(inPython("login = self.logins.pop(txn, None)\nif not login:\n    return error()", 'txn = request.query_params["state"]'), 0);
+});
+
+test("MCP-010 still reports a Python callback that only reads, requires or logs the state", () => {
+  for (const check of [
+    "pass",
+    "if not state:\n    return error()",
+    "log.info('login %s', state)",
+    "login = self.logins.get(state)",
+    "login = self.logins.get(state)\nif not login:\n    log.warning('unknown login')",
+    "login = self.logins.get(state)\nif login:\n    return error()",
+    "login = self.logins.get(state)\nif not login and self.strict:\n    return error()",
+    "login = self.logins.get(self.user)\nif not login:\n    return error()",
+    "text = state.replace('-', '')\nif not text:\n    return error()",
+    "if state in self.blocked:\n    return error()"
+  ])
+    assert.equal(inPython(check), 1, check);
+});

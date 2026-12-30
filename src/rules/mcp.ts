@@ -693,7 +693,7 @@ export const mcpRules: AuditRule[] = [
         /\b(?:expectedState|storedState|verifyState|validateState|session\.state|oauthState|stateMismatch)\b/i.test(ctx.content) ||
         (ctx.ast && parsedCleanly(ctx.ast) ? comparesState(ctx.ast) : comparesStateInText(ctx.content));
       const missingStateFindings =
-        readsAuthCode && exchangesToken && !checksState && !(ctx.ast && looksUpState(ctx.ast))
+        readsAuthCode && exchangesToken && !checksState && !(ctx.ast && looksUpState(ctx.ast)) && !ctx.pythonAstHits?.some((hit) => hit.kind === "state-lookup")
           ? collectLineMatches(
               ctx,
               this,
