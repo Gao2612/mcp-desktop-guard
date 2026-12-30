@@ -1,6 +1,11 @@
 import { splitCommand, startedProgram } from "./commandLine.js";
 
 const INSPECTOR = /(?<![\w-])--inspect(?:-brk|-wait|-port)?(?:=(\S*))?(?=\s|$)/g;
+// Chromium's DevTools Protocol has no authentication: binding it to every
+// interface hands full browser control to anyone who can reach the port,
+// while a loopback bind (the default) does not.
+const CDP_ALL_INTERFACES =
+  /(?<![\w-])--remote-debugging-address(?:=|\s+)(?:0\.0\.0\.0|\[?::\]?)(?=[\s"'`]|$)/;
 const ELECTRON = /^electron(?:-forge|-vite|-nightly|mon)?$/;
 
 /**
@@ -13,6 +18,8 @@ export function findExposedInspector(script: string): { flag: string; isPublic: 
   const commands = splitCommand(script).flatMap((part) => part.split(/\\?["'`]/));
   let found: { flag: string; isPublic: boolean } | undefined;
   for (const command of commands) {
+    const cdp = CDP_ALL_INTERFACES.exec(command);
+    if (cdp) return { flag: cdp[0], isPublic: true };
     const startsElectron = ELECTRON.test(startedProgram(command.trim()).program);
     for (const [flag, address] of command.matchAll(INSPECTOR)) {
       if (listensPublicly(address ?? "")) return { flag, isPublic: true };
