@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { inspectPythonFiles } from "../src/pythonAst.js";
 import { scanDirectory } from "../src/scanner.js";
 
 /** One Python process reads many files. What one of them does to it must not change what is found in the others. */
@@ -61,7 +62,6 @@ test("a file that Python cannot parse, follow or finish leaves the others as the
     "c.py": `# c\n${SHELL}`,
     "d-deep.py": `import subprocess\nc0 = input()\n${chain}\nsubprocess.run(c6000, shell=True)\n`,
     "e.py": `# \u2603\n${SHELL}`,
-    "f-long.py": `${"x = [1, (2, 3)]\n".repeat(120_000)}${SHELL}`,
     "g.py": `import base64\nexec(base64.b64decode(BLOB))\n`,
     "h-nested.py": `x = ${"(".repeat(5000)}1${")".repeat(5000)}\n${SHELL}`,
     "i-nul.py": `x = "\0"\n${SHELL}`,
@@ -71,7 +71,14 @@ test("a file that Python cannot parse, follow or finish leaves the others as the
   const apart = Object.entries(files).map(([name, content]) => scan({ [name]: content }));
   assert.deepEqual(together.findings, apart.flatMap(({ findings }) => findings).sort());
   assert.deepEqual(together.skipped, apart.flatMap(({ skipped }) => skipped).sort());
-  assert.deepEqual(together.skipped.slice(0, 2), ["d-deep.py too-complex", "f-long.py too-complex"]);
+  assert.deepEqual(together.skipped.slice(0, 1), ["d-deep.py too-complex"]);
+});
+
+test("a file that takes too long is given up, and reading goes on with the next one", () => {
+  // Takes seconds even on a fast machine; the limit here is far below that, and far above what the others need on a slow one.
+  const long = `${"x = f(1, (2, 3))\n".repeat(100_000)}${SHELL}`;
+  const results = inspectPythonFiles([SHELL, long, `# c\n${SHELL}`, long, SHELL], 0.5);
+  assert.deepEqual(results?.map((result) => (Array.isArray(result) ? result.length : result)), [1, "not-followed", 1, "not-followed", 1]);
 });
 
 test("names from one file mean nothing in the next", () => {

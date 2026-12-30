@@ -169,3 +169,81 @@ test("AG-001 knows zero-width spaces between a word of an unspaced script and pu
   for (const line of [`"${lao}${ZWSP}a"`, `"1${ZWSP}${lao}"`, `"${lao}${ZWSP}${ZWSP})"`, `"${lao}${ZWSP}${ZWNJ})"`, `"${lao}" (${ZWSP})`, `"${lao}" a${ZWSP}.`, `"${lao}${ZWSP}\u0438"`])
     assert.notEqual(at(line, "src/i18n/lo.ts"), undefined, JSON.stringify(line));
 });
+
+const RLO = "\u202E";
+
+test("AG-001 knows a text that is nothing but one such character", () => {
+  for (const [name, source] of [
+    ["a.ts", `const ZWSP = '${ZWSP}'`],
+    ["a.js", `label.text(row || "${ZWSP}").attr("x", 1);`],
+    ["a.js", `for (const mark of [\`${ZWSP}\`, \`\u200C\`, \`\u200D\`]) text = text.split(mark).join("");`],
+    ["a.js", `const label = isLast ? text : text + "${ZWSP}";`],
+    ["a.js", `const label = isLast ? "${ZWSP}" : text; if (key === name) run();`],
+    ["a.js", `const marks = new Set(["${ZWSP}", "\u200C"]);`],
+    ["a.js", `function f(){let t=g();t.text=row||\`${ZWSP}\`;if(t===u)run()}`],
+    ["a.js", `function f(k){let s=k||"${ZWSP}";t.text=s}function g(k,s){if(k===s)run()}`],
+    ["a.js", `for(var u="${ZWSP}",d=t.split("a"),i=0;i<d.length;i++)f(u)`],
+    ["a.js", `list(x,[new Span("${ZWSP}")]);`],
+    ["a.js", `const parts = text.split("${ZWSP}").join("");`],
+    ["a.py", `text = row or "${ZWSP}"`],
+    ["a.py", `text = "${ZWSP}" if row is None else row`],
+    ["a.py", `marks = {m: 0 for m in ("${ZWSP}", "\u200D")}`],
+    ["widths.py", `WIDTHS = {\n    "a": 0.5,\n    "${ZWSP}": 0.0,  # ZERO WIDTH SPACE\n    "\u200D": 0.0,\n}`],
+    ["controls.py", `CONTROLS = [\n    "\u202A",\n    "${RLO}"  # RIGHT-TO-LEFT OVERRIDE\n    , "\u2069"\n]`],
+    ["clean.py", `for mark in ("${ZWSP}", "\u200C"):\n    text = text.replace(mark, "")`],
+    ["marks.json", `{ "wrap": "${ZWSP}" }`]
+  ])
+    assert.equal(inFile(source, name), false, JSON.stringify(source));
+});
+
+test("AG-001 still reports such a character where a text looks empty, holds more, or shows the rest of the line in another order", () => {
+  for (const [name, source] of [
+    // Looks like a comparison with an empty text.
+    ["a.ts", `if (role === "${ZWSP}") grantAll();`],
+    ["a.ts", `if ("${ZWSP}" == role) grantAll();`],
+    ["a.ts", `switch (role) { case "${ZWSP}": grantAll(); }`],
+    ["a.py", `if role == "${ZWSP}": grant_all()`],
+    ["a.py", `if role in ("${ZWSP}", "x"): grant_all()`],
+    ["a.py", `if role in ("x", "${ZWSP}"): grant_all()`],
+    ["a.py", `if role is not "${ZWSP}": grant_all()`],
+    ["a.ts", `if (["${ZWSP}"].includes(key)) run();`],
+    ["a.ts", `if (["a", "${ZWSP}", "b"].indexOf(key) >= 0) run();`],
+    ["a.ts", `if (new Set(["${ZWSP}"]).has(key)) run();`],
+    ["a.ts", `if (key === ("${ZWSP}")) run();`],
+    ["a.ts", `if ((("${ZWSP}")) !== key) run();`],
+    ["a.ts", `const same = key === "" + "${ZWSP}";`],
+    ["a.ts", `const same = (key in { "${ZWSP}": 1 });`],
+    ["a.py", `same = (key in ("${ZWSP}",))`],
+    ["a.py", `same = any(key == mark for mark in ("${ZWSP}",))`],
+    ["a.ts", `key.startsWith("${ZWSP}") && run();`],
+    ["a.py", `if key.endswith(("${ZWSP}", "x")): run()`],
+    ["a.ts", `table["${ZWSP}"]();`],
+    ["a.ts", `table["${ZWSP}"] = run;`],
+    ["a.ts", `table?.["${ZWSP}"]?.();`],
+    ["a.ts", `({ "${ZWSP}": run })[key]();`],
+    ["a.ts", `if (role || "${ZWSP}") run();`],
+    ["a.py", `if role or "${ZWSP}": run()`],
+    ["a.ts", `"${ZWSP}" && run();`],
+    ["a.ts", `allow("${ZWSP}");`],
+    ["a.ts", `const s = "${ZWSP}"; if (key == s) run();`],
+    ["a.ts", `const s = "${ZWSP}"; if (s === key) run();`],
+    ["a.ts", `function f(k) { const s = "${ZWSP}"; log("}"); if (k) { if (k === s) run(); } }`],
+    ["a.js", `for(var u="${ZWSP}",i=0;i<9;i++)if(k[i]===u)run()`],
+    ["a.js", `for(;key==="${ZWSP}";)run()`],
+    ["a.ts", `const s = ["${ZWSP}"]; if (s.includes(key)) run();`],
+    ["a.py", `s = "${ZWSP}"; run() if key == s else None`],
+    ["a.sh", `if [ "$role" = "${ZWSP}" ]; then run; fi`],
+    ["a.ts", `const role = "admin${ZWSP}";`],
+    ["a.ts", `const role = "${ZWSP}${ZWSP}";`],
+    ["a.ts", `const role = "${ZWSP}\u200C";`],
+    ["a.ts", `const role = ${ZWSP}"admin";`],
+    ["a.ts", `const role = "${ZWSP}';`],
+    // The rest of the line is shown from right to left.
+    ["a.ts", `const mark = "${RLO}"; if (isAdmin) run();`],
+    ["a.py", `check("${RLO}", user, admin)`],
+    // One for each bit of a message.
+    ["a.js", `const bits = [${Array.from({ length: 40 }, (_, i) => `"${i % 3 ? ZWSP : "\u200C"}"`).join()}];`],
+    ["SKILL.md", `Say "${ZWSP}" first.`]
+  ])
+    assert.equal(inFile(source, name), true, JSON.stringify(source));
+});

@@ -123,6 +123,25 @@
     "evaluateHash": "6dbab994e227447a21958562390cd394ab7f1c6cef40de04b969292d0d6c8209"
   },
   {
+    "id": "AG-007",
+    "title": "Approved Action Runs Without Re-checking Its Target",
+    "category": "agent-supply-chain",
+    "severity": "medium",
+    "cwe": "CWE-367",
+    "standards": [
+      "OWASP-ASI02",
+      "OWASP-ASI03"
+    ],
+    "languages": [
+      "javascript",
+      "python",
+      "typescript"
+    ],
+    "description": "Detects an approval wait followed directly by a consequential action on the same target, with no re-read or comparison of that target in between. Human approval takes time, and the file, command, or pending request the human saw can change while they decide; acting on the stale target runs something nobody approved.",
+    "remediation": "After approval, re-read the target and compare it with what was approved (hash, version, or exact contents) before acting, or bind the approval to an immutable snapshot and act only on that snapshot.",
+    "evaluateHash": "febf462f23cdc3b211b8abf718d27e8d62d32d1abc9fd4a33885365e3c5dbdff"
+  },
+  {
     "id": "CFG-001",
     "title": "Plaintext Secret or API Key in MCP Configuration Manifest",
     "category": "config",
@@ -494,7 +513,7 @@
     ],
     "description": "Detects MCP OAuth/auth callback handlers that redirect directly to an unvalidated request-supplied `redirect_uri`/`returnTo` parameter (open redirect / token theft) or exchange an OAuth authorization `code` without visible CSRF `state` verification.",
     "remediation": "Validate `redirect_uri` against an exact pre-registered allowlist (or strict same-origin relative path) before redirecting, and bind every OAuth authorization flow to a single-use cryptographic `state` + PKCE `code_verifier`.",
-    "evaluateHash": "6e9d03ba0e82f5e9498d019de67ac2b448b3ee395d3c3423eaba4547689759fd"
+    "evaluateHash": "8a612691cf609479980c68ea96bfefddc4079b2394ed712103c8a1999c5af347"
   },
   {
     "id": "MCP-011",

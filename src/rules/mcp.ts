@@ -699,7 +699,7 @@ export const mcpRules: AuditRule[] = [
               this,
               /(?:req\.query\.code\b|c\.req\.query\s*\(\s*["']code["']\s*\)|searchParams\.get\s*\(\s*["']code["']\s*\)|request\.(?:args|query_params)\.get\s*\(\s*["']code["']\s*\))/,
               "OAuth callback exchanges an authorization `code` without visible CSRF `state` verification."
-            )
+            ).filter(({ line }) => !ctx.pythonAstHits?.some((hit) => hit.kind === "state-lookup" && hit.line === line))
           : [];
 
       return [...openRedirectFindings, ...missingStateFindings];

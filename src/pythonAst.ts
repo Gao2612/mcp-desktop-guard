@@ -2,10 +2,11 @@ import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import path from "node:path";
 import { PY_ARCHIVES } from "./pythonArchives.js";
 import { PY_SHELLS } from "./pythonShells.js";
+import { PY_STATE } from "./pythonState.js";
 import { PY_STORED_CODE } from "./pythonStoredCode.js";
 
 export interface PythonAstHit {
-  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "unpack" | "own" | "start" | "checked" | "tool" | "approval-flag" | "approval-argument" | "archive";
+  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "unpack" | "own" | "start" | "checked" | "tool" | "approval-flag" | "approval-argument" | "archive" | "state-lookup";
   line: number;
   column: number;
   detail: string;
@@ -51,6 +52,7 @@ gc.disable()
 gc.freeze()
 warnings.simplefilter("ignore")
 analysis = compile(given.read(int(given.readline())), "analysis", "exec")
+seconds = float(given.read(int(given.readline())))
 files = []
 while True:
     size = given.readline()
@@ -62,7 +64,7 @@ answered = 0
 # What is written so far fits the buffer of the caller; the rest is asked for again.
 while files and answered < ${8 * 1024 * 1024}:
     # This clock has a thread of its own, so nothing that a file makes Python do can hold it up.
-    faulthandler.dump_traceback_later(4, exit=True)
+    faulthandler.dump_traceback_later(seconds, exit=True)
     try:
         try:
             # Each file gets names of its own.
@@ -756,7 +758,9 @@ def in_private_folder(value):
 
 ${PY_STORED_CODE}
 ${PY_ARCHIVES}
+${PY_STATE}
 hits = stored_steps() + approvals
+hits += [{"kind": "state-lookup", "line": read.end_lineno, "column": read.col_offset + 1, "detail": ""} for read in checked_codes()]
 for node in nodes_of(ast.Call):
     line = getattr(node, "lineno", 1)
     col = getattr(node, "col_offset", 0) + 1
@@ -837,7 +841,7 @@ function runPython(bin: string, script: string, input: string | Buffer, timeout:
 function getPythonBin(): string | null {
   if (detectedPythonBin !== undefined) return detectedPythonBin;
   for (const candidate of ["python3", "python"]) {
-    const res = runPython(candidate, "import ast, faulthandler, json", "", 4000);
+    const res = runPython(candidate, "import ast, faulthandler, json", "", 20_000);
     if (res.status === 0) {
       detectedPythonBin = candidate;
       return candidate;
@@ -866,7 +870,7 @@ function hitsIn(answer: string, content: string): PythonAstResult {
  * Returns `undefined` if there is no Python. For a file without hits of its own, callers fall back
  * to text heuristics instead of taking a file nobody could read for a clean one.
  */
-export function inspectPythonFiles(contents: readonly string[]): PythonAstResult[] | undefined {
+export function inspectPythonFiles(contents: readonly string[], secondsPerFile = 4): PythonAstResult[] | undefined {
   const bin = getPythonBin();
   if (!bin) return undefined;
   const block = (text: string): Buffer[] => {
@@ -876,9 +880,9 @@ export function inspectPythonFiles(contents: readonly string[]): PythonAstResult
   const results: PythonAstResult[] = [];
   while (results.length < contents.length) {
     const rest = contents.slice(results.length);
-    const input = Buffer.concat([PY_READER, PY_ANALYSIS, ...rest].flatMap(block));
+    const input = Buffer.concat([PY_READER, PY_ANALYSIS, String(secondsPerFile), ...rest].flatMap(block));
     // Python itself stops at a file that takes too long. This limit is for a Python that does not.
-    const res = runPython(bin, PY_LOADER, input, 10_000 + rest.length * 5000);
+    const res = runPython(bin, PY_LOADER, input, 10_000 + rest.length * (secondsPerFile + 1) * 1000);
     const answers = (res.stdout ?? "").split("\n").slice(0, -1);
     try {
       for (const answer of answers) results.push(hitsIn(answer, contents[results.length]));

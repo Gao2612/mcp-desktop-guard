@@ -1,3 +1,5 @@
+import { isWrittenDown } from "./invisibleText.js";
+
 /**
  * Invisible characters that text can hide instructions in: zero-width
  * characters, bidirectional overrides (Trojan Source) and the Unicode tag
@@ -88,7 +90,7 @@ export function findHiddenCharacter(line: string, relativePath: string, allowStr
   if (matches.length === 0) return undefined;
   const isolated = isolatedValues(line, relativePath);
   for (const { index } of matches) {
-    if (isolated.has(index) || isSpelling(line, index, relativePath) || isInPattern(line, index, matches.length) || (allowStrays && isStray(line, index))) continue;
+    if (isolated.has(index) || isSpelling(line, index, relativePath) || isInPattern(line, index, matches.length) || isWholeText(line, index, relativePath, matches.length) || (allowStrays && isStray(line, index))) continue;
     return { index, codePoint: line.codePointAt(index)! };
   }
   return undefined;
@@ -124,6 +126,21 @@ function isSparse(line: string, index: number): boolean {
   const word = [...(before + after)];
   const joiners = word.filter((char) => char === ZWJ || char === ZWNJ).length;
   return joiners * 2 <= word.length - joiners;
+}
+
+const TEXT_QUOTE = /["'`]/;
+const ZERO_WIDTH = /^[\u200B-\u200D]$/;
+
+/**
+ * The only character of a text in quotes, as in a table of such characters or
+ * `row || "\u200B"`: there is nothing next to it that it could hide or split.
+ */
+function isWholeText(line: string, index: number, relativePath: string, count: number): boolean {
+  const quote = line[index - 1] ?? "";
+  if (count > MAX_IN_PATTERN || !TEXT_QUOTE.test(quote) || line[index + 1] !== quote || line[index - 2] === "\\") return false;
+  // The others change the order in which the rest of the line is shown, so nothing but a comment may follow.
+  if (!ZERO_WIDTH.test(line[index]) && !/^[\s,;:)\]}]*(?:(?:#|\/\/).*)?$/.test(line.slice(index + 2))) return false;
+  return isWrittenDown(line, index, relativePath);
 }
 
 /** Written into a pattern that finds, strips or inserts such characters, in plain view. */
