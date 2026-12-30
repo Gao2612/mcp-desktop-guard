@@ -4,7 +4,7 @@ import { parseJsTsAst } from "./ast.js";
 import { runCrossFileTaintAnalysis } from "./crossFileTaint.js";
 import { discloseHiddenCode } from "./hiddenCode.js";
 import { mergeFormatCopies } from "./formatCopies.js";
-import { inspectPythonAst } from "./pythonAst.js";
+import { inspectPythonFiles, type PythonAstResult } from "./pythonAst.js";
 import { readSource, readStart, splitLines } from "./readSource.js";
 import { ALL_RULES } from "./rules/index.js";
 import {
@@ -276,6 +276,41 @@ export function recalculateSummary(totalFilesScanned: number, findings: Finding[
   };
 }
 
+/** How many Python files, and how much of them, one Python process gets to read. */
+const PYTHON_BATCH_FILES = 200;
+const PYTHON_BATCH_CHARS = 8 * 1024 * 1024;
+
+/**
+ * Reads the Python files of a scan ahead, many at a time, because starting Python takes longer than
+ * reading most files. Results are kept by content, so a file that changes meanwhile is read again.
+ */
+class PythonFiles {
+  private results = new Map<string, PythonAstResult>();
+  private next = 0;
+
+  constructor(private readonly files: readonly string[]) {}
+
+  hitsFor(content: string): PythonAstResult | undefined {
+    if (!this.results.has(content)) {
+      const batch = new Set([content]);
+      for (let size = content.length; this.next < this.files.length && batch.size < PYTHON_BATCH_FILES && size < PYTHON_BATCH_CHARS; this.next++) {
+        try {
+          if (fs.statSync(this.files[this.next]).size > MAX_FILE_BYTES) continue;
+          const ahead = readSource(this.files[this.next]);
+          batch.add(ahead);
+          size += ahead.length;
+        } catch {
+          // The scan itself comes to this file later and says so.
+        }
+      }
+      const contents = [...batch];
+      const results = inspectPythonFiles(contents);
+      this.results = new Map(results?.map((result, i) => [contents[i], result]));
+    }
+    return this.results.get(content);
+  }
+}
+
 export function scanDirectory(options: ScanOptions): ScanResult {
   const targetDir = path.resolve(options.targetDir);
   if (!fs.existsSync(targetDir)) {
@@ -316,6 +351,7 @@ export function scanDirectory(options: ScanOptions): ScanResult {
     if (!failures.has(file)) failures.set(file, error === undefined || error instanceof RangeError ? "too-complex" : "rule-failed");
   };
 
+  const pythonFiles = new PythonFiles(files.filter((file) => languageOf(file) === "python"));
   for (const filePath of files) {
     const language = languageOf(filePath);
     if (!language) continue;
@@ -344,7 +380,9 @@ export function scanDirectory(options: ScanOptions): ScanResult {
       const isScript = language === "javascript" || language === "typescript";
       const ast = isScript ? parseJsTsAst(filePath, content) : undefined;
       if (isScript && !ast) failed(relativePath);
-      const pythonAstHits = language === "python" ? inspectPythonAst(content, () => failed(relativePath)) : undefined;
+      const pythonResult = language === "python" ? pythonFiles.hitsFor(content) : undefined;
+      if (pythonResult === "not-followed") failed(relativePath);
+      const pythonAstHits = Array.isArray(pythonResult) ? pythonResult : undefined;
       ctx = { filePath, relativePath, language, content, lines: splitLines(content, language), ast, pythonAstHits };
     } catch (error) {
       failed(relativePath, error);

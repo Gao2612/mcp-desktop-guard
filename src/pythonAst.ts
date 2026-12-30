@@ -28,17 +28,58 @@ export interface PythonAstHit {
   address?: string;
 }
 
-/** Exit code for a file that this Python cannot parse, such as one for Python 2. */
-const NOT_THIS_PYTHON = 3;
+/**
+ * Loads the scripts below from standard input: with the files they read, they
+ * would be longer than the command line of Windows can be (32,767 characters).
+ */
+const PY_LOADER = "import sys; given = sys.stdin.buffer; exec(given.read(int(given.readline())))";
 
-const PY_AST_SCRIPT = `
-import ast, json, re, sys
+/**
+ * Reads files one after another and answers each with a line: its hits, `null` for one that this
+ * Python cannot parse, such as one for Python 2, or `false` for one that could not be followed to
+ * the end. A file that takes too long or brings Python down ends the process; the answers so far
+ * tell which one it was.
+ */
+const PY_READER = `
+import ast, faulthandler, json, sys, warnings
 
 sys.setrecursionlimit(5000)
-try:
-    tree = ast.parse(sys.stdin.buffer.read())
-except (SyntaxError, ValueError):
-    sys.exit(${NOT_THIS_PYTHON})
+warnings.simplefilter("ignore")
+analysis = compile(given.read(int(given.readline())), "analysis", "exec")
+files = []
+while True:
+    size = given.readline()
+    if not size:
+        break
+    files.append(given.read(int(size)))
+files.reverse()
+answered = 0
+# What is written so far fits the buffer of the caller; the rest is asked for again.
+while files and answered < ${8 * 1024 * 1024}:
+    # This clock has a thread of its own, so nothing that a file makes Python do can hold it up.
+    faulthandler.dump_traceback_later(4, exit=True)
+    try:
+        try:
+            # Each file gets names of its own.
+            names = {"__name__": "analysis", "tree": ast.parse(files.pop())}
+        except (SyntaxError, ValueError):
+            answer = "null"
+        else:
+            exec(analysis, names)
+            answer = json.dumps(names["hits"])
+    except Exception:
+        answer = "false"
+    names = None
+    faulthandler.cancel_dump_traceback_later()
+    if len(answer) > ${8 * 1024 * 1024}:
+        answer = "false"
+    answered += len(answer)
+    print(answer, flush=True)
+`;
+
+/** Finds the hits in the syntax tree of one file, \`tree\`, and leaves them in \`hits\`. */
+const PY_ANALYSIS = `
+import ast, json, re, sys
 
 DECODERS = {
     "b64decode", "urlsafe_b64decode", "standard_b64decode", "b32decode", "b16decode", "b85decode", "a85decode",
@@ -760,7 +801,6 @@ for node in nodes:
     elif name in ("socket:connection.send", "socket:connection.sendall") and node.args:
         if "*" in environment_in(node.args[0]):
             hits.append({"kind": "leak", "line": line, "column": col, "detail": "socket.send()", "variables": ["*"], "address": ""})
-print(json.dumps(hits))
 `;
 
 let detectedPythonBin: string | null | undefined;
@@ -770,20 +810,21 @@ let detectedPythonBin: string | null | undefined;
  * variables out of it: the current directory is often the code being audited,
  * and `import ast` must never pick up a file from there.
  */
-function runPython(bin: string, script: string, input: string): SpawnSyncReturns<string> {
+function runPython(bin: string, script: string, input: string | Buffer, timeout: number): SpawnSyncReturns<string> {
   return spawnSync(bin, ["-I", "-c", script], {
     input,
     cwd: path.dirname(process.execPath),
     encoding: "utf8",
-    timeout: 4000,
-    maxBuffer: 8 * 1024 * 1024
+    stdio: ["pipe", "pipe", "ignore"],
+    timeout,
+    maxBuffer: 20 * 1024 * 1024
   });
 }
 
 function getPythonBin(): string | null {
   if (detectedPythonBin !== undefined) return detectedPythonBin;
   for (const candidate of ["python3", "python"]) {
-    const res = runPython(candidate, "import ast, json", "");
+    const res = runPython(candidate, "import ast, faulthandler, json", "", 4000);
     if (res.status === 0) {
       detectedPythonBin = candidate;
       return candidate;
@@ -793,30 +834,47 @@ function getPythonBin(): string | null {
   return null;
 }
 
+/** What Python made of a file: its hits, or why there are none. */
+export type PythonAstResult = PythonAstHit[] | "not-parsed" | "not-followed";
+
+function hitsIn(answer: string, content: string): PythonAstResult {
+  const parsed = JSON.parse(answer) as PythonAstHit[] | null | false;
+  if (!Array.isArray(parsed)) return parsed === null ? "not-parsed" : "not-followed";
+  // Python counts columns in UTF-8 bytes; everything else here counts characters.
+  const lines = parsed.length > 0 ? content.split(/\r?\n/) : [];
+  return parsed.map((hit) => ({
+    ...hit,
+    column: Buffer.from(lines[hit.line - 1] ?? "", "utf8").subarray(0, hit.column - 1).toString("utf8").length + 1
+  }));
+}
+
 /**
- * Parses Python source via Python's built-in `ast` module when available.
- * Returns `undefined` if Python is unavailable or cannot parse the file, so callers fall back to
- * text heuristics instead of taking a file nobody could read for a clean one. `onError` hears of
- * files that parse and still could not be followed to the end.
+ * Parses Python files with Python's own `ast` module, all in one process where nothing goes wrong.
+ * Returns `undefined` if there is no Python. For a file without hits of its own, callers fall back
+ * to text heuristics instead of taking a file nobody could read for a clean one.
  */
-export function inspectPythonAst(content: string, onError?: () => void): PythonAstHit[] | undefined {
-  const py = getPythonBin();
-  if (!py) return undefined;
-  const res = runPython(py, PY_AST_SCRIPT, content);
-  if (res.status !== 0 || !res.stdout) {
-    if (res.status !== NOT_THIS_PYTHON) onError?.();
-    return undefined;
+export function inspectPythonFiles(contents: readonly string[]): PythonAstResult[] | undefined {
+  const bin = getPythonBin();
+  if (!bin) return undefined;
+  const block = (text: string): Buffer[] => {
+    const bytes = Buffer.from(text, "utf8");
+    return [Buffer.from(`${bytes.length}\n`), bytes];
+  };
+  const results: PythonAstResult[] = [];
+  while (results.length < contents.length) {
+    const rest = contents.slice(results.length);
+    const input = Buffer.concat([PY_READER, PY_ANALYSIS, ...rest].flatMap(block));
+    // Python itself stops at a file that takes too long. This limit is for a Python that does not.
+    const res = runPython(bin, PY_LOADER, input, 10_000 + rest.length * 5000);
+    const answers = (res.stdout ?? "").split("\n").slice(0, -1);
+    try {
+      for (const answer of answers) results.push(hitsIn(answer, contents[results.length]));
+    } catch {
+      results.push("not-followed");
+      continue;
+    }
+    // The first file without an answer is the one that ended the process.
+    if (results.length < contents.length && (res.status !== 0 || answers.length === 0)) results.push("not-followed");
   }
-  try {
-    const parsed = JSON.parse(res.stdout) as PythonAstHit[];
-    if (!Array.isArray(parsed)) return undefined;
-    // Python counts columns in UTF-8 bytes; everything else here counts characters.
-    const lines = content.split(/\r?\n/);
-    return parsed.map((hit) => ({
-      ...hit,
-      column: Buffer.from(lines[hit.line - 1] ?? "", "utf8").subarray(0, hit.column - 1).toString("utf8").length + 1
-    }));
-  } catch {
-    return undefined;
-  }
+  return results;
 }
