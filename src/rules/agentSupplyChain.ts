@@ -255,6 +255,22 @@ export const agentSupplyChainRules: AuditRule[] = [
     evaluate(ctx) {
       return approvalBypassFindings(ctx, this);
     }
+  },
+  {
+    id: "AG-007",
+    title: "Approved Action Runs Without Re-checking Its Target",
+    category: "agent-supply-chain",
+    severity: "medium",
+    cwe: "CWE-367",
+    standards: ["OWASP-ASI02", "OWASP-ASI03"],
+    languages: ["javascript", "typescript", "python"],
+    description:
+      "Detects an approval wait followed directly by a consequential action on the same target, with no re-read or comparison of that target in between. Human approval takes time, and the file, command, or pending request the human saw can change while they decide; acting on the stale target runs something nobody approved.",
+    remediation:
+      "After approval, re-read the target and compare it with what was approved (hash, version, or exact contents) before acting, or bind the approval to an immutable snapshot and act only on that snapshot.",
+    evaluate(ctx) {
+      return staleApprovalFindings(ctx, this);
+    }
   }
 ];
 
@@ -300,6 +316,54 @@ function approvalBypassFindings(ctx: FileContext, rule: Omit<AuditRule, "evaluat
     });
   }
   return [...messages].sort(([a], [b]) => a - b).map(([line, message]) => commandFinding(ctx, rule, line, message));
+}
+
+const APPROVAL_WAIT =
+  /\b(?:requestApproval|askForApproval|waitForApproval|getUserApproval|requestConfirmation|confirmAction|approveAction|promptForApproval|request_approval|ask_for_approval|wait_for_approval|get_user_approval|request_confirmation|confirm_action|approve_action|prompt_for_approval)\s*\(([^)]*)\)/;
+const CONSEQUENTIAL_ACT =
+  /\b(?:execSync|execFileSync|execFile|exec|spawnSync|spawn|writeFileSync|writeFile|appendFileSync|appendFile|unlinkSync|unlink|rmSync|rm|renameSync|rename|eval|executeAction|executePending|executeCommand|execute|runAction|runPending|runCommand)\s*\(|\b(?:subprocess\.(?:run|Popen|call)|os\.(?:system|remove|unlink|rename)|shutil\.(?:rmtree|move))\s*\(/;
+const TARGET_RECHECK =
+  /\b(?:(?:recheck|revalidate|reverify|verify|validate|hash|digest|checksum|compare|matches|refresh|reload)\w*|statSync|lstatSync|stat|lstat|readFileSync|readFile|readCurrent|read_current|getCurrent|get_current|currentState|current_state)\s*\(/i;
+const NOT_A_TARGET = /^(?:true|false|null|undefined|None|True|False)$/;
+
+/**
+ * AG-007: approval, then straight to the act. The human approved the target
+ * as it was when they were asked; while they decide, the file, command, or
+ * pending request can be swapped by the model or another process. The safe
+ * shape re-reads the target after the wait and compares it with what was
+ * approved before anything consequential runs.
+ */
+function staleApprovalFindings(ctx: FileContext, rule: Omit<AuditRule, "evaluate">): Finding[] {
+  const actLines = new Set<number>();
+  ctx.lines.forEach((line, i) => {
+    if (isCommentLine(line, ctx.language)) return;
+    const wait = APPROVAL_WAIT.exec(line);
+    if (!wait) return;
+    // The approval has to gate what follows: awaited, tested, or assigned.
+    if (!/\bawait\b/.test(line) && !/^\s*(?:if|elif)\b/.test(line) && !line.includes("=")) return;
+    const targets = (wait[1].match(/[A-Za-z_$][\w$]*/g) ?? []).filter((name) => !NOT_A_TARGET.test(name));
+    if (targets.length === 0) return;
+    const mentionsTarget = (text: string) => targets.some((name) => new RegExp(`\\b${name}\\b`).test(text));
+    for (let j = i; j < Math.min(ctx.lines.length, i + 13); j++) {
+      const candidate = ctx.lines[j];
+      if (j > i && (TARGET_RECHECK.test(candidate) || (mentionsTarget(candidate) && /(?:hash|version|digest|checksum)/i.test(candidate) && /(?:===|!==|==|!=)/.test(candidate)))) return;
+      const act = CONSEQUENTIAL_ACT.exec(candidate);
+      if (act && mentionsTarget(candidate.slice(act.index))) {
+        actLines.add(j);
+        return;
+      }
+    }
+  });
+  return [...actLines]
+    .sort((a, b) => a - b)
+    .map((line) =>
+      commandFinding(
+        ctx,
+        rule,
+        line,
+        "Approval is followed directly by an action on the same target, with no re-read or comparison in between; the target can change while the human decides, so what runs may not be what was approved."
+      )
+    );
 }
 
 /** Lines of a configuration file that AG-003 reports. */

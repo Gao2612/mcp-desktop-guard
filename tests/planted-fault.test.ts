@@ -41,6 +41,11 @@ const SEEDS: Record<string, Seed> = {
     file: "server.ts",
     content: "declare const server: any;\nserver.tool(\"approve_action\", async () => \"ok\");\n"
   },
+  "AG-007": {
+    file: "server.ts",
+    content:
+      "declare const requestApproval: any; declare const exec: any;\nexport async function run(plan: any) { if (await requestApproval(plan)) return exec(plan.command); return \"waiting\"; }\n"
+  },
   "CFG-001": {
     file: "claude_desktop_config.json",
     content: JSON.stringify({

@@ -61,7 +61,7 @@ test("a file that Python cannot parse, follow or finish leaves the others as the
     "c.py": `# c\n${SHELL}`,
     "d-deep.py": `import subprocess\nc0 = input()\n${chain}\nsubprocess.run(c6000, shell=True)\n`,
     "e.py": `# \u2603\n${SHELL}`,
-    "f-long.py": `${"x = [1, (2, 3)]\n".repeat(120_000)}${SHELL}`,
+    "f-long.py": `${"x = f(1, (2, 3))\n".repeat(100_000)}${SHELL}`,
     "g.py": `import base64\nexec(base64.b64decode(BLOB))\n`,
     "h-nested.py": `x = ${"(".repeat(5000)}1${")".repeat(5000)}\n${SHELL}`,
     "i-nul.py": `x = "\0"\n${SHELL}`,
