@@ -5,7 +5,7 @@
  */
 export const PY_STORED_CODE = String.raw`
 class_of, updates, function_bodies, returns = {}, {}, {}, {}
-for node in nodes:
+for node in nodes_of(ast.ClassDef, ast.Call, ast.FunctionDef, ast.AsyncFunctionDef, ast.Return, ast.Yield):
     if isinstance(node, ast.ClassDef):
         for sub in ast.walk(node):
             class_of[id(sub)] = node.name
@@ -235,9 +235,9 @@ def hashed_in(condition):
 def checked_things(working):
     """Files, and calls that data came through, whose hash or signature decides whether the code goes on."""
     files, calls = set(), set()
-    used = {node.id for node in nodes if isinstance(node, ast.Name)} | {node.attr for node in nodes if isinstance(node, ast.Attribute)}
+    used = {node.id for node in nodes_of(ast.Name)} | {node.attr for node in nodes_of(ast.Attribute)}
     unused = {scope for name, scopes in functions.items() if name not in used for scope in scopes} - working
-    for node in nodes:
+    for node in nodes_of(ast.Assert, ast.If, ast.Call):
         # A check in a function that nobody calls checks nothing, unless the file is stored or started there too.
         if scope_of.get(id(node)) in unused:
             continue
@@ -260,9 +260,7 @@ def checked_things(working):
 
 def stored_steps():
     stores, streams, steps, started_in = [], [], [], set()
-    for node in nodes:
-        if not isinstance(node, ast.Call):
-            continue
+    for node in nodes_of(ast.Call):
         name, args, func = dotted(node.func) or "", node.args, node.func
         named = {kw.arg: kw.value for kw in node.keywords}
         method = func.attr if isinstance(func, ast.Attribute) else ""

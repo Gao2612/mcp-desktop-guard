@@ -41,9 +41,12 @@ const PY_LOADER = "import sys; given = sys.stdin.buffer; exec(given.read(int(giv
  * tell which one it was.
  */
 const PY_READER = `
-import ast, faulthandler, json, sys, warnings
+import ast, faulthandler, gc, json, sys, warnings
 
 sys.setrecursionlimit(5000)
+# A syntax tree is many objects that all stay until the file is done. Looking through them for garbage before then is in vain.
+gc.disable()
+gc.freeze()
 warnings.simplefilter("ignore")
 analysis = compile(given.read(int(given.readline())), "analysis", "exec")
 files = []
@@ -70,6 +73,7 @@ while files and answered < ${8 * 1024 * 1024}:
     except Exception:
         answer = "false"
     names = None
+    gc.collect()
     faulthandler.cancel_dump_traceback_later()
     if len(answer) > ${8 * 1024 * 1024}:
         answer = "false"
@@ -154,16 +158,14 @@ def dotted(node):
             base = "socket:connection"
     return base and ".".join([base, *reversed(parts)])
 
-nodes = list(ast.walk(tree))
-# Names that a function may set from inside.
-shared = {name for node in nodes if isinstance(node, (ast.Global, ast.Nonlocal)) for name in node.names}
-
 # The function each node belongs to, the one around that function, and its parameters.
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 scope_of, outer, parameters, all_parameters, functions = {}, {None: None}, {}, {}, {}
-pending = [(tree, None)]
-while pending:
-    parent, scope = pending.pop()
+# Every node, in the order of ast.walk, and the places of each kind in it. This grows while it is read.
+nodes, places_of = [tree], {}
+for place, parent in enumerate(nodes):
+    places_of.setdefault(type(parent), []).append(place)
+    scope = scope_of.get(id(parent))
     if isinstance(parent, FUNCTIONS):
         outer[id(parent)] = scope
         scope = id(parent)
@@ -172,9 +174,22 @@ while pending:
         all_parameters[scope] = {*parameters[scope], *(arg.arg for arg in extra if arg)}
         if not isinstance(parent, ast.Lambda):
             functions.setdefault(parent.name, []).append(scope)
-    for child in ast.iter_child_nodes(parent):
-        scope_of[id(child)] = scope
-        pending.append((child, scope))
+    for field in parent._fields:
+        # Whether a name is read or set is asked of the name itself.
+        value = getattr(parent, field, None) if field != "ctx" else None
+        for child in value if isinstance(value, list) else (value,):
+            if isinstance(child, ast.AST):
+                scope_of[id(child)] = scope
+                nodes.append(child)
+
+def nodes_of(*kinds):
+    """The nodes of these kinds. Going over all of them for each question takes most of the time in a long file."""
+    if len(kinds) == 1:
+        return [nodes[place] for place in places_of.get(kinds[0], [])]
+    return [nodes[place] for place in sorted(place for kind in kinds for place in places_of.get(kind, []))]
+
+# Names that a function may set from inside.
+shared = {name for node in nodes_of(ast.Global, ast.Nonlocal) for name in node.names}
 
 def values_of(name):
     """Every value the nearest assignments give a name; for a parameter, what callers in this file pass."""
@@ -186,7 +201,7 @@ def values_of(name):
             return []
         scope = outer[scope]
 
-for node in nodes:
+for node in nodes_of(ast.Import, ast.ImportFrom):
     if isinstance(node, ast.Import):
         for item in node.names:
             origins[item.asname or item.name.split(".")[0]] = item.name if item.asname else item.name.split(".")[0]
@@ -195,7 +210,7 @@ for node in nodes:
             origins[item.asname or item.name] = node.module + "." + item.name
 # Lists that a loop walks over, and names that are given a value in a way that assigned records.
 iterated, plain_targets = set(), set()
-for node in nodes:
+for node in nodes_of(ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr, ast.With, ast.AsyncWith, ast.For, ast.AsyncFor, ast.comprehension, ast.Call):
     pairs = []
     if isinstance(node, ast.Assign):
         pairs = [(target, node.value) for target in node.targets]
@@ -222,9 +237,9 @@ for node in nodes:
                     origins[target.id] = origin
 
 # Names that are also set by an augmented assignment, unpacking, "with", "except", "del" or a match pattern.
-bound_otherwise = {node.id for node in nodes if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load) and id(node) not in plain_targets}
+bound_otherwise = {node.id for node in nodes_of(ast.Name) if not isinstance(node.ctx, ast.Load) and id(node) not in plain_targets}
 bound_otherwise |= {
-    getattr(node, field) for node in nodes if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.alias))
+    getattr(node, field) for node in nodes_of(*(kind for kind in places_of if {"name", "rest"} & set(kind._fields) and kind not in (ast.FunctionDef, ast.AsyncFunctionDef, ast.alias)))
     for field in ("name", "rest") if isinstance(getattr(node, field, None), str)
 }
 
@@ -552,7 +567,7 @@ def in_scope(name):
 
 # Where PyYAML itself is imported, and under which name.
 yaml_imports = {
-    (scope_of.get(id(node)), item.asname or item.name) for node in nodes if isinstance(node, (ast.Import, ast.ImportFrom))
+    (scope_of.get(id(node)), item.asname or item.name) for node in nodes_of(ast.Import, ast.ImportFrom)
     for item in node.names if origins.get(item.asname or item.name, "").split(".")[0] == "yaml"
 }
 
@@ -584,9 +599,8 @@ def is_unsafe_parser(value):
 YAML_DATA_LOADERS = {"SafeLoader", "CSafeLoader", "BaseLoader", "CBaseLoader"}
 YAML_OBJECT_LOADERS = {"Loader", "CLoader", "UnsafeLoader", "CUnsafeLoader", "FullLoader", "CFullLoader"}
 classes = {}
-for node in nodes:
-    if isinstance(node, ast.ClassDef):
-        classes.setdefault(node.name, []).append(node)
+for node in nodes_of(ast.ClassDef):
+    classes.setdefault(node.name, []).append(node)
 
 loader_kinds = {}
 
@@ -636,14 +650,13 @@ def parameter_default(name):
     return defaults.get((scope, name.id), [])
 
 defaults = {}
-for node in nodes:
-    if isinstance(node, FUNCTIONS):
-        positional = [*node.args.posonlyargs, *node.args.args]
-        given = node.args.defaults
-        pairs = [*zip(positional[len(positional) - len(given):], given), *zip(node.args.kwonlyargs, node.args.kw_defaults)]
-        for arg, value in pairs:
-            if value is not None:
-                defaults[(id(node), arg.arg)] = [value]
+for node in nodes_of(*FUNCTIONS):
+    positional = [*node.args.posonlyargs, *node.args.args]
+    given = node.args.defaults
+    pairs = [*zip(positional[len(positional) - len(given):], given), *zip(node.args.kwonlyargs, node.args.kw_defaults)]
+    for arg, value in pairs:
+        if value is not None:
+            defaults[(id(node), arg.arg)] = [value]
 
 def yaml_loader_is_safe(call):
     loader = call.args[1] if len(call.args) > 1 else next((kw.value for kw in call.keywords if kw.arg == "Loader"), None)
@@ -709,7 +722,7 @@ def argument_gates(function):
     return [node.test for node in own if flags and isinstance(node, ast.If) and (is_missing(node.test) and leaves(node.body) or is_flag(node.test) and leaves(node.orelse))]
 
 approvals = []
-for node in nodes:
+for node in nodes_of(ast.FunctionDef, ast.AsyncFunctionDef, ast.Call, ast.Subscript, ast.Attribute):
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         name = tool_name(node)
         if name:
@@ -742,9 +755,7 @@ def in_private_folder(value):
 ${PY_STORED_CODE}
 ${PY_ARCHIVES}
 hits = stored_steps() + approvals
-for node in nodes:
-    if not isinstance(node, ast.Call):
-        continue
+for node in nodes_of(ast.Call):
     line = getattr(node, "lineno", 1)
     col = getattr(node, "col_offset", 0) + 1
     func = node.func

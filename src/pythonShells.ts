@@ -448,7 +448,7 @@ def values_given(name):
     """What this file puts into a variable of that name, for itself or for a program it starts."""
     if not environment_values:
         environment_values[""] = []
-        for node in nodes:
+        for node in nodes_of(ast.Assign, ast.Dict, ast.Call):
             pairs = []
             if isinstance(node, ast.Assign):
                 pairs = [(key_text(target), node.value) for target in node.targets if isinstance(target, ast.Subscript)]
