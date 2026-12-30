@@ -693,13 +693,13 @@ export const mcpRules: AuditRule[] = [
         /\b(?:expectedState|storedState|verifyState|validateState|session\.state|oauthState|stateMismatch)\b/i.test(ctx.content) ||
         (ctx.ast && parsedCleanly(ctx.ast) ? comparesState(ctx.ast) : comparesStateInText(ctx.content));
       const missingStateFindings =
-        readsAuthCode && exchangesToken && !checksState && !(ctx.ast && looksUpState(ctx.ast)) && !ctx.pythonAstHits?.some((hit) => hit.kind === "state-lookup")
+        readsAuthCode && exchangesToken && !checksState && !(ctx.ast && looksUpState(ctx.ast))
           ? collectLineMatches(
               ctx,
               this,
               /(?:req\.query\.code\b|c\.req\.query\s*\(\s*["']code["']\s*\)|searchParams\.get\s*\(\s*["']code["']\s*\)|request\.(?:args|query_params)\.get\s*\(\s*["']code["']\s*\))/,
               "OAuth callback exchanges an authorization `code` without visible CSRF `state` verification."
-            )
+            ).filter(({ line }) => !ctx.pythonAstHits?.some((hit) => hit.kind === "state-lookup" && hit.line === line))
           : [];
 
       return [...openRedirectFindings, ...missingStateFindings];

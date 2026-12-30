@@ -760,7 +760,7 @@ ${PY_STORED_CODE}
 ${PY_ARCHIVES}
 ${PY_STATE}
 hits = stored_steps() + approvals
-hits += [{"kind": "state-lookup", "line": test.lineno, "column": test.col_offset + 1, "detail": ""} for test in state_lookups()]
+hits += [{"kind": "state-lookup", "line": read.end_lineno, "column": read.col_offset + 1, "detail": ""} for read in checked_codes()]
 for node in nodes_of(ast.Call):
     line = getattr(node, "lineno", 1)
     col = getattr(node, "col_offset", 0) + 1
