@@ -2,8 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseJsTsAst } from "./ast.js";
 import { runCrossFileTaintAnalysis } from "./crossFileTaint.js";
-import { discloseHiddenCode } from "./hiddenCode.js";
+import { discloseHiddenCode, maskFinding } from "./hiddenCode.js";
 import { mergeFormatCopies } from "./formatCopies.js";
+import { secretsInManifest } from "./plaintextSecrets.js";
 import { inspectPythonFiles, type PythonAstResult } from "./pythonAst.js";
 import { readSource, readStart, splitLines } from "./readSource.js";
 import { ALL_RULES } from "./rules/index.js";
@@ -389,13 +390,16 @@ export function scanDirectory(options: ScanOptions): ScanResult {
       continue;
     }
     fileContexts.push(ctx);
+    let secrets: string[] | undefined;
+    const shown = (finding: Finding, line: string | undefined) =>
+      maskFinding(discloseHiddenCode(finding, line), line, language === "json" ? (secrets ??= secretsInManifest(ctx.content)) : []);
 
     for (const rule of activeRules) {
       if (!rule.languages.includes(language)) continue;
       if (SEVERITY_RANK[rule.severity] < minRank) continue;
       try {
         for (const finding of rule.evaluate(ctx))
-          if (SEVERITY_RANK[finding.severity] >= minRank) findings.push(discloseHiddenCode(finding, ctx.lines[finding.line - 1]));
+          if (SEVERITY_RANK[finding.severity] >= minRank) findings.push(shown(finding, ctx.lines[finding.line - 1]));
       } catch (error) {
         failed(relativePath, error);
       }
@@ -421,7 +425,7 @@ export function scanDirectory(options: ScanOptions): ScanResult {
   if (allowTaint003) {
     const linesByFile = new Map(fileContexts.map((ctx) => [ctx.relativePath, ctx.lines]));
     for (const finding of runCrossFileTaintAnalysis(fileContexts, failed))
-      if (SEVERITY_RANK[finding.severity] >= minRank) findings.push(discloseHiddenCode(finding, linesByFile.get(finding.file)?.[finding.line - 1]));
+      if (SEVERITY_RANK[finding.severity] >= minRank) findings.push(maskFinding(discloseHiddenCode(finding, linesByFile.get(finding.file)?.[finding.line - 1]), linesByFile.get(finding.file)?.[finding.line - 1], []));
   }
   for (const [file, reason] of failures) skippedFiles.push({ file, reason, sourceCode: true });
 

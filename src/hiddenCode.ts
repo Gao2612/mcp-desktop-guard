@@ -1,3 +1,4 @@
+import { maskSecrets } from "./maskSecrets.js";
 import type { Finding } from "./types.js";
 
 const MAX_SNIPPET = 180;
@@ -8,10 +9,19 @@ const HIDING_WIDTH = 100;
 const TAB_WIDTH = 4;
 
 /** Snippets as versions before this change wrote them, so exported baselines keep matching. */
-const plainSnippets = new WeakMap<Finding, string>();
+const plainSnippets = new WeakMap<Finding, string[]>();
 
-export function plainSnippet(finding: Finding): string | undefined {
-  return plainSnippets.get(finding);
+export function earlierSnippets(finding: Finding): readonly string[] {
+  return plainSnippets.get(finding) ?? [];
+}
+
+/** The finding without the keys and passwords in its code. */
+export function maskFinding(finding: Finding, rawLine: string | undefined, secrets: readonly string[]): Finding {
+  const snippet = maskSecrets(finding.snippet, rawLine, secrets);
+  if (snippet === finding.snippet) return finding;
+  const masked = { ...finding, snippet };
+  plainSnippets.set(masked, [finding.snippet, ...earlierSnippets(finding)]);
+  return masked;
 }
 
 /**
@@ -66,6 +76,6 @@ export function discloseHiddenCode(finding: Finding, rawLine: string | undefined
         ? `${finding.message} This code sits behind ${hiddenBefore} whitespace characters on its line, out of view in most editors and diffs.`
         : finding.message
   };
-  plainSnippets.set(disclosed, finding.snippet);
+  plainSnippets.set(disclosed, [finding.snippet]);
   return disclosed;
 }

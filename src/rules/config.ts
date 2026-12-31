@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { findExposedInspector } from "../inspectorFlags.js";
 import { isPinnedPackage, launchedPackages } from "../packageLaunch.js";
-import { plaintextSecrets } from "../plaintextSecrets.js";
+import { mcpServers, plaintextSecrets } from "../plaintextSecrets.js";
 import { isObject, parseJsonObject } from "../readSource.js";
 import { AuditRule, FileContext, Finding } from "../types.js";
 
@@ -43,13 +43,6 @@ function isMcpConfigFile(relativePath: string): boolean {
     base.endsWith(".mcp.json") ||
     relativePath.toLowerCase().includes("mcp")
   );
-}
-
-/** Servers in the client layouts: `mcpServers` (Claude, Cursor), `servers` (VS Code) and `mcp.servers` (VS Code settings). */
-function mcpServers(parsed: Record<string, unknown>): Array<[string, Record<string, unknown>]> {
-  const nested = isObject(parsed.mcp) ? parsed.mcp.servers : undefined;
-  const servers = [parsed.mcpServers, parsed.servers, nested].find(isObject) ?? {};
-  return Object.entries(servers).filter((entry): entry is [string, Record<string, unknown>] => isObject(entry[1]));
 }
 
 function findLineForNeedle(lines: string[], needle: string): number {

@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import { maskSecrets } from "./maskSecrets.js";
+import { secretsInManifest } from "./plaintextSecrets.js";
 import { recalculateSummary } from "./scanner.js";
 import { Confidence, Finding, LlmProvider, LlmTriageResult, LlmVerdict, ScanResult, SEVERITY_RANK } from "./types.js";
 
@@ -51,10 +53,11 @@ function readCodeContext(targetDir: string, finding: Finding): string {
     const lines = fs.readFileSync(fullPath, "utf8").split(/\r?\n/);
     const start = Math.max(0, finding.line - 13);
     const end = Math.min(lines.length, finding.line + 12);
-    return lines
+    const shown = lines
       .slice(start, end)
       .map((l, idx) => `${start + idx + 1}: ${l}`)
       .join("\n");
+    return maskSecrets(shown, undefined, /\.json[c5]?$/i.test(finding.file) ? secretsInManifest(lines.join("\n")) : []);
   } catch {
     return `${finding.line}: ${finding.snippet}`;
   }

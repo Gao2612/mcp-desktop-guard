@@ -14,13 +14,11 @@ import { collectDisguisedEvaluation } from "../dynamicCode.js";
 import { evaluatesInertCode, usesFixedPaths } from "../fixedInputs.js";
 import { listensOnLocalSocket } from "../ipcListen.js";
 import { isLocalBind } from "../localExposure.js";
+import { KEY_LITERAL } from "../maskSecrets.js";
 import { collectSecretLeaks, describeLeak } from "../secretLeaks.js";
 import { collectHiddenRuns, hiddenPythonRuns } from "../storedRunsInCode.js";
 import { AuditRule, Finding } from "../types.js";
 import { collectLineMatches } from "./electron.js";
-
-/** Not `task-...`, whose `sk-` belongs to a word. */
-const KEY_LITERAL = /(?<![A-Za-z0-9])(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-or-v1-[A-Fa-f0-9]{48,}|sk-(?:proj-)?[A-Za-z0-9_-]{24,}|gsk_[A-Za-z0-9]{40,}|pplx-[A-Za-z0-9]{32,}|xai-[A-Za-z0-9]{40,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{40,})/;
 
 
 const DECODED_FILE = "Runs a file that it wrote with text it decodes at runtime, which keeps the real code out of the source; decode and read it before trusting this file.";
