@@ -514,5 +514,12 @@ test("MCP-010 stays fast on a callback with thousands of checks", () => {
   const skipped = "if (saved && state !== saved) throw new Error();\n".repeat(4000);
   assert.ok(isReported(skipped));
   assert.equal(inPython("if self.saved and state != self.saved:\n    return error()\n".repeat(4000).trimEnd()), 1);
+  // A name of its own in each check: neither the number of names nor the length of a condition may multiply the time.
+  const each = (count: number, write: (name: string) => string) => Array.from({ length: count }, (_, index) => write(`saved${index}`)).join("");
+  assert.ok(isReported(each(4000, (name) => `if (session.${name} && state !== session.${name}) throw new Error();\n`)));
+  assert.ok(isReported(`if (${each(3000, (name) => `session.${name} && state !== session.${name} && `)}true) throw new Error();`));
+  // Python that takes too long is read as text, where this passes for a check.
+  assert.equal(inPython(each(4000, (name) => `if self.${name} and state != self.${name}:\n    return error()\n`).trimEnd()), 1);
+  assert.equal(inPython(`if ${each(4000, (name) => `self.${name} and state != self.${name} and `)}True:\n    return error()`), 1);
   assert.ok(Date.now() - started < 20_000, `${Date.now() - started} ms`);
 });

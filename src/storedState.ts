@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { visitAst } from "./ast.js";
 import { unwrap } from "./moduleCalls.js";
-import { calledName, COMPARISONS, leaves, visitOwn } from "./oauthState.js";
+import { calledName, COMPARISONS, joined, leaves, visitOwn } from "./oauthState.js";
 
 /**
  * OAuth callbacks in JavaScript and TypeScript that look the `state` they were
@@ -151,7 +151,13 @@ class Callback {
   private behind(node: ts.Node): Array<readonly [number, number]> {
     const range = (part: ts.Node) => [part.getStart(this.ast), part.getEnd()] as const;
     // `login && exchange(code)`
-    if (ts.isBinaryExpression(node)) return this.withoutLogin(node.left) === false ? [range(node.right)] : [];
+    if (ts.isBinaryExpression(node)) {
+      // The longer chain that this one is the start of has it all.
+      if (ts.isBinaryExpression(node.parent) && node.parent.left === node && node.parent.operatorToken.kind === node.operatorToken.kind) return [];
+      const parts = joined(node, node.operatorToken.kind);
+      const at = parts.findIndex((part) => this.withoutLogin(part) === false);
+      return at >= 0 && at < parts.length - 1 ? [[parts[at + 1]!.getStart(this.ast), node.getEnd()] as const] : [];
+    }
     if (ts.isConditionalExpression(node)) {
       const answer = this.withoutLogin(node.condition);
       return answer === undefined ? [] : [range(answer ? node.whenFalse : node.whenTrue)];
@@ -256,7 +262,7 @@ class Callback {
     const { kind } = inner.operatorToken;
     if (kind === ts.SyntaxKind.BarBarToken || kind === ts.SyntaxKind.AmpersandAmpersandToken) {
       const settles = kind === ts.SyntaxKind.BarBarToken;
-      const sides = [this.withoutLogin(inner.left), this.withoutLogin(inner.right)];
+      const sides = joined(inner, kind).map((part) => this.withoutLogin(part));
       return sides.includes(settles) ? settles : sides.includes(undefined) ? undefined : !settles;
     }
     if (!COMPARISONS.has(kind)) return undefined;

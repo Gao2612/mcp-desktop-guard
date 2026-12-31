@@ -57,33 +57,46 @@ def is_fixed(value):
         return isinstance(value.value, ast.Name) and value.value.id[:1].isupper() and value.attr[:1].isupper()
     return isinstance(value, (ast.Constant, ast.UnaryOp))
 
-def truth_without(test, wanted):
-    """What a condition comes to if a value is missing: "not saved or x" is true, "saved and x" false. None if that depends on more."""
+def settled_without(test, result):
+    """The values that settle a condition by being missing: each of them makes "not a or not b" true, and "a and b" false."""
     if isinstance(test, ast.BoolOp):
-        settles = isinstance(test.op, ast.Or)
-        sides = [truth_without(value, wanted) for value in test.values]
-        return settles if settles in sides else None if None in sides else not settles
+        # One part is enough for an "or" to be true and for an "and" to be false.
+        if result == isinstance(test.op, ast.Or):
+            return {name for value in test.values for name in settled_without(value, result)}
+        common = settled_without(test.values[0], result)
+        for value in test.values[1:]:
+            if not common:
+                break
+            common = common & settled_without(value, result)
+        return common
     if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
-        answer = truth_without(test.operand, wanted)
-        return None if answer is None else not answer
+        return settled_without(test.operand, not result)
     # all([code, state])
     if isinstance(test, ast.Call) and isinstance(test.func, ast.Name) and test.func.id == "all" and test.args and isinstance(test.args[0], (ast.List, ast.Tuple)):
-        return False if any(truth_without(item, wanted) is False for item in test.args[0].elts) else None
-    if isinstance(test, ast.Compare) and len(test.ops) == 1 and is_nothing(test.comparators[0]) and isinstance(test.ops[0], (ast.Is, ast.Eq, ast.IsNot, ast.NotEq)) and ast.dump(plain(test.left)) == wanted:
-        return isinstance(test.ops[0], (ast.Is, ast.Eq))
-    return False if ast.dump(plain(test)) == wanted else None
+        return set() if result else {name for item in test.args[0].elts for name in settled_without(item, False)}
+    if isinstance(test, ast.Compare):
+        is_asked = len(test.ops) == 1 and isinstance(test.ops[0], (ast.Is, ast.Eq) if result else (ast.IsNot, ast.NotEq)) and is_nothing(test.comparators[0])
+        return {ast.dump(plain(test.left))} if is_asked else set()
+    return set() if result else {ast.dump(plain(test))}
 
 class StateChecks:
     def __init__(self):
-        self.parents, self.ifs, self.trading, self.steps, self.required = {}, {}, {}, {}, {}
+        self.parents, self.ifs, self.trading, self.steps = {}, {}, set(), {}
+        # Each condition and each function is gone through once, however many comparisons ask for it.
+        self.late, self.beside, self.skipped, self.around_step, self.required = {}, {}, {}, {}, {}
         for parent in nodes:
-            for field in ("body", "orelse", "finalbody", "handlers", "test", "values", "operand", "left", "value", "args", "comparators", "items"):
-                value = getattr(parent, field, None)
+            for field, value in ast.iter_fields(parent):
                 for child in value if isinstance(value, list) else (value,):
                     if isinstance(child, ast.AST):
                         self.parents[id(child)] = parent, value if isinstance(value, list) else [], field
         for node in nodes_of(ast.If):
             self.ifs.setdefault(scope_of.get(id(node)), []).append(node)
+        # What a trade is part of, up to the file.
+        for call in nodes_of(ast.Call):
+            node = call if self.is_trade(call) else None
+            while node is not None and id(node) not in self.trading:
+                self.trading.add(id(node))
+                node = self.parents.get(id(node), (None,))[0]
         # Names that stand for the state of the request wherever this file has them.
         self.own = set()
         given = {}
@@ -126,15 +139,10 @@ class StateChecks:
         values = [plain(value) for value in arguments(call)]
         return any(self.names_state(value) for value in values) and not (len(values) > 1 and all(map(self.is_own, values)))
 
-    def trades_code(self, step):
-        if id(step) not in self.trading:
-            self.trading[id(step)] = any(self.is_trade(node) for node in ast.walk(step) if isinstance(node, ast.Call))
-        return self.trading[id(step)]
-
     def trades_in(self, block):
         """The first step of a block that trades the code and goes on, and the last that trades it at all."""
         if id(block) not in self.steps:
-            trading = [step for step in block if self.trades_code(step)]
+            trading = [step for step in block if id(step) in self.trading]
             self.steps[id(block)] = next((position(step) for step in trading if isinstance(step, (ast.Assign, ast.AnnAssign, ast.Expr))), None), position(trading[-1]) if trading else None
         return self.steps[id(block)]
 
@@ -156,14 +164,18 @@ class StateChecks:
                 return
             node = parent
 
+    def step_of(self, node):
+        """The statement that an expression is part of."""
+        while not isinstance(node, ast.stmt) and id(node) in self.parents:
+            node = self.parents[id(node)][0]
+        return node
+
     def is_too_late(self, check):
         """Whether the steps ahead of a check, in the blocks around it, already trade the code."""
-        for _, node, block, field in self.around(check):
-            if isinstance(node, ast.stmt):
-                first = self.trades_in(block)[0]
-                if first is not None and first < position(node):
-                    return True
-        return False
+        step = self.step_of(check)
+        if id(step) not in self.late:
+            self.late[id(step)] = any(isinstance(node, ast.stmt) and (self.trades_in(block)[0] or position(node)) < position(node) for _, node, block, _ in self.around(step))
+        return self.late[id(step)]
 
     def is_only_logged(self, check):
         """if state != saved: log.warning("mismatch"), and on it goes."""
@@ -178,24 +190,41 @@ class StateChecks:
         """Whether the comparison is only made if there is something to compare, as in "if saved and state != saved: abort()", and nothing else turns the request away when there is not."""
         if not isinstance(check, ast.Compare) or not isinstance(check.ops[0], ast.NotEq):
             return False
-        for side in (check.left, check.comparators[0]):
-            wanted, skippable = ast.dump(plain(side)), False
-            for parent, node, block, field in self.around(check):
-                if isinstance(parent, ast.BoolOp) and isinstance(parent.op, ast.And):
-                    skippable = any(value is not node and truth_without(value, wanted) is False for value in parent.values)
-                elif isinstance(parent, ast.If) and field == "body" and truth_without(parent.test, wanted) is False:
-                    skippable = not (parent.orelse and isinstance(parent.orelse[-1], (ast.Return, ast.Raise))) and self.trades_after(parent)
-                if skippable:
-                    break
-            if skippable and not self.is_required(scope_of.get(id(check)), wanted):
-                return True
-        return False
+        sides = {ast.dump(plain(side)) for side in (check.left, check.comparators[0])}
+        skippable = set(sides & self.skipped_around(self.step_of(check)))
+        for parent, node, _, _ in self.around(check):
+            if isinstance(node, ast.stmt):
+                break
+            if isinstance(parent, ast.BoolOp) and isinstance(parent.op, ast.And):
+                skippable |= {side for side in sides if self.parts_without(parent).get(side, node) is not node}
+        return bool(skippable - self.required_in(scope_of.get(id(check)))) if skippable else False
 
-    def is_required(self, scope, wanted):
-        """Whether a function turns the request away if a value is missing."""
-        if (scope, wanted) not in self.required:
-            self.required[scope, wanted] = any(turns_away(node.body) and truth_without(node.test, wanted) is True for node in self.ifs.get(scope, []))
-        return self.required[scope, wanted]
+    def parts_without(self, chain):
+        """For each value, the part of "a and b and c" that is false without it, or None if there is more than one."""
+        if id(chain) not in self.beside:
+            parts = self.beside[id(chain)] = {}
+            for part in chain.values:
+                for name in settled_without(part, False):
+                    parts[name] = None if name in parts else part
+        return self.beside[id(chain)]
+
+    def skipped_around(self, step):
+        """The values without which a step is not reached, while the code is still traded further on."""
+        if id(step) not in self.around_step:
+            names = set()
+            for parent, _, _, field in self.around(step):
+                if isinstance(parent, ast.If) and field == "body" and not (parent.orelse and isinstance(parent.orelse[-1], (ast.Return, ast.Raise))) and self.trades_after(parent):
+                    if id(parent) not in self.skipped:
+                        self.skipped[id(parent)] = settled_without(parent.test, False)
+                    names |= self.skipped[id(parent)]
+            self.around_step[id(step)] = names
+        return self.around_step[id(step)]
+
+    def required_in(self, scope):
+        """The values without which a function turns the request away."""
+        if scope not in self.required:
+            self.required[scope] = {name for node in self.ifs.get(scope, []) if turns_away(node.body) for name in settled_without(node.test, True)}
+        return self.required[scope]
 
     def trades_after(self, step):
         for _, node, block, field in self.around(step):
