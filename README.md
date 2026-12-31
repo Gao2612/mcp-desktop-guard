@@ -4,11 +4,11 @@
 
 Defensive static & supply-chain security auditor for **Electron-based AI desktop clients**, **Model Context Protocol (MCP) servers**, and **local AI plugins**.
 
-`mcp-desktop-guard` (`v1.6.2`) combines **TypeScript Compiler API AST + multi-hop cross-file taint analysis (ESM & CommonJS)**, **Python stdlib AST & Go MCP auditing**, **Electron, Tauri & Docker/Compose deployment auditing**, **live stdio/HTTP MCP `tools/list` SHA-256 hash pinning (anti-Rug-Pull)**, **incremental JSON & SARIF 2.1.0 CI baseline diffing (`--baseline`)**, **custom JSON rule packs (`--rules`)**, **read-only Unified Diff autofix patches**, a **built-in read-only MCP Server mode (`--mcp-server`)**, and **optional dual-engine LLM semantic triage** to catch both single-layer and cross-layer vulnerabilities across AI desktop shells and MCP tool runtimes.
+`mcp-desktop-guard` (`v1.6.6`) combines **TypeScript Compiler API AST + multi-hop cross-file taint analysis (ESM & CommonJS)**, **Python stdlib AST & Go MCP auditing**, **Electron, Tauri & Docker/Compose deployment auditing**, **live stdio/HTTP MCP `tools/list` SHA-256 hash pinning (anti-Rug-Pull)**, **incremental JSON & SARIF 2.1.0 CI baseline diffing (`--baseline`)**, **custom JSON rule packs (`--rules`)**, **read-only Unified Diff autofix patches**, a **built-in read-only MCP Server mode (`--mcp-server`)**, and **optional dual-engine LLM semantic triage** to catch both single-layer and cross-layer vulnerabilities across AI desktop shells and MCP tool runtimes.
 
 ---
 
-## Key Capabilities (v1.6.2)
+## Key Capabilities (v1.6.6)
 
 - **35 high-signal defensive rules** mapped to **CWE**, **OWASP Top 10 for Agentic Applications**, and the **Official Electron Security Checklist**:
   - **Electron Desktop Shell (`EL-001` – `EL-006`)**: TypeScript AST checks (with intra-file boolean constant tracking) for `nodeIntegration`/`contextIsolation`, `webSecurity`/`sandbox`, TLS bypasses, unvalidated `shell.openExternal`, unsanitized HTML rendering, and `setWindowOpenHandler`.
@@ -20,9 +20,9 @@ Defensive static & supply-chain security auditor for **Electron-based AI desktop
 - **Live & Offline MCP `tools/list` SHA-256 Pinning (`--pin-mcp` / `--pin-mcp-cmd` / `--pin-mcp-url` / `--lockfile`)**: directly probes live stdio or Streamable HTTP MCP servers (or offline JSON) and hashes canonicalized tool names, descriptions, and `inputSchema` into `mcp-lock.json` to detect silent Rug Pull drift, unapproved shadow tools, removed tools, and embedded tool poisoning.
 - **Built-In Read-Only MCP Server Mode (`--mcp-server`)**: exposes `scan_repository`, `generate_autofix_diff`, and `verify_mcp_lockfile` over stdio JSON-RPC 2.0 so Claude Desktop, Cursor, and coding agents can invoke defensive self-audits directly.
 - **Deterministic Read-Only Autofix Diff (`--fix-diff` / `--fix-diff-out`)**: generates `git apply`-ready Unified Diff patches for high-certainty rules (`EL-001`, `EL-002`, `EL-003`, `MCP-007`) without mutating workspace files.
-- **Optional Dual-Engine LLM Triage (`--llm-triage` / `--llm-filter-fp`)**: bring your own `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` for secondary semantic false-positive filtering on High/Critical findings.
+- **Optional Dual-Engine LLM Triage (`--llm-triage` / `--llm-filter-fp`)**: bring your own `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` for secondary semantic false-positive filtering on High/Critical findings. The code around a finding is sent to that provider, with known kinds of keys and the credentials of MCP manifests masked.
 - **Enterprise CI Baseline Diffing (`--baseline`) & Custom Rule Packs (`--rules`)**: gate CI strictly on newly introduced findings vs a prior **JSON or SARIF 2.1.0** report, and plug in team-specific JSON rule packs without modifying source code. See [docs/IDE_INTEGRATION.md](docs/IDE_INTEGRATION.md) for Claude Desktop / Cursor / VS Code setup.
-- **Rule Integrity & Planted-Fault Verification**: committed rule-definition SHA-256 snapshot (`npm run snapshot:rules`) detects quiet rule weakening or severity downgrades, backed by a planted-fault self-test (one minimal seed violation per rule) and **306 unit tests**.
+- **Rule Integrity & Planted-Fault Verification**: committed rule-definition SHA-256 snapshot (`npm run snapshot:rules`) detects quiet rule weakening or severity downgrades, backed by a planted-fault self-test (one minimal seed violation per rule) and **318 unit tests**.
 - **Off-Screen Code Disclosure**: when a finding sits behind a long run of whitespace (100+ columns), the report collapses the gap, shows the code itself, and says it was out of view.
 - **Unread Source Disclosure**: rules cover JavaScript/TypeScript, Python and Go, plus HTML/Vue, shell, Dockerfile and config files. Source code in any other language (Rust, Swift, Java, Kotlin, C/C++, PowerShell, ...) is counted by language in every report format, and the target gets no grade. Tauri apps contain Rust, so this applies to them: add `--exclude "*.rs"` once that code has been checked another way.
 - **Baseline Suppression & Scoring**: `.mcp-guard-ignore.json` incremental CI adoption (opt-in with `--use-ignore-file`, or `use-ignore-file: "true"` in the Action; without it the scanned repository's own ignore file is reported but never applied), 0–100 security score (code that a package ships once per module format counts once, with every place listed; A–F grade; withheld, and `--fail-on` fails, when no file or not every source file could be read, or a package's program sits only in skipped build output), Console/Markdown/JSON/**SARIF 2.1.0**, and 5-line GitHub Action (`action.yml`).
@@ -56,7 +56,7 @@ npx github:Gao2612/mcp-desktop-guard /path/to/target-repo --exclude-tests
 
 ```yaml
 - name: Audit Electron & MCP security
-  uses: Gao2612/mcp-desktop-guard@v1.6.2
+  uses: Gao2612/mcp-desktop-guard@v1.6.6
   with:
     target: "."
     format: "sarif"
@@ -64,7 +64,7 @@ npx github:Gao2612/mcp-desktop-guard /path/to/target-repo --exclude-tests
     fail-on: "high"
 ```
 
-Do not use `v1.5.0` or `v1.6.0`: they can be made to run code from the repository they scan. `v1.6.1` fixed that, and `v1.6.2` corrects several of its findings. The scanned repository's own `.mcp-guard-ignore.json` is left out unless you set `use-ignore-file: "true"`; do that only for repositories you trust.
+Do not use `v1.5.0` or `v1.6.0`: they can be made to run code from the repository they scan. `v1.6.1` fixed that, and `v1.6.6` corrects many of its findings. The scanned repository's own `.mcp-guard-ignore.json` is left out unless you set `use-ignore-file: "true"`; do that only for repositories you trust.
 
 ---
 
