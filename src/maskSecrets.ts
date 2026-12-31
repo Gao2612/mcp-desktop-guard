@@ -6,6 +6,7 @@ export const KEY_LITERAL =
   /(?<![A-Za-z0-9])(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-or-v1-[A-Fa-f0-9]{48,}|sk-(?:proj-)?[A-Za-z0-9_-]{24,}|gsk_[A-Za-z0-9]{40,}|pplx-[A-Za-z0-9]{32,}|xai-[A-Za-z0-9]{40,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{40,})/;
 const KEY_START = /^(?:sk-ant-|sk-or-v1-|sk-proj-|sk-|gsk_|pplx-|xai-|ghp_|github_pat_)/;
 const MAX_WHOLE = 178;
+const CUT_KEY = /(?<![A-Za-z0-9])(sk-ant-|sk-or-v1-|sk-proj-|sk-|gsk_|pplx-|xai-|ghp_|github_pat_)[A-Za-z0-9_-]{4,}(…?)$/;
 /** Fewer characters of a secret at the edge of a text say nothing. */
 const MIN_PART = 4;
 
@@ -19,10 +20,18 @@ const MIN_PART = 4;
  * text was cut from.
  */
 export function maskSecrets(text: string, source = "", others: readonly string[] = []): string {
+  // Before anything is masked, since that changes the length. Snippets are cut at 180 characters, not always with a mark.
+  const cut = { start: text.startsWith("…"), end: text.endsWith("…") || text.length >= MAX_WHOLE };
   let masked = text;
-  for (const code of [source, text]) for (const [key, mask] of keysIn(code)) masked = without(masked, key, mask);
-  for (const value of others) masked = without(masked, value, "[masked]");
-  return masked;
+  for (const code of [source, text]) for (const [key, mask] of keysIn(code)) masked = without(masked, key, mask, cut);
+  for (const value of others) masked = without(masked, value, "[masked]", cut);
+  // A key that stands on another line than the source.
+  return cut.end ? masked.replace(CUT_KEY, "$1[masked]$2") : masked;
+}
+
+interface Cut {
+  start: boolean;
+  end: boolean;
 }
 
 /** The keys of the last long line, which every finding on it asks for again. */
@@ -39,27 +48,25 @@ function keysIn(code: string): Array<readonly [key: string, mask: string]> {
   return keys;
 }
 
-function without(text: string, secret: string, mask: string): string {
+function without(text: string, secret: string, mask: string, cut: Cut): string {
   const whole = text.includes(secret) ? text.split(secret).join(mask) : text;
-  return whole.includes(secret.slice(0, MIN_PART)) || whole.includes(secret.slice(-MIN_PART)) ? withoutParts(whole, secret, mask) : whole;
-}
-
-/** A text that was cut can start or end in the middle of a secret. */
-function withoutParts(text: string, secret: string, mask: string): string {
-  const [, before, code, after] = /^(…?)([^]*?)(…?)$/.exec(text)!;
+  const [, before, code, after] = /^(…?)([^]*?)(…?)$/.exec(whole)!;
   const longest = Math.min(secret.length - 1, code.length);
   let shown = code;
-  // Snippets are cut at 180 characters, not always with a mark.
-  const isCut = after !== "" || code.length >= MAX_WHOLE;
-  for (let length = longest; isCut && length >= MIN_PART; length--) {
-    if (!shown.endsWith(secret.slice(0, length))) continue;
-    shown = shown.slice(0, -length) + mask;
-    break;
+  // A text that was cut can start or end in the middle of a secret.
+  if (cut.end && shown.includes(secret.slice(0, MIN_PART))) {
+    for (let length = longest; length >= MIN_PART; length--) {
+      if (!shown.endsWith(secret.slice(0, length))) continue;
+      shown = shown.slice(0, -length) + mask;
+      break;
+    }
   }
-  for (let length = longest; before && length >= MIN_PART; length--) {
-    if (!shown.startsWith(secret.slice(-length))) continue;
-    shown = mask + shown.slice(length);
-    break;
+  if (cut.start && shown.includes(secret.slice(-MIN_PART))) {
+    for (let length = longest; length >= MIN_PART; length--) {
+      if (!shown.startsWith(secret.slice(-length))) continue;
+      shown = mask + shown.slice(length);
+      break;
+    }
   }
   return before + shown + after;
 }
