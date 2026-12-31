@@ -455,6 +455,50 @@ test("MCP-010 does not count a state that is compared with itself", () => {
   for (const check of ["given = state\ngiven = self.saved\nif given != state:\n    return error()", 'saved = self.state\nif saved != request.query_params.get("state"):\n    return error()']) assert.equal(inPython(check), 0, check);
 });
 
+test("MCP-010 knows a comparison with undefined or null, and a trade only for a login that is there", () => {
+  const trade = "return exchangeCode({ code });";
+  for (const lines of [
+    "const login = store.get(state);\n  if (login === undefined) throw new Error();",
+    "const login = await store.get(state);\n  if (login === null) return refuse();",
+    'const login = store.get(state);\n  if (typeof login === "undefined") return refuse();',
+    "const login = await store.get(state);\n  if (undefined === login || login.used) return refuse();",
+    "const login = store.get(state);\n  if (login !== undefined) {\n    log();\n  } else {\n    return refuse();\n  }"
+  ])
+    assert.ok(!isReported(lines), lines);
+  for (const lines of [
+    // A Map has undefined for what it does not hold, a key-value store null.
+    "const logins = new Map();\n  const login = logins.get(state);\n  if (login === null) throw new Error();",
+    "const login = await env.KV.get(state);\n  if (login === undefined) throw new Error();",
+    "let login;\n  if (state) login = await store.get(state);\n  if (login === null) throw new Error();",
+    "let login = null;\n  if (state) login = await store.get(state);\n  if (login === undefined) throw new Error();",
+    "const login = store.get(state);\n  if (login !== undefined) throw new Error();",
+    'const login = store.get(state);\n  if (typeof login !== "undefined") return refuse();',
+    'const login = await env.KV.get(state);\n  if (typeof login === "undefined") return refuse();',
+    "const login = store.get(state);\n  if (login) log();"
+  ])
+    assert.ok(isReported(lines), lines);
+  // The line that follows these is the only other trade, so it is left out.
+  const only = (lines: string) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mdg-state-"));
+    try {
+      const source = `export async function callback(request, store) {\n  const url = new URL(request.url);\n  const code = url.searchParams.get("code");\n  const state = url.searchParams.get("state");\n  const login = store.get(state);\n  ${lines}\n  return refuse();\n}\n`;
+      fs.writeFileSync(path.join(dir, "callback.js"), source, "utf8");
+      return scanDirectory({ targetDir: dir, ruleIds: ["MCP-010"] }).findings.length;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  for (const lines of [`if (login) {\n    ${trade}\n  }`, `if (login && !login.used) ${trade}`, `if (login !== undefined) ${trade}`, `if (store.has(state)) ${trade}`, `if (!login) log();\n  else ${trade}`, "const tokens = login ? await exchangeCode({ code }) : null;", "return login && exchangeCode({ code });"])
+    assert.equal(only(lines), 0, lines);
+  for (const lines of [`if (login || store.isOpen) ${trade}`, `if (login) log();\n  ${trade}`, `if (!login) ${trade}`, `if (login) {\n    ${trade}\n  } else {\n    ${trade}\n  }`, "const tokens = login ? null : await exchangeCode({ code });", "return login || exchangeCode({ code });"])
+    assert.equal(only(lines), 1, lines);
+  const inPy = (lines: string) =>
+    countIn(["def callback():", '    code = request.args.get("code")', '    state = request.args.get("state")', "    login = logins.get(state)", ...lines.split("\n").map((line) => `    ${line}`), "    return error()"].join("\n"));
+  const post = 'return requests.post(URL, data={"grant_type": "authorization_code", "code": code})';
+  for (const lines of [`if login:\n    ${post}`, `if login is not None and not login.used:\n    ${post}`, `if state in logins:\n    ${post}`, `if not login:\n    log.info("x")\nelse:\n    ${post}`]) assert.equal(inPy(lines), 0, lines);
+  for (const lines of [`if login or DEBUG:\n    ${post}`, `if login:\n    log.info("x")\n${post}`, `if login:\n    ${post}\nelse:\n    ${post}`]) assert.equal(inPy(lines), 1, lines);
+});
+
 test("MCP-010 reads code that does not parse as well as it can", () => {
   const broken = (lines: string) => isReported(`${lines}\n  const = ;`);
   for (const lines of ["", 'const message = "oauthState";', "const tokens = await exchangeCode({ code });\n  if (state !== request.session.state) throw new Error();", 'if (state !== request.session.state) console.warn("mismatch");']) assert.ok(broken(lines), lines);
