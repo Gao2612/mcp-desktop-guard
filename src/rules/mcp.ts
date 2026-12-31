@@ -238,6 +238,16 @@ export const mcpRules: AuditRule[] = [
           const bareUrlArg = !/\(\s*(?:args|params|input)\./.test(_line);
           if (/isPrivateIp|isAllowedUrl|allowedHosts|169\.254\.169\.254|localhost|applySSRFSafeAgent|fetchGuard|guardedFetch|isBlockedAddress/i.test(nearby))
             return false;
+          // A named URL validator called earlier in the same function is the
+          // SSRF guard even when option handling pushes the fetch further
+          // down (e.g. validateDownloadUrl(url) ~20 lines above fetch(url)).
+          // Only the bare-url shape: tool-argument URLs still need a guard
+          // visibly adjacent to the request.
+          if (bareUrlArg) {
+            const preceding = context.lines.slice(Math.max(0, idx - 40), idx).join("\n");
+            if (/\b(?:validateDownloadUrl|validateUrl|assertSafeUrl|assertValidUrl|ensureSafeUrl)\s*\(/.test(preceding))
+              return false;
+          }
           // Browser frontend code fetches same-origin/API-base URLs; SSRF is
           // a server-side concern, so do not flag frontend/ trees.
           if (/(?:^|\/)frontend\//.test(context.relativePath)) return false;
@@ -506,7 +516,7 @@ export const mcpRules: AuditRule[] = [
       const explicitBindFindings = collectLineMatches(
         ctx,
         this,
-        /(?:\.listen\s*\([^)]{0,500}["']0\.0\.0\.0["']|host\s*[:=]\s*["']0\.0\.0\.0["']|ListenAndServe\s*\(\s*["']:?\d+["']|--host(?:=|\s+|["']\s*,\s*["'])0\.0\.0\.0\b|\bHOST\s*=\s*["']?0\.0\.0\.0\b|(?:getenv|environ\.get)\s*\([^)]{0,500}["']0\.0\.0\.0["']|process\.env\.\w+\s*(?:\|\||\?\?)\s*["']0\.0\.0\.0["'])/,
+        /(?:\.listen\s*\([^)]{0,500}["']0\.0\.0\.0["']|host\s*[:=]\s*["']0\.0\.0\.0["']|ListenAndServe\s*\(\s*["']:?\d+["']|--host(?:=|\s+|["']\s*,\s*["'])0\.0\.0\.0\b|\bHOST\s*=\s*["']?0\.0\.0\.0\b|(?:getenv|environ\.get)\s*\([^)]{0,500}["']0\.0\.0\.0["']|process\.env\.\w+\s*(?:\|\||\?\?)\s*["']0\.0\.0\.0["']|["']0\.0\.0\.0["']\s*,\s*["']--host["']|--host["'][^)\n]{0,80}default\s*=\s*["']0\.0\.0\.0["'])/,
         "Server listens on all network interfaces (`0.0.0.0` / unspecified host) without visible authentication or Origin/Host guard.",
         (_line, idx, context) => hasNoAuth && !isLocalBind(context, idx),
         { allowPureLiteralLines: true }
