@@ -317,3 +317,39 @@ test("MCP-010 accepts a check in a block that every request leaves past it", () 
   assert.equal(inTry("return error()", "\nexcept ValueError:\n    pass"), 1);
   assert.equal(inPython("if state:\n    if state not in self.logins:\n        return error()\nelse:\n    return error()"), 0);
 });
+
+test("MCP-010 looks at what the code does, not at the names in it", () => {
+  for (const lines of [
+    "const tokens = await exchangeCode({ code });\n  if (state !== request.session.state) throw new Error();",
+    'if (state !== request.session.state) console.warn("state mismatch");',
+    'if (state !== store.storedState) {\n    logger.warn("mismatch");\n    this.log.info(state);\n  }',
+    "const expectedState = request.cookies.state;",
+    "request.session.state = undefined;",
+    "const { storedState } = store;\n  log(storedState);",
+    'const message = "oauthState";',
+    "const tokens = await exchangeCode({ code });\n  verifyState(state);",
+    "function verifyState() {}",
+    "store.callback(url, { state });",
+    "const { state: given } = request.query;\n  store.callback(url, { state: given });"
+  ])
+    assert.ok(isReported(lines), lines);
+  for (const lines of [
+    "if (state !== request.session.state) throw new Error();",
+    "if (state !== request.session.state) {\n    console.warn(state);\n    return refuse();\n  }",
+    'if (state !== request.session.state) refuse();\n  else log("fine");',
+    "const isSame = state === store.saved;\n  if (!isSame) return refuse();",
+    "if (!verifyState(state)) return refuse();",
+    "await validateOAuthState(request);",
+    "if (!isValidState(request, state)) return refuse();",
+    "if (!timingSafeEqual(Buffer.from(state), Buffer.from(store.saved))) return refuse();",
+    "const claims = jwt.verify(state, store.secret);",
+    "return client.callback(store.uri, params, { state: request.session.state });",
+    "return client.authorizationCodeGrant(store.config, url, { expectedState: store.saved });",
+    "const params = client.validateAuthResponse(server, client, url, expectedState);",
+    'const form = new URLSearchParams();\n  form.set("grant_type", "authorization_code");\n  if (state !== store.saved) throw new Error();',
+    "const stored = await env.KV.get(`oauth:${state}`);\n  if (!stored) return refuse();",
+    'const stored = await env.KV.get("oauth:" + state);\n  if (!stored) return refuse();',
+    "if (!store.pending.delete(state)) return refuse();"
+  ])
+    assert.ok(!isReported(lines), lines);
+});

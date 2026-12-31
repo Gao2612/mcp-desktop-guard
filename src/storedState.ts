@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { visitAst } from "./ast.js";
 import { unwrap } from "./moduleCalls.js";
-import { leaves, visitOwn } from "./oauthState.js";
+import { calledName, leaves, visitOwn } from "./oauthState.js";
 
 /**
  * OAuth callbacks in JavaScript and TypeScript that look the `state` they were
@@ -14,6 +14,8 @@ import { leaves, visitOwn } from "./oauthState.js";
 
 const REQUEST_VALUE = { state: valuePattern("state"), code: valuePattern("code") };
 const LOOKUP = /^(?:get|take|find|load|consume|pop|lookup|fetch|read|verify|validate)(?![a-z])/;
+/** What tells whether something is there, or was until it is taken away: `logins.delete(state)`. */
+const KNOWS = /^(?:has|exists|includes|delete|del)$/;
 const STORES = /^(?:set|put|save|store|add|insert|update|create)(?![a-z])/;
 /** What a request brings along is not a store. */
 const FROM_REQUEST = /(?:^|\.)(?:searchParams|query|params|body|headers|formData)(?:\(\))?$/;
@@ -91,11 +93,6 @@ function isNothing(expr: ts.Expression): boolean {
 
 function isAbsent(inner: ts.Expression): boolean {
   return inner.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(inner) && inner.text === "undefined") || ts.isVoidExpression(inner);
-}
-
-function calledName(call: ts.CallExpression): string {
-  const callee = unwrap(call.expression);
-  return ts.isIdentifier(callee) || ts.isPropertyAccessExpression(callee) ? (ts.isIdentifier(callee) ? callee.text : callee.name.text) : "";
 }
 
 interface Given {
@@ -178,6 +175,9 @@ class Callback {
 
   private isState(expr: ts.Expression): boolean {
     const inner = unwrap(expr);
+    // `oauth:${state}`
+    if (ts.isTemplateExpression(inner)) return inner.templateSpans.some((span) => this.isState(span.expression));
+    if (ts.isBinaryExpression(inner)) return inner.operatorToken.kind === ts.SyntaxKind.PlusToken && (this.isState(inner.left) || this.isState(inner.right));
     return ts.isIdentifier(inner) ? this.holds(inner.text, inner.getStart(this.ast), "state") : isGiven(this.ast, inner, "state");
   }
 
@@ -212,7 +212,7 @@ class Callback {
     }
     if (!ts.isPrefixUnaryExpression(inner) || inner.operator !== ts.SyntaxKind.ExclamationToken) return false;
     const value = unwrap(inner.operand);
-    if (ts.isCallExpression(value)) return calledName(value) === "has" && this.asksStore(value);
+    if (ts.isCallExpression(value)) return KNOWS.test(calledName(value)) && this.asksStore(value);
     return ts.isIdentifier(value) && this.holds(value.text, inner.getStart(this.ast), "login");
   }
 

@@ -14,26 +14,86 @@ const STATE_NAME = /state$/i;
 /** `document.readyState` and the like say how far something is, not who asked for it. */
 const OTHER_STATE = /^(?:ready|connection|network|visibility|loading|signaling|iceConnection)State$/i;
 
+/** Functions that are there to check a state: `verifyState(state)`, `isValidOAuthState(request)`. */
+const STATE_CHECK = /^(?:(?:verify|validate|check|assert|ensure|match|compare|consume)(?:OAuth2?|Csrf|Auth|Login|Request|Returned|Callback)?State|isValid(?:OAuth2?|Csrf)?State|isStateValid)(?![a-z])/i;
+/** Functions that tell whether two texts are the same, or whether one was signed here. */
+const SAME = /equals?(?![a-z])|^(?:safe|constantTime)?compare(?![a-z])|^(?:verify|unseal|unsign|decrypt)(?![a-z])/i;
+/** Calls of OAuth libraries that are given the state to expect and check it themselves. */
+const LIBRARY_CALL = /^(?:callback|oauthCallback|authorizationCodeGrant|validateAuthResponse)$/;
+
 /**
- * Whether `state` is compared with a value that differs from login to login.
- * A test for `null`, a fixed value or `State.Closed` says nothing about who
- * started the login.
+ * Whether `state` is compared with a value that differs from login to login,
+ * or handed to something that does so, before the code is traded and with more
+ * than a line in the log to follow. A test for `null`, a fixed value or
+ * `State.Closed` says nothing about who started the login.
  */
-export function comparesState(ast: ts.SourceFile): boolean {
+export function checksState(ast: ts.SourceFile): boolean {
   const states = new Set<string>();
   visitAst(ast, (node) => {
     if (ts.isVariableDeclaration(node) && node.initializer && ts.isIdentifier(node.name) && STATE_SOURCE.test(withoutAwait(node.initializer).getText(ast))) states.add(node.name.text);
+    // const { state } = req.query
+    if (ts.isBindingElement(node) && ts.isIdentifier(node.name) && (node.propertyName ?? node.name).getText(ast) === "state") {
+      const holder = node.parent.parent;
+      if (ts.isVariableDeclaration(holder) && holder.initializer && /(?:^|\.)query$/.test(withoutAwait(holder.initializer).getText(ast))) states.add(node.name.text);
+    }
   });
   let found = false;
   visitAst(ast, (node) => {
-    if (found || !ts.isBinaryExpression(node) || !COMPARISONS.has(node.operatorToken.kind)) return;
-    const [left, right] = [withoutFallback(node.left), withoutFallback(node.right)];
-    found = !isFixed(left) && !isFixed(right) && (namesState(ast, left, states) || namesState(ast, right, states)) && !isTooLate(ast, node);
+    if (found) return;
+    const isCheck = ts.isCallExpression(node) ? callChecks(ast, node, states) : ts.isBinaryExpression(node) && COMPARISONS.has(node.operatorToken.kind) && compares(ast, node, states);
+    found = isCheck && !isTooLate(ast, node) && !isOnlyLogged(ast, node);
   });
   return found;
 }
 
+function compares(ast: ts.SourceFile, node: ts.BinaryExpression, states: ReadonlySet<string>): boolean {
+  const [left, right] = [withoutFallback(node.left), withoutFallback(node.right)];
+  return !isFixed(left) && !isFixed(right) && (namesState(ast, left, states) || namesState(ast, right, states));
+}
+
+function callChecks(ast: ts.SourceFile, call: ts.CallExpression, states: ReadonlySet<string>): boolean {
+  const name = calledName(call);
+  if (STATE_CHECK.test(name)) return call.arguments.length > 0;
+  const holdsState = (node: ts.Node, isExpected: boolean): boolean => {
+    if (ts.isFunctionLike(node)) return false;
+    // `callback(uri, params, { state: session.state })`; the state of the request itself is no reason to expect it.
+    if (isExpected && (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node))) {
+      const value = ts.isPropertyAssignment(node) ? withoutAwait(node.initializer) : node.name;
+      return /^(?:state|expectedState)$/.test(node.name.getText(ast)) && !(ts.isIdentifier(value) && states.has(value.text)) && !STATE_SOURCE.test(value.getText(ast));
+    }
+    if (!isExpected && ts.isExpression(node) && namesState(ast, node, states)) return true;
+    let found = false;
+    ts.forEachChild(node, (child) => void (found ||= holdsState(child, isExpected)));
+    return found;
+  };
+  if (SAME.test(name)) return call.arguments.some((argument) => holdsState(argument, false));
+  if (LIBRARY_CALL.test(name) && call.arguments.some((argument) => holdsState(argument, true))) return true;
+  return call.arguments.some(
+    (argument) => (ts.isIdentifier(argument) && argument.text === "expectedState") || (ts.isObjectLiteralExpression(argument) && argument.properties.some((property) => property.name?.getText(ast) === "expectedState"))
+  );
+}
+
+export function calledName(call: ts.CallExpression): string {
+  const callee = unwrap(call.expression);
+  return ts.isPropertyAccessExpression(callee) ? callee.name.text : ts.isIdentifier(callee) ? callee.text : "";
+}
+
+const LOG_CALL = /^(?:[\w.]*\.)?(?:console|log|logger|debug)(?:\.\w+)?$/i;
+
+/** `if (state !== saved) console.warn("mismatch")`, and on it goes. */
+function isOnlyLogged(ast: ts.SourceFile, check: ts.Node): boolean {
+  let node = check;
+  while (ts.isBinaryExpression(node.parent) || ts.isPrefixUnaryExpression(node.parent) || ts.isParenthesizedExpression(node.parent) || ts.isAwaitExpression(node.parent)) node = node.parent;
+  const { parent } = node;
+  if (!ts.isIfStatement(parent) || parent.expression !== node || parent.elseStatement) return false;
+  const steps = ts.isBlock(parent.thenStatement) ? parent.thenStatement.statements : [parent.thenStatement];
+  return steps.every((step) => ts.isExpressionStatement(step) && ts.isCallExpression(step.expression) && LOG_CALL.test(step.expression.expression.getText(ast)));
+}
+
 const TRADE = /(?:exchange|authorizationCode|^(?:get|fetch|request|obtain)(?:Access)?Tokens?(?![a-z]))/i;
+
+/** Calls that only write down what is to be sent. */
+const PREPARES = /^(?:set|append|push|add|assign|stringify|encode|from|String|concat)$/;
 
 /** Whether the steps ahead of a comparison, in the blocks around it, already trade the code. */
 function isTooLate(ast: ts.SourceFile, comparison: ts.Node): boolean {
@@ -47,15 +107,21 @@ function isTooLate(ast: ts.SourceFile, comparison: ts.Node): boolean {
   return false;
 }
 
+/** The answer for each statement; every comparison asks about all that stand ahead of it. */
+const trading = new WeakMap<ts.Statement, boolean>();
+
 function tradesCode(ast: ts.SourceFile, step: ts.Statement): boolean {
-  let found = false;
+  let found = trading.get(step);
+  if (found !== undefined) return found;
+  found = false;
   visitOwn(step, (node) => {
     if (found || !ts.isCallExpression(node) || node.arguments.length === 0) return;
     const values = node.arguments.map((argument) => argument.getText(ast)).join();
-    const callee = unwrap(node.expression);
-    const name = ts.isPropertyAccessExpression(callee) ? callee.name.text : callee.getText(ast);
+    const name = calledName(node);
+    if (PREPARES.test(name)) return;
     found = /["']authorization_code["']/.test(values) || (TRADE.test(name) && /\bcode\b/i.test(values));
   });
+  trading.set(step, found);
   return found;
 }
 

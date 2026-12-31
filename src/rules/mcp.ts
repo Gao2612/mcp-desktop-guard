@@ -5,7 +5,7 @@ import { isSelfContainedCommand } from "../constantCommand.js";
 import { isDemoVisitorText } from "../demoData.js";
 import { collectUncheckedRequests } from "../outboundRequests.js";
 import { isPinnedManifestRequest } from "../pinnedDownload.js";
-import { comparesState, comparesStateInText } from "../oauthState.js";
+import { checksState, comparesStateInText } from "../oauthState.js";
 import { checkedCodeLines } from "../storedState.js";
 import { isPlaceholderKey } from "../placeholderKey.js";
 import { isSettledCommand } from "../settledCommand.js";
@@ -689,16 +689,18 @@ export const mcpRules: AuditRule[] = [
         );
       const exchangesToken =
         /\b(?:grant_type|authorization_code|exchangeCode|token_endpoint)\b|\/oauth\/token\b/i.test(ctx.content);
-      const checksState =
-        /\b(?:expectedState|storedState|verifyState|validateState|session\.state|oauthState|stateMismatch)\b/i.test(ctx.content) ||
-        (ctx.ast && parsedCleanly(ctx.ast) ? comparesState(ctx.ast) : comparesStateInText(ctx.content));
+      // Names say little about code that can be read.
+      const isStateChecked = () =>
+        ctx.ast && parsedCleanly(ctx.ast)
+          ? checksState(ctx.ast)
+          : /\b(?:expectedState|storedState|verifyState|validateState|session\.state|oauthState|stateMismatch)\b/i.test(ctx.content) || comparesStateInText(ctx.content);
       let checkedLines: Set<number> | undefined;
       const isChecked = (line: number) => {
         checkedLines ??= ctx.ast ? checkedCodeLines(ctx.ast) : new Set(ctx.pythonAstHits?.filter((hit) => hit.kind === "state-lookup").map((hit) => hit.line));
         return checkedLines.has(line);
       };
       const missingStateFindings =
-        readsAuthCode && exchangesToken && !checksState
+        readsAuthCode && exchangesToken && !isStateChecked()
           ? collectLineMatches(
               ctx,
               this,
