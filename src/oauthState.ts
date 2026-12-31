@@ -156,8 +156,13 @@ const OPERAND = String.raw`(?:[\w.]|\[[^\][\n]{0,60}\]|\([^()\n]{0,60}\))+`;
 const LAST_OPERAND = new RegExp(`(${OPERAND})\\s*$`);
 const FIRST_OPERAND = new RegExp(`^\\s*(${OPERAND})`);
 
-/** The same for code that is only at hand as text, such as Python. */
-export function comparesStateInText(content: string): boolean {
+const CHECK_IN_TEXT = /(?<!\bdef\s+|\bfunction\s+|[\w$])(?:verify|validate|check|assert|ensure)_?(?:oauth2?_?|csrf_?)?state\s*\(/i;
+
+/** The same for code that is only at hand as text: Python that does not parse, or where there is no Python to parse it. */
+export function comparesStateInText(source: string): boolean {
+  // What a comment says is no check. A quote before the mark means that it can be part of a string.
+  const content = source.replace(/^([^"'`#\n]*)#.*$/gm, "$1").replace(/^([^"'`/\n]*)\/\/.*$/gm, "$1");
+  if (CHECK_IN_TEXT.test(content)) return true;
   for (const { 0: operator, index } of content.matchAll(/(?<![=!<>])[!=]==?(?!=)/g)) {
     const left = LAST_OPERAND.exec(content.slice(Math.max(0, index - 160), index))?.[1];
     const right = FIRST_OPERAND.exec(content.slice(index + operator.length, index + operator.length + 160))?.[1];

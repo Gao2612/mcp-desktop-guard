@@ -172,7 +172,7 @@ test("MCP-010 still reports a Python callback whose check of the state lets some
     ["tokens = await self.trade(code)\n" + check],
     ['form = {"code": code}\ntokens = await self.http.post(self.url, data=form)\n' + check],
     ["self.code = code\\nawait self.finish()\\n" + check],
-    ["tokens = await self.oauth.authorize_access_token(request)\n" + check],
+    ["tokens = await self.client.exchange_code(request)\n" + check],
     ["async def finish():\n    return await self.trade(code)\ntokens = await finish()\n" + check]
   ])
     assert.equal(inPython(lines, names?.replace("\n", "\n        ")), 1, lines);
@@ -353,3 +353,53 @@ test("MCP-010 looks at what the code does, not at the names in it", () => {
   ])
     assert.ok(!isReported(lines), lines);
 });
+
+const SAVED = 'request.session["state"]';
+
+test("MCP-010 looks at what Python does with the state, not at the names in it", () => {
+  for (const check of [
+    `tokens = await self.exchange_code(code)\nif state != ${SAVED}:\n    return error()`,
+    `tokens = await self.http.post(self.url, data={"grant_type": "authorization_code", "code": code})\nif tokens:\n    if state != ${SAVED}:\n        return error()`,
+    `if state != ${SAVED}:\n    log.warning("mismatch")`,
+    `if state != ${SAVED}:\n    pass`,
+    "expectedState = self.saved",
+    "session.state = None",
+    "# verify_state(state) and state != session.state",
+    'text = "if state != session.state: abort()"',
+    "def verify_state(value):\n    return True",
+    "tokens = await self.exchange_code(code)\nself.verify_state(state)",
+    "data = json.loads(base64.b64decode(state))",
+    "tokens = await self.client.fetch_token(self.url, state=state)",
+    'if state != State.CLOSED:\n    return error()'
+  ])
+    assert.equal(inPython(check), 1, check);
+  for (const check of [
+    `if state != ${SAVED}:\n    return error()`,
+    `if (state or "") != ${SAVED}:\n    log.warning("mismatch")\n    return error()`,
+    `if state != ${SAVED}:\n    log.warning("mismatch")\nelse:\n    log.info("fine")`,
+    `if str(state) != self.saved_state:\n    abort(400)`,
+    `assert state == ${SAVED}`,
+    `is_same = state == ${SAVED}\nif not is_same:\n    return error()`,
+    'if state != request.session.pop("oauth_state", None):\n    return error()',
+    "if not hmac.compare_digest(state.encode(), self.saved.encode()):\n    return error()",
+    "if not self._verify_state(state):\n    return error()",
+    "if not is_valid_state(state):\n    return error()",
+    "claims = jwt.decode(state, self.key)",
+    "claims = self.serializer.loads(state)",
+    "tokens = await self.oauth.google.authorize_access_token(request)",
+    `flow = Flow.from_client_config(self.config, state=${SAVED})`,
+    `form = {}\nform.update(grant_type="authorization_code", code=code)\nif state != ${SAVED}:\n    return error()`
+  ])
+    assert.equal(inPython(check), 0, check);
+});
+
+test("MCP-010 reads code that does not parse as well as it can", () => {
+  const broken = (lines: string) => isReported(`${lines}\n  const = ;`);
+  for (const lines of ["", 'const message = "oauthState";', "const tokens = await exchangeCode({ code });\n  if (state !== request.session.state) throw new Error();", 'if (state !== request.session.state) console.warn("mismatch");']) assert.ok(broken(lines), lines);
+  assert.ok(!broken("if (state !== request.session.state) throw new Error();"));
+  // Python 2, which no Python 3 parses.
+  const old = (check: string) => inPython(`${check}\nprint "done"`);
+  for (const check of ["pass", "expectedState = 1", "# if state != session.state", "def verify_state(value):\n    pass"]) assert.equal(old(check), 1, check);
+  for (const check of ["if state != session.state:\n    return error()", 'if state != session["state"]:\n    return error()', "verify_state(state)"]) assert.equal(old(check), 0, check);
+});
+

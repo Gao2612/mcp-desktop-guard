@@ -689,11 +689,11 @@ export const mcpRules: AuditRule[] = [
         );
       const exchangesToken =
         /\b(?:grant_type|authorization_code|exchangeCode|token_endpoint)\b|\/oauth\/token\b/i.test(ctx.content);
-      // Names say little about code that can be read.
-      const isStateChecked = () =>
-        ctx.ast && parsedCleanly(ctx.ast)
-          ? checksState(ctx.ast)
-          : /\b(?:expectedState|storedState|verifyState|validateState|session\.state|oauthState|stateMismatch)\b/i.test(ctx.content) || comparesStateInText(ctx.content);
+      // Names say little: what counts is what the code does with the state.
+      const isStateChecked = () => {
+        if (ctx.ast) return checksState(ctx.ast);
+        return ctx.pythonAstHits ? ctx.pythonAstHits.some((hit) => hit.kind === "state-check") : comparesStateInText(ctx.content);
+      };
       let checkedLines: Set<number> | undefined;
       const isChecked = (line: number) => {
         checkedLines ??= ctx.ast ? checkedCodeLines(ctx.ast) : new Set(ctx.pythonAstHits?.filter((hit) => hit.kind === "state-lookup").map((hit) => hit.line));
