@@ -172,7 +172,7 @@ test("MCP-010 still reports a Python callback whose check of the state lets some
     ["tokens = await self.trade(code)\n" + check],
     ['form = {"code": code}\ntokens = await self.http.post(self.url, data=form)\n' + check],
     ["self.code = code\\nawait self.finish()\\n" + check],
-    ["tokens = await self.oauth.authorize_access_token(request)\n" + check],
+    ["tokens = await self.client.exchange_code(request)\n" + check],
     ["async def finish():\n    return await self.trade(code)\ntokens = await finish()\n" + check]
   ])
     assert.equal(inPython(lines, names?.replace("\n", "\n        ")), 1, lines);
@@ -352,4 +352,174 @@ test("MCP-010 looks at what the code does, not at the names in it", () => {
     "if (!store.pending.delete(state)) return refuse();"
   ])
     assert.ok(!isReported(lines), lines);
+});
+
+const SAVED = 'request.session["state"]';
+
+test("MCP-010 looks at what Python does with the state, not at the names in it", () => {
+  for (const check of [
+    `tokens = await self.exchange_code(code)\nif state != ${SAVED}:\n    return error()`,
+    `tokens = await self.http.post(self.url, data={"grant_type": "authorization_code", "code": code})\nif tokens:\n    if state != ${SAVED}:\n        return error()`,
+    `if state != ${SAVED}:\n    log.warning("mismatch")`,
+    `if state != ${SAVED}:\n    pass`,
+    "expectedState = self.saved",
+    "session.state = None",
+    "# verify_state(state) and state != session.state",
+    'text = "if state != session.state: abort()"',
+    "def verify_state(value):\n    return True",
+    "tokens = await self.exchange_code(code)\nself.verify_state(state)",
+    "data = json.loads(base64.b64decode(state))",
+    "tokens = await self.client.fetch_token(self.url, state=state)",
+    'if state != State.CLOSED:\n    return error()'
+  ])
+    assert.equal(inPython(check), 1, check);
+  for (const check of [
+    `if state != ${SAVED}:\n    return error()`,
+    `if (state or "") != ${SAVED}:\n    log.warning("mismatch")\n    return error()`,
+    `if state != ${SAVED}:\n    log.warning("mismatch")\nelse:\n    log.info("fine")`,
+    `if str(state) != self.saved_state:\n    abort(400)`,
+    `assert state == ${SAVED}`,
+    `is_same = state == ${SAVED}\nif not is_same:\n    return error()`,
+    'if state != request.session.pop("oauth_state", None):\n    return error()',
+    "if not hmac.compare_digest(state.encode(), self.saved.encode()):\n    return error()",
+    "if not self._verify_state(state):\n    return error()",
+    "if not is_valid_state(state):\n    return error()",
+    "claims = jwt.decode(state, self.key)",
+    "claims = self.serializer.loads(state)",
+    "tokens = await self.oauth.google.authorize_access_token(request)",
+    `flow = Flow.from_client_config(self.config, state=${SAVED})`,
+    `form = {}\nform.update(grant_type="authorization_code", code=code)\nif state != ${SAVED}:\n    return error()`
+  ])
+    assert.equal(inPython(check), 0, check);
+});
+
+test("MCP-010 reports a check that is skipped when nothing was stored, or when the state is left out", () => {
+  const saved = "request.session.state";
+  for (const lines of [
+    `if (${saved} && state !== ${saved}) throw new Error();`,
+    `if (state !== ${saved} && ${saved}) return refuse();`,
+    `if (request.session?.state != null && state !== ${saved}) throw new Error();`,
+    `if (state && state !== ${saved}) throw new Error();`,
+    `if (!!${saved} && state !== ${saved}) throw new Error();`,
+    `if (${saved}) {\n    if (state !== ${saved}) throw new Error();\n  }`,
+    `const isWrong = ${saved} && state !== ${saved};\n  if (isWrong) throw new Error();`,
+    // Without a state, the code is still traded below.
+    `if (state) {\n    if (state !== ${saved}) throw new Error();\n    return exchangeCode({ code });\n  }`
+  ])
+    assert.ok(isReported(lines), lines);
+  for (const lines of [
+    `if (!${saved} || state !== ${saved}) throw new Error();`,
+    `if (!${saved}) return refuse();\n  if (${saved} && state !== ${saved}) throw new Error();`,
+    `if (!code || !state) return refuse();\n  if (state && state !== ${saved}) throw new Error();`,
+    `if (${saved} === undefined) return refuse();\n  if (${saved} && state !== ${saved}) throw new Error();`,
+    `if (${saved}) {\n    if (state !== ${saved}) throw new Error();\n  } else {\n    return refuse();\n  }`,
+    `if (store.isReady && state !== ${saved}) throw new Error();`,
+    `if (${saved} && state === ${saved}) return exchangeCode({ code });`
+  ])
+    assert.ok(!isReported(lines), lines);
+  for (const check of [
+    `if ${SAVED} and state != ${SAVED}:\n    return error()`,
+    `if state and state != ${SAVED}:\n    return error()`,
+    `if self.saved_state is not None and state != self.saved_state:\n    return error()`,
+    `if self.saved_state:\n    if state != self.saved_state:\n        return error()`
+  ])
+    assert.equal(inPython(check), 1, check);
+  for (const check of [
+    `if not self.saved_state or state != self.saved_state:\n    return error()`,
+    `if not state:\n    return error()\nif state and state != ${SAVED}:\n    return error()`,
+    `if not all([code, state]):\n    return error()\nif state and state != ${SAVED}:\n    return error()`,
+    `if self.saved_state is None:\n    abort(400)\nif self.saved_state and state != self.saved_state:\n    return error()`,
+    `if state:\n    if state != ${SAVED}:\n        return error()\n    return await self.exchange_code(code)`
+  ])
+    // The last one still trades the code below, for a request without a state.
+    assert.equal(inPython(check), check.endsWith("(code)") ? 1 : 0, check);
+});
+
+test("MCP-010 does not count a state that is compared with itself", () => {
+  const read = 'url.searchParams.get("state")';
+  for (const lines of [
+    `if (state !== ${read}) throw new Error();`,
+    `if (${read} !== ${read}) throw new Error();`,
+    "const given = state;\n  if (given !== state) throw new Error();",
+    `const given = ${read} ?? "";\n  const again = given;\n  if (again !== state) throw new Error();`,
+    "if (state === state) log();\n  if (timingSafeEqual(state, state)) log();"
+  ])
+    assert.ok(isReported(lines), lines);
+  for (const lines of [
+    "let given = state;\n  given = store.saved;\n  if (given !== state) throw new Error();",
+    `const check = (saved) => {\n    if (saved !== ${read}) throw new Error();\n  };\n  check(store.saved);`,
+    `const saved = store.state;\n  if (saved !== ${read}) throw new Error();`
+  ])
+    assert.ok(!isReported(lines), lines);
+  for (const check of ['if state != request.query_params.get("state"):\n    return error()', "given = state\nif given != state:\n    return error()", "if not compare_digest(state, state):\n    return error()"]) assert.equal(inPython(check), 1, check);
+  for (const check of ["given = state\ngiven = self.saved\nif given != state:\n    return error()", 'saved = self.state\nif saved != request.query_params.get("state"):\n    return error()']) assert.equal(inPython(check), 0, check);
+});
+
+test("MCP-010 knows a comparison with undefined or null, and a trade only for a login that is there", () => {
+  const trade = "return exchangeCode({ code });";
+  for (const lines of [
+    "const login = store.get(state);\n  if (login === undefined) throw new Error();",
+    "const login = await store.get(state);\n  if (login === null) return refuse();",
+    'const login = store.get(state);\n  if (typeof login === "undefined") return refuse();',
+    "const login = await store.get(state);\n  if (undefined === login || login.used) return refuse();",
+    "const login = store.get(state);\n  if (login !== undefined) {\n    log();\n  } else {\n    return refuse();\n  }"
+  ])
+    assert.ok(!isReported(lines), lines);
+  for (const lines of [
+    // A Map has undefined for what it does not hold, a key-value store null.
+    "const logins = new Map();\n  const login = logins.get(state);\n  if (login === null) throw new Error();",
+    "const login = await env.KV.get(state);\n  if (login === undefined) throw new Error();",
+    "let login;\n  if (state) login = await store.get(state);\n  if (login === null) throw new Error();",
+    "let login = null;\n  if (state) login = await store.get(state);\n  if (login === undefined) throw new Error();",
+    "const login = store.get(state);\n  if (login !== undefined) throw new Error();",
+    'const login = store.get(state);\n  if (typeof login !== "undefined") return refuse();',
+    'const login = await env.KV.get(state);\n  if (typeof login === "undefined") return refuse();',
+    "const login = store.get(state);\n  if (login) log();"
+  ])
+    assert.ok(isReported(lines), lines);
+  // The line that follows these is the only other trade, so it is left out.
+  const only = (lines: string) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mdg-state-"));
+    try {
+      const source = `export async function callback(request, store) {\n  const url = new URL(request.url);\n  const code = url.searchParams.get("code");\n  const state = url.searchParams.get("state");\n  const login = store.get(state);\n  ${lines}\n  return refuse();\n}\n`;
+      fs.writeFileSync(path.join(dir, "callback.js"), source, "utf8");
+      return scanDirectory({ targetDir: dir, ruleIds: ["MCP-010"] }).findings.length;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  for (const lines of [`if (login) {\n    ${trade}\n  }`, `if (login && !login.used) ${trade}`, `if (login !== undefined) ${trade}`, `if (store.has(state)) ${trade}`, `if (!login) log();\n  else ${trade}`, "const tokens = login ? await exchangeCode({ code }) : null;", "return login && exchangeCode({ code });"])
+    assert.equal(only(lines), 0, lines);
+  for (const lines of [`if (login || store.isOpen) ${trade}`, `if (login) log();\n  ${trade}`, `if (!login) ${trade}`, `if (login) {\n    ${trade}\n  } else {\n    ${trade}\n  }`, "const tokens = login ? null : await exchangeCode({ code });", "return login || exchangeCode({ code });"])
+    assert.equal(only(lines), 1, lines);
+  const inPy = (lines: string) =>
+    countIn(["def callback():", '    code = request.args.get("code")', '    state = request.args.get("state")', "    login = logins.get(state)", ...lines.split("\n").map((line) => `    ${line}`), "    return error()"].join("\n"));
+  const post = 'return requests.post(URL, data={"grant_type": "authorization_code", "code": code})';
+  for (const lines of [`if login:\n    ${post}`, `if login is not None and not login.used:\n    ${post}`, `if state in logins:\n    ${post}`, `if not login:\n    log.info("x")\nelse:\n    ${post}`]) assert.equal(inPy(lines), 0, lines);
+  for (const lines of [`if login or DEBUG:\n    ${post}`, `if login:\n    log.info("x")\n${post}`, `if login:\n    ${post}\nelse:\n    ${post}`]) assert.equal(inPy(lines), 1, lines);
+});
+
+test("MCP-010 reads code that does not parse as well as it can", () => {
+  const broken = (lines: string) => isReported(`${lines}\n  const = ;`);
+  for (const lines of ["", 'const message = "oauthState";', "const tokens = await exchangeCode({ code });\n  if (state !== request.session.state) throw new Error();", 'if (state !== request.session.state) console.warn("mismatch");']) assert.ok(broken(lines), lines);
+  assert.ok(!broken("if (state !== request.session.state) throw new Error();"));
+  // Python 2, which no Python 3 parses.
+  const old = (check: string) => inPython(`${check}\nprint "done"`);
+  for (const check of ["pass", "expectedState = 1", "# if state != session.state", "def verify_state(value):\n    pass"]) assert.equal(old(check), 1, check);
+  for (const check of ["if state != session.state:\n    return error()", 'if state != session["state"]:\n    return error()', "verify_state(state)"]) assert.equal(old(check), 0, check);
+});
+
+test("MCP-010 stays fast on a callback with thousands of checks", () => {
+  const started = Date.now();
+  const skipped = "if (saved && state !== saved) throw new Error();\n".repeat(4000);
+  assert.ok(isReported(skipped));
+  assert.equal(inPython("if self.saved and state != self.saved:\n    return error()\n".repeat(4000).trimEnd()), 1);
+  // A name of its own in each check: neither the number of names nor the length of a condition may multiply the time.
+  const each = (count: number, write: (name: string) => string) => Array.from({ length: count }, (_, index) => write(`saved${index}`)).join("");
+  assert.ok(isReported(each(4000, (name) => `if (session.${name} && state !== session.${name}) throw new Error();\n`)));
+  assert.ok(isReported(`if (${each(3000, (name) => `session.${name} && state !== session.${name} && `)}true) throw new Error();`));
+  // Python that takes too long is read as text, where this passes for a check.
+  assert.equal(inPython(each(4000, (name) => `if self.${name} and state != self.${name}:\n    return error()\n`).trimEnd()), 1);
+  assert.equal(inPython(`if ${each(4000, (name) => `self.${name} and state != self.${name} and `)}True:\n    return error()`), 1);
+  assert.ok(Date.now() - started < 20_000, `${Date.now() - started} ms`);
 });

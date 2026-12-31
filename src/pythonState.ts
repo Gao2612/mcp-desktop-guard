@@ -109,20 +109,25 @@ class Callback:
         items = [*node.args, *(kw.value for kw in node.keywords)]
         return any(self.is_state(item, position(node)) for item in [*items, *(key for item in items if isinstance(item, ast.Dict) for key in item.keys)])
 
-    def refused(self, test):
-        """Whether the lack of a stored login alone makes a condition true: "not login", "login is None or expired", "state not in logins"."""
+    def without_login(self, test):
+        """What a condition comes to if nothing is stored for the state, whatever else holds: "not login or expired" is true then, "login and fresh" false. None if that depends on more."""
         if isinstance(test, ast.BoolOp):
-            return isinstance(test.op, ast.Or) and any(self.refused(value) for value in test.values)
-        if isinstance(test, ast.UnaryOp):
-            return isinstance(test.op, ast.Not) and isinstance(test.operand, ast.Name) and self.is_always(test.operand.id, position(test), "login")
+            settles = isinstance(test.op, ast.Or)
+            sides = [self.without_login(value) for value in test.values]
+            return settles if settles in sides else None if None in sides else not settles
+        if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+            answer = self.without_login(test.operand)
+            return None if answer is None else not answer
+        if isinstance(test, ast.Name):
+            return False if self.is_always(test.id, position(test), "login") else None
         if not isinstance(test, ast.Compare) or len(test.ops) != 1:
-            return False
-        other = test.comparators[0]
-        if isinstance(test.ops[0], ast.NotIn):
-            return self.is_state(test.left, position(test)) and is_store(other) and not self.is_stored(position(test))
-        if not isinstance(test.ops[0], (ast.Is, ast.Eq)) or not isinstance(test.left, ast.Name) or not is_none(other):
-            return False
-        return self.is_always(test.left.id, position(test), "login or None")
+            return None
+        op, other = test.ops[0], test.comparators[0]
+        if isinstance(op, (ast.In, ast.NotIn)):
+            return isinstance(op, ast.NotIn) if self.is_state(test.left, position(test)) and is_store(other) and not self.is_stored(position(test)) else None
+        if not isinstance(op, (ast.Is, ast.Eq, ast.IsNot, ast.NotEq)) or not isinstance(test.left, ast.Name) or not is_none(other):
+            return None
+        return isinstance(op, (ast.Is, ast.Eq)) if self.is_always(test.left.id, position(test), "login or None") else None
 
     def trades(self):
         """The places that may trade the code: calls that are given it, or are named after a token, and what it is kept in. None if they cannot be told."""
@@ -159,9 +164,15 @@ class Callback:
             return False
         first, last = min(map(position, trades)), max(map(position, trades))
         for step in self.own:
-            if not isinstance(step, ast.If) or not isinstance(step.body[-1], (ast.Return, ast.Raise)) or not self.refused(step.test):
+            answer = self.without_login(step.test) if isinstance(step, ast.If) else None
+            if answer is None:
                 continue
-            leaves = isinstance(step.body[-1], ast.Return)
+            without, within = (step.body, step.orelse) if answer else (step.orelse, step.body)
+            if within and position(within[0]) <= first and last < (within[-1].end_lineno, within[-1].end_col_offset):
+                return True
+            if not without or not isinstance(without[-1], (ast.Return, ast.Raise)):
+                continue
+            leaves = isinstance(without[-1], ast.Return)
             while id(step) in self.places:
                 around, block, place = self.places[id(step)]
                 if place + 1 < len(block) and position(block[place + 1]) <= first and last < (block[-1].end_lineno, block[-1].end_col_offset):

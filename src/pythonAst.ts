@@ -3,10 +3,11 @@ import path from "node:path";
 import { PY_ARCHIVES } from "./pythonArchives.js";
 import { PY_SHELLS } from "./pythonShells.js";
 import { PY_STATE } from "./pythonState.js";
+import { PY_STATE_CHECKS } from "./pythonStateChecks.js";
 import { PY_STORED_CODE } from "./pythonStoredCode.js";
 
 export interface PythonAstHit {
-  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "unpack" | "own" | "start" | "checked" | "tool" | "approval-flag" | "approval-argument" | "archive" | "state-lookup";
+  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "unpack" | "own" | "start" | "checked" | "tool" | "approval-flag" | "approval-argument" | "archive" | "state-lookup" | "state-check";
   line: number;
   column: number;
   detail: string;
@@ -759,8 +760,10 @@ def in_private_folder(value):
 ${PY_STORED_CODE}
 ${PY_ARCHIVES}
 ${PY_STATE}
+${PY_STATE_CHECKS}
 hits = stored_steps() + approvals
 hits += [{"kind": "state-lookup", "line": read.end_lineno, "column": read.col_offset + 1, "detail": ""} for read in checked_codes()]
+hits += [{"kind": "state-check", "line": check.lineno, "column": check.col_offset + 1, "detail": ""} for check in state_checks()]
 for node in nodes_of(ast.Call):
     line = getattr(node, "lineno", 1)
     col = getattr(node, "col_offset", 0) + 1

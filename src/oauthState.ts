@@ -37,17 +37,47 @@ export function checksState(ast: ts.SourceFile): boolean {
       if (ts.isVariableDeclaration(holder) && holder.initializer && /(?:^|\.)query$/.test(withoutAwait(holder.initializer).getText(ast))) states.add(node.name.text);
     }
   });
+  const own = requestNames(ast);
   let found = false;
   visitAst(ast, (node) => {
     if (found) return;
-    const isCheck = ts.isCallExpression(node) ? callChecks(ast, node, states) : ts.isBinaryExpression(node) && COMPARISONS.has(node.operatorToken.kind) && compares(ast, node, states);
-    found = isCheck && !isTooLate(ast, node) && !isOnlyLogged(ast, node);
+    const isCheck = ts.isCallExpression(node) ? callChecks(ast, node, states) : ts.isBinaryExpression(node) && COMPARISONS.has(node.operatorToken.kind) && compares(ast, node, states, own);
+    found = isCheck && !isTooLate(ast, node) && !isOnlyLogged(ast, node) && !(ts.isBinaryExpression(node) && isSkipped(ast, node));
   });
   return found;
 }
 
-function compares(ast: ts.SourceFile, node: ts.BinaryExpression, states: ReadonlySet<string>): boolean {
+/** Names that stand for the state of the request wherever a file has them, also by way of another such name. */
+function requestNames(ast: ts.SourceFile): ReadonlySet<string> {
+  const values = new Map<string, Array<ts.Expression | undefined>>();
+  const add = (name: ts.Node, value?: ts.Expression) => {
+    if (!ts.isIdentifier(name)) return;
+    const list = values.get(name.text);
+    if (list) list.push(value);
+    else values.set(name.text, [value]);
+  };
+  const own = new Set<string>();
+  visitAst(ast, (node) => {
+    if (ts.isVariableDeclaration(node)) {
+      if (node.initializer) add(node.name, node.initializer);
+    } else if (ts.isParameter(node) || ts.isBindingElement(node)) add(node.name);
+    else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) add(unwrap(node.left), node.right);
+  });
+  for (let step = 0, size = -1; step < 8 && size !== own.size; step++) {
+    size = own.size;
+    for (const [name, list] of values) if (list.every((value) => value && isFromRequest(ast, withoutFallback(withoutAwait(value)), own))) own.add(name);
+  }
+  return own;
+}
+
+function isFromRequest(ast: ts.SourceFile, expr: ts.Expression, own: ReadonlySet<string>): boolean {
+  return ts.isIdentifier(expr) ? own.has(expr.text) : STATE_SOURCE.test(expr.getText(ast));
+}
+
+function compares(ast: ts.SourceFile, node: ts.BinaryExpression, states: ReadonlySet<string>, own: ReadonlySet<string>): boolean {
   const [left, right] = [withoutFallback(node.left), withoutFallback(node.right)];
+  // The state of the request is always the same as itself.
+  if (isFromRequest(ast, left, own) && isFromRequest(ast, right, own)) return false;
   return !isFixed(left) && !isFixed(right) && (namesState(ast, left, states) || namesState(ast, right, states));
 }
 
@@ -90,10 +120,131 @@ function isOnlyLogged(ast: ts.SourceFile, check: ts.Node): boolean {
   return steps.every((step) => ts.isExpressionStatement(step) && ts.isCallExpression(step.expression) && LOG_CALL.test(step.expression.expression.getText(ast)));
 }
 
+/** The same thing however it is written: `session?.state` and `session.state`. */
+function written(ast: ts.SourceFile, expr: ts.Expression): string {
+  return withoutFallback(expr).getText(ast).replace(/\?\.(?=[\w$])/g, ".").replace(/\s+/g, "");
+}
+
+/** What `a && b && c` joins, in order. Not by recursion, since a chain can have thousands of parts. */
+export function joined(condition: ts.Expression, kind: ts.SyntaxKind): ts.Expression[] {
+  const [parts, open]: [ts.Expression[], ts.Expression[]] = [[], [condition]];
+  for (let next = open.pop(); next; next = open.pop()) {
+    const inner = unwrap(next);
+    if (ts.isBinaryExpression(inner) && inner.operatorToken.kind === kind) open.push(inner.right, inner.left);
+    else parts.push(inner);
+  }
+  return parts;
+}
+
+/** The values that settle a condition by being missing: each of them makes `!a || !b` true, and `a && b` false. */
+function settledWithout(ast: ts.SourceFile, condition: ts.Expression, result: boolean): Set<string> {
+  const inner = unwrap(condition);
+  if (ts.isPrefixUnaryExpression(inner) && inner.operator === ts.SyntaxKind.ExclamationToken) return settledWithout(ast, inner.operand, !result);
+  if (!ts.isBinaryExpression(inner)) return new Set(result ? [] : [written(ast, inner)]);
+  const { kind } = inner.operatorToken;
+  if (kind === ts.SyntaxKind.BarBarToken || kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+    const parts = joined(inner, kind);
+    const found = new Set<string>();
+    // One part is enough for an "or" to be true and for an "and" to be false.
+    if (result === (kind === ts.SyntaxKind.BarBarToken)) {
+      for (const part of parts) for (const value of settledWithout(ast, part, result)) found.add(value);
+      return found;
+    }
+    let common = settledWithout(ast, parts[0]!, result);
+    for (const part of parts.slice(1)) {
+      if (common.size === 0) break;
+      const others = settledWithout(ast, part, result);
+      common = new Set([...common].filter((value) => others.has(value)));
+    }
+    return common;
+  }
+  const isAbsent = (expr: ts.Expression) => /^(?:null|undefined|""|'')$/.test(unwrap(expr).getText(ast));
+  if (!COMPARISONS.has(kind) || result !== (kind === ts.SyntaxKind.EqualsEqualsToken || kind === ts.SyntaxKind.EqualsEqualsEqualsToken)) return new Set();
+  return new Set([...(isAbsent(inner.right) ? [written(ast, inner.left)] : []), ...(isAbsent(inner.left) ? [written(ast, inner.right)] : [])]);
+}
+
+// Each condition and each function is gone through once, however many comparisons ask for it.
+const skippedWithout = new WeakMap<ts.Expression, Set<string>>();
+const partsWithout = new WeakMap<ts.Expression, Map<string, ts.Expression | undefined>>();
+const required = new WeakMap<ts.Node, Set<string>>();
+
+function skipsWithout(ast: ts.SourceFile, condition: ts.Expression, value: string): boolean {
+  let values = skippedWithout.get(condition);
+  if (!values) skippedWithout.set(condition, (values = settledWithout(ast, condition, false)));
+  return values.has(value);
+}
+
+/** Whether another part of `a && b && c` than this one is false if a value is missing. */
+function skipsBeside(ast: ts.SourceFile, chain: ts.Expression, own: ts.Expression, value: string): boolean {
+  let parts = partsWithout.get(chain);
+  if (!parts) {
+    partsWithout.set(chain, (parts = new Map()));
+    // The part that a value settles, or undefined if there is more than one.
+    for (const part of joined(chain, ts.SyntaxKind.AmpersandAmpersandToken)) for (const name of settledWithout(ast, part, false)) parts.set(name, parts.has(name) ? undefined : part);
+  }
+  return parts.has(value) && parts.get(value) !== own;
+}
+
+const isAnd = (node: ts.Node): node is ts.BinaryExpression => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
+
+/**
+ * Whether the comparison is only made if there is something to compare, as in
+ * `if (session.state && state !== session.state) throw`, and nothing else turns
+ * the request away when there is not: whoever leaves it out gets through.
+ */
+function isSkipped(ast: ts.SourceFile, comparison: ts.BinaryExpression): boolean {
+  const { kind } = comparison.operatorToken;
+  if (kind !== ts.SyntaxKind.ExclamationEqualsToken && kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken) return false;
+  const values = [written(ast, comparison.left), written(ast, comparison.right)];
+  const skippable = new Set<string>();
+  let node: ts.Node = comparison;
+  for (; node.parent && !ts.isFunctionLike(node); node = node.parent) {
+    const { parent } = node;
+    if (isAnd(parent)) {
+      const own = unwrap(node as ts.Expression);
+      let chain: ts.Expression = parent;
+      while (isAnd(chain.parent) || (ts.isExpression(chain.parent) && unwrap(chain.parent) === unwrap(chain))) chain = chain.parent;
+      for (const value of values) if (skipsBeside(ast, chain, own, value)) skippable.add(value);
+      node = chain;
+    } else if (ts.isIfStatement(parent) && parent.thenStatement === node && !(parent.elseStatement && leaves(parent.elseStatement))) {
+      const found = values.filter((value) => skipsWithout(ast, parent.expression, value));
+      if (found.length > 0 && tradesAfter(ast, parent)) found.forEach((value) => skippable.add(value));
+    }
+  }
+  return skippable.size > 0 && [...skippable].some((value) => !requiredIn(ast, node).has(value));
+}
+
+/** The values without which a function turns the request away. */
+function requiredIn(ast: ts.SourceFile, scope: ts.Node): Set<string> {
+  let values = required.get(scope);
+  if (!values) {
+    const found = (values = new Set<string>());
+    required.set(scope, found);
+    visitOwn(ts.isFunctionLike(scope) ? ((scope as ts.FunctionLikeDeclaration).body ?? scope) : scope, (node) => {
+      if (ts.isIfStatement(node) && leaves(node.thenStatement)) for (const value of settledWithout(ast, node.expression, true)) found.add(value);
+    });
+  }
+  return values;
+}
+
 const TRADE = /(?:exchange|authorizationCode|^(?:get|fetch|request|obtain)(?:Access)?Tokens?(?![a-z]))/i;
 
 /** Calls that only write down what is to be sent. */
 const PREPARES = /^(?:set|append|push|add|assign|stringify|encode|from|String|concat)$/;
+
+const lastTrades = new WeakMap<ts.Block, number>();
+
+/** Whether the code is traded after a step, where also those get to that the step let pass. */
+function tradesAfter(ast: ts.SourceFile, step: ts.Statement): boolean {
+  for (let node: ts.Node = step; node.parent && !ts.isFunctionLike(node); node = node.parent) {
+    const block = node.parent;
+    if (!ts.isBlock(block)) continue;
+    let last = lastTrades.get(block);
+    if (last === undefined) lastTrades.set(block, (last = block.statements.filter((other) => tradesCode(ast, other)).at(-1)?.pos ?? -1));
+    if (last >= node.end) return true;
+  }
+  return false;
+}
 
 /** Whether the steps ahead of a comparison, in the blocks around it, already trade the code. */
 function isTooLate(ast: ts.SourceFile, comparison: ts.Node): boolean {
@@ -156,8 +307,13 @@ const OPERAND = String.raw`(?:[\w.]|\[[^\][\n]{0,60}\]|\([^()\n]{0,60}\))+`;
 const LAST_OPERAND = new RegExp(`(${OPERAND})\\s*$`);
 const FIRST_OPERAND = new RegExp(`^\\s*(${OPERAND})`);
 
-/** The same for code that is only at hand as text, such as Python. */
-export function comparesStateInText(content: string): boolean {
+const CHECK_IN_TEXT = /(?<!\bdef\s+|\bfunction\s+|[\w$])(?:verify|validate|check|assert|ensure)_?(?:oauth2?_?|csrf_?)?state\s*\(/i;
+
+/** The same for code that is only at hand as text: Python that does not parse, or where there is no Python to parse it. */
+export function comparesStateInText(source: string): boolean {
+  // What a comment says is no check. A quote before the mark means that it can be part of a string.
+  const content = source.replace(/^([^"'`#\n]*)#.*$/gm, "$1").replace(/^([^"'`/\n]*)\/\/.*$/gm, "$1");
+  if (CHECK_IN_TEXT.test(content)) return true;
   for (const { 0: operator, index } of content.matchAll(/(?<![=!<>])[!=]==?(?!=)/g)) {
     const left = LAST_OPERAND.exec(content.slice(Math.max(0, index - 160), index))?.[1];
     const right = FIRST_OPERAND.exec(content.slice(index + operator.length, index + operator.length + 160))?.[1];
