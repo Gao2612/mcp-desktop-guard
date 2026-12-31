@@ -51,3 +51,18 @@ test("MCP-004 still reports a key whatever stands around it", () => {
   }
   assert.ok(isReported(`const key = "sk-${"abcdefghijklmnop".split("").reverse().join("")}${RANDOM.slice(0, 14)}";`));
 });
+
+test("MCP-004 knows placeholders of every kind of key", () => {
+  for (const [start, rest] of [
+    ["gsk_", "x".repeat(48)],
+    ["sk-or-v1-", "0".repeat(64)],
+    ["sk-or-v1-", "your-openrouter-api-key-goes-here"],
+    ["pplx-", "x".repeat(48)],
+    ["xai-", "X".repeat(80)],
+    ["github_pat_", "x".repeat(50)],
+    ["github_pat_", "YOUR_TOKEN_HERE_REPLACE_THIS_WITH_YOUR_OWN_TOKEN"]
+  ])
+    assert.ok(!isReported(`const key = "${start}${rest}";`), start + rest);
+  // A real one next to such a word.
+  for (const key of [`gsk_test${RANDOM}${RANDOM}`, `github_pat_example_${RANDOM}${RANDOM}`, `sk-or-v1-example-${RANDOM}`, `xai-${RANDOM}${RANDOM}`]) assert.ok(isReported(`const key = "${key}";`), key);
+});

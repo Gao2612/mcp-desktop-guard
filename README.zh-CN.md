@@ -4,11 +4,11 @@
 
 面向 **Electron AI 桌面客户端**、**MCP（Model Context Protocol）Server** 及 **本地 AI 插件** 的防御性静态与供应链安全审计工具。
 
-`v1.6.2` 融合 **TypeScript Compiler API AST + 单文件/多跳跨文件污点追踪（ESM 与 CommonJS）**、**Python 标准库 AST 与 Go MCP 审计**、**Electron、Tauri 与 Docker/Compose 部署配置审计**、**实时 stdio/HTTP MCP `tools/list` SHA-256 哈希锁防 Rug Pull**、**增量 JSON / SARIF 2.1.0 基线 Diff（`--baseline`）**、**外部自定义 JSON 规则包（`--rules`）**、**只读 Unified Diff 自动修复补丁生成**、**内置只读 MCP Server 自审模式（`--mcp-server`）** 以及 **可选双引擎 LLM 语义复核**，全面覆盖桌面 AI 客户端壳层与 MCP 工具执行层的跨层高危风险。
+`v1.6.6` 融合 **TypeScript Compiler API AST + 单文件/多跳跨文件污点追踪（ESM 与 CommonJS）**、**Python 标准库 AST 与 Go MCP 审计**、**Electron、Tauri 与 Docker/Compose 部署配置审计**、**实时 stdio/HTTP MCP `tools/list` SHA-256 哈希锁防 Rug Pull**、**增量 JSON / SARIF 2.1.0 基线 Diff（`--baseline`）**、**外部自定义 JSON 规则包（`--rules`）**、**只读 Unified Diff 自动修复补丁生成**、**内置只读 MCP Server 自审模式（`--mcp-server`）** 以及 **可选双引擎 LLM 语义复核**，全面覆盖桌面 AI 客户端壳层与 MCP 工具执行层的跨层高危风险。
 
 ---
 
-## 核心特性（v1.6.2）
+## 核心特性（v1.6.6）
 
 - **35 条高信号防御规则**，全面映射到 **CWE**、**OWASP Agentic Top 10** 与 **Electron 官方安全清单**：
   - **Electron 桌面壳层（`EL-001` – `EL-006`）**：基于 TS AST（含文件内布尔常量追踪）精准检测 `nodeIntegration` / `contextIsolation`、`webSecurity` / `sandbox`、TLS 绕过、未校验协议的 `shell.openExternal`、未净化 HTML 渲染以及 `setWindowOpenHandler`。
@@ -20,9 +20,9 @@
 - **实时与离线 MCP `tools/list` SHA-256 哈希锁（`--pin-mcp` / `--pin-mcp-cmd` / `--pin-mcp-url` / `--lockfile`）**：支持直接探活本地 stdio 或 Streamable HTTP MCP Server（或离线 JSON），对规范化后的工具名、描述与 `inputSchema` 生成 `mcp-lock.json`，自动识别 Rug Pull 静默篡改、未授权影子工具新增、工具删除及内嵌投毒指令。
 - **内置只读 MCP Server 自审模式（`--mcp-server`）**：通过 stdio JSON-RPC 2.0 暴露 `scan_repository`、`generate_autofix_diff`、`verify_mcp_lockfile` 三个只读防御工具，供 Claude Desktop、Cursor 及各类 Coding Agent 直接调用自检。
 - **只读 Unified Diff 自动修复补丁（`--fix-diff` / `--fix-diff-out`）**：针对高确定性规则（`EL-001`、`EL-002`、`EL-003`、`MCP-007`）生成可直接 `git apply` 的标准补丁，不修改本地磁盘源码。
-- **可选双引擎 LLM 语义去误报（`--llm-triage` / `--llm-filter-fp`）**：支持用户自带 `ANTHROPIC_API_KEY` 或 `OPENAI_API_KEY` 对 High/Critical 告警进行二次语义复核。
+- **可选双引擎 LLM 语义去误报（`--llm-triage` / `--llm-filter-fp`）**：支持用户自带 `ANTHROPIC_API_KEY` 或 `OPENAI_API_KEY` 对 High/Critical 告警进行二次语义复核。发给模型的代码会遮住已知类型的密钥和 MCP 清单里的凭证。
 - **企业级增量基线 Diff（`--baseline`）与自定义规则包（`--rules`）**：支持基于历史 **JSON 或 SARIF 2.1.0** 基线仅对新增告警触发 CI 门禁，支持免改源码加载团队自定义 JSON 规则包；IDE 与 Agent 接入指南见 [docs/IDE_INTEGRATION.md](docs/IDE_INTEGRATION.md)。
-- **规则完整性快照与埋错自检**：内置规则定义 SHA-256 快照（`npm run snapshot:rules`）防止规则被静默弱化或降级，配合逐规则最小种子埋错自检与 **306 项单元测试** 保障零回归。
+- **规则完整性快照与埋错自检**：内置规则定义 SHA-256 快照（`npm run snapshot:rules`）防止规则被静默弱化或降级，配合逐规则最小种子埋错自检与 **322 项单元测试** 保障零回归。
 - **屏幕外代码提示**：告警代码被一长串空白（100 列以上）推到屏幕外时，报告会折叠空白、直接显示那段代码，并注明它原本看不见。
 - **未读源码提示**：规则覆盖 JavaScript/TypeScript、Python、Go，以及 HTML/Vue、shell、Dockerfile 和配置文件。其他语言的源码（Rust、Swift、Java、Kotlin、C/C++、PowerShell 等）会在每种报告里按语言写明文件数，且不给评分。Tauri 应用都含 Rust，因此同样适用：用其他方式检查过这部分代码后，加 `--exclude "*.rs"` 即可。
 - **基线抑制与安全评分**：支持 `.mcp-guard-ignore.json` 渐进式接入（需显式加 `--use-ignore-file`，Action 中为 `use-ignore-file: "true"`；否则只提示被扫仓库自带忽略文件，不会应用）、0–100 安全评分（包按模块格式各带一份的同一段代码只计一次，位置全部列出；A–F 等级；一个文件都没扫到、有源码文件没读到，或包的程序只在被跳过的编译目录里时不评分，`--fail-on` 会判失败）、Console/Markdown/JSON/**SARIF 2.1.0** 及 5 行 YAML GitHub Action（`action.yml`）。
@@ -56,7 +56,7 @@ npx github:Gao2612/mcp-desktop-guard /path/to/target-repo --exclude-tests
 
 ```yaml
 - name: Audit Electron & MCP security
-  uses: Gao2612/mcp-desktop-guard@v1.6.2
+  uses: Gao2612/mcp-desktop-guard@v1.6.6
   with:
     target: "."
     format: "sarif"
@@ -64,7 +64,7 @@ npx github:Gao2612/mcp-desktop-guard /path/to/target-repo --exclude-tests
     fail-on: "high"
 ```
 
-请不要使用 `v1.5.0` 和 `v1.6.0`：它们可能被所扫描的仓库诱使运行其中的代码。`v1.6.1` 已修复这个问题，`v1.6.2` 又改正了它的几处误报和漏报。默认不采用被扫仓库自带的 `.mcp-guard-ignore.json`；只有信任该仓库时，才设置 `use-ignore-file: "true"`。
+请不要使用 `v1.5.0` 和 `v1.6.0`：它们可能被所扫描的仓库诱使运行其中的代码。`v1.6.1` 已修复这个问题，`v1.6.6` 又改正了它的许多误报和漏报。默认不采用被扫仓库自带的 `.mcp-guard-ignore.json`；只有信任该仓库时，才设置 `use-ignore-file: "true"`。
 
 ---
 

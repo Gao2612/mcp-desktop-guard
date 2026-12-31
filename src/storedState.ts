@@ -1,0 +1,277 @@
+import ts from "typescript";
+import { visitAst } from "./ast.js";
+import { unwrap } from "./moduleCalls.js";
+import { calledName, leaves, visitOwn } from "./oauthState.js";
+
+/**
+ * OAuth callbacks in JavaScript and TypeScript that look the `state` they were
+ * given up and turn the request away when nothing is stored for it:
+ * `const login = await store.take(state)` and then `if (!login) throw ...`.
+ * Reading, logging or only requiring a `state` does not count, nor does a check
+ * that not every request passes before its code is traded. `pythonState.ts` is
+ * the same for Python.
+ */
+
+const REQUEST_VALUE = { state: valuePattern("state"), code: valuePattern("code") };
+const LOOKUP = /^(?:get|take|find|load|consume|pop|lookup|fetch|read|verify|validate)(?![a-z])/;
+/** What tells whether something is there, or was until it is taken away: `logins.delete(state)`. */
+const KNOWS = /^(?:has|exists|includes|delete|del)$/;
+const STORES = /^(?:set|put|save|store|add|insert|update|create)(?![a-z])/;
+/** What a request brings along is not a store. */
+const FROM_REQUEST = /(?:^|\.)(?:searchParams|query|params|body|headers|formData)(?:\(\))?$/;
+/** Calls that trade a code even if it is not among their arguments, as in `client.exchange(request)`. */
+const TRADES = /exchange|authorizationCode|^(?:get|fetch|request|obtain)(?:Access)?Tokens?(?![a-z])/i;
+/** Calls that only look at a code or write it down. */
+const LOOKS = /^(?:log|info|warn|error|debug|trace|String|Boolean|test|trim|(?:is|has|assert|validate|check|parse)(?![a-z])\w*|safeParse)$/;
+/** Calls that put a code into the form or list they are called on. */
+const FILLS = /^(?:set|append|push|add)$/;
+const MAX_STEPS = 12;
+
+function valuePattern(name: string): RegExp {
+  return new RegExp(`^(?:\\w+\\.)*(?:searchParams|query)(?:\\.get)?\\(\\s*["']${name}["']\\s*\\)$|^(?:\\w+\\.)*query\\.${name}$`);
+}
+
+/** The lines where a function reads a code that it trades only for a state that was stored before. */
+export function checkedCodeLines(ast: ts.SourceFile): Set<number> {
+  const reads = new Map<ts.Node, ts.Node[]>();
+  const functions: ts.FunctionLikeDeclaration[] = [];
+  visitAst(ast, (node) => {
+    if (!ts.isFunctionLike(node) || !(node as ts.FunctionLikeDeclaration).body) return;
+    const own: ts.Node[] = [];
+    visitOwn((node as ts.FunctionLikeDeclaration).body!, (inner) => {
+      if (isGiven(ast, inner, "code")) own.push(inner);
+    });
+    functions.push(node as ts.FunctionLikeDeclaration);
+    if (own.length > 0) reads.set(node, own);
+  });
+  const lines = new Set<number>();
+  if (reads.size === 0) return lines;
+  // A function of this file that reads the code itself is as good as its callers.
+  const readers = new Map<string, ts.Node>();
+  for (const node of reads.keys()) {
+    const name = nameOf(node);
+    if (name) readers.set(name, node);
+  }
+  const checked = new Set<ts.Node>();
+  const passed: Array<readonly [number, number]> = [];
+  for (const node of functions) {
+    const range = new Callback(ast, node, readers).guarded();
+    if (!range) continue;
+    passed.push(range);
+    if (reads.has(node)) checked.add(node);
+  }
+  if (passed.length === 0) return lines;
+  const calls = new Map<string, number[]>();
+  visitAst(ast, (node) => {
+    if (!ts.isIdentifier(node) || !readers.has(node.text) || ts.isFunctionLike(node.parent) || (ts.isVariableDeclaration(node.parent) && node.parent.name === node)) return;
+    calls.set(node.text, [...(calls.get(node.text) ?? []), node.getStart(ast)]);
+  });
+  for (const [name, node] of readers) {
+    const places = calls.get(name);
+    if (places?.every((place) => passed.some(([from, to]) => place >= from && place < to))) checked.add(node);
+  }
+  for (const node of checked) for (const read of reads.get(node) ?? []) lines.add(ast.getLineAndCharacterOfPosition(read.getEnd()).line + 1);
+  return lines;
+}
+
+function nameOf(node: ts.Node): string | undefined {
+  const { name } = node as ts.FunctionLikeDeclaration;
+  if (name) return ts.isIdentifier(name) || ts.isPrivateIdentifier(name) ? name.text : undefined;
+  const holder = node.parent;
+  return (ts.isVariableDeclaration(holder) || ts.isPropertyDeclaration(holder)) && ts.isIdentifier(holder.name) ? holder.name.text : undefined;
+}
+
+function isGiven(ast: ts.SourceFile, node: ts.Node, name: "state" | "code"): boolean {
+  return (ts.isCallExpression(node) || ts.isPropertyAccessExpression(node)) && node.getWidth(ast) < 200 && REQUEST_VALUE[name].test(node.getText(ast));
+}
+
+/** `null`, `undefined`, `false`, `""` and `0`. */
+function isNothing(expr: ts.Expression): boolean {
+  const inner = unwrap(expr);
+  return isAbsent(inner) || inner.kind === ts.SyntaxKind.FalseKeyword || (ts.isStringLiteralLike(inner) && inner.text === "") || (ts.isNumericLiteral(inner) && Number(inner.text) === 0);
+}
+
+function isAbsent(inner: ts.Expression): boolean {
+  return inner.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(inner) && inner.text === "undefined") || ts.isVoidExpression(inner);
+}
+
+interface Given {
+  at: number;
+  /** Missing where it is not known what the name is given. */
+  value?: ts.Expression;
+  /** Taken out of the query under this name, as in `const { state } = req.query`. */
+  key?: string;
+}
+/** What a name can stand for: the state, what is stored under it, or the same with nothing but null or undefined if there is none. */
+type Kind = "state" | "login" | "login or null";
+
+class Callback {
+  /** What each name is given, and where. */
+  private readonly given = new Map<string, Given[]>();
+  private readonly own: ts.Node[] = [];
+  /** Where a name first holds something of a kind, and where it first holds something else. */
+  private readonly known = new Map<string, readonly [number, number]>();
+  private storedAt: number | undefined;
+
+  constructor(
+    private readonly ast: ts.SourceFile,
+    private readonly node: ts.FunctionLikeDeclaration,
+    private readonly readers: ReadonlyMap<string, ts.Node>
+  ) {
+    visitOwn(node.body!, (inner) => void this.own.push(inner));
+  }
+
+  /** The part of the function that only a request with a stored state gets to, if every code is traded there. */
+  guarded(): readonly [number, number] | undefined {
+    const conditions = this.own.filter((inner): inner is ts.IfStatement => ts.isIfStatement(inner) && leaves(inner.thenStatement));
+    // Most functions have no state at all.
+    if (conditions.length === 0 || !this.own.some((inner) => isGiven(this.ast, inner, "state") || (ts.isBindingElement(inner) && this.queryKey(inner) === "state"))) return undefined;
+    this.collect();
+    const checks = conditions.filter((check) => this.refuses(check.expression));
+    const trades = checks.length > 0 ? this.trades() : undefined;
+    if (!trades) return undefined;
+    const [first, last] = [Math.min(...trades), Math.max(...trades)];
+    return checks.flatMap((check) => this.after(check)).find((range) => range[0] <= first && last < range[1]);
+  }
+
+  /** The key of the query that a name in `const { state } = req.query` is taken from. */
+  private queryKey(element: ts.BindingElement): string | undefined {
+    const holder = element.parent.parent;
+    if (element.initializer || element.dotDotDotToken || !ts.isVariableDeclaration(holder) || !holder.initializer) return undefined;
+    return /^(?:\w+\.)*query$/.test(unwrap(holder.initializer).getText(this.ast)) ? (element.propertyName ?? element.name).getText(this.ast) : undefined;
+  }
+
+  private collect(): void {
+    const own = new Set(this.own);
+    const add = (name: ts.Node, rest: Pick<Given, "value" | "key"> = {}): void => {
+      if (ts.isIdentifier(name)) this.given.set(name.text, [...(this.given.get(name.text) ?? []), { at: name.getStart(this.ast), ...rest }]);
+      else if (ts.isBindingElement(name)) add(name.name, { key: this.queryKey(name) });
+      else if (!ts.isPropertyAccessExpression(name) && !ts.isElementAccessExpression(name)) ts.forEachChild(name, (child) => add(child));
+    };
+    // A function inside this one may run at any time, so what it sets is not known.
+    visitAst(this.node.body!, (inner) => {
+      if (ts.isVariableDeclaration(inner)) {
+        if (own.has(inner) && inner.initializer) add(inner.name, ts.isIdentifier(inner.name) ? { value: inner.initializer } : {});
+        else if (ts.isForInStatement(inner.parent.parent) || ts.isForOfStatement(inner.parent.parent)) add(inner.name);
+      } else if (ts.isBinaryExpression(inner) && inner.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && inner.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+        add(unwrap(inner.left), own.has(inner) && inner.operatorToken.kind === ts.SyntaxKind.EqualsToken ? { value: inner.right } : {});
+      }
+    });
+  }
+
+  private holds(name: string, place: number, kind: Kind): boolean {
+    const id = `${kind} ${name}`;
+    if (!this.known.has(id)) {
+      let [right, wrong] = [Infinity, Infinity];
+      for (const { at, value, key } of this.given.get(name) ?? []) {
+        if (kind === "state" ? key === "state" || (value && isGiven(this.ast, unwrap(value), "state")) : value && this.isLookup(value, kind)) right = Math.min(right, at);
+        else if (!value || !(kind === "login or null" ? isAbsent(unwrap(value)) : isNothing(value))) wrong = Math.min(wrong, at);
+      }
+      this.known.set(id, [right, wrong]);
+    }
+    const [right, wrong] = this.known.get(id)!;
+    return right < place && wrong >= place;
+  }
+
+  private isState(expr: ts.Expression): boolean {
+    const inner = unwrap(expr);
+    // `oauth:${state}`
+    if (ts.isTemplateExpression(inner)) return inner.templateSpans.some((span) => this.isState(span.expression));
+    if (ts.isBinaryExpression(inner)) return inner.operatorToken.kind === ts.SyntaxKind.PlusToken && (this.isState(inner.left) || this.isState(inner.right));
+    return ts.isIdentifier(inner) ? this.holds(inner.text, inner.getStart(this.ast), "state") : isGiven(this.ast, inner, "state");
+  }
+
+  /** `await store.take(state)`, also only if there is a state. A method that rewrites the text it is given does not count. */
+  private isLookup(expr: ts.Expression, kind: Kind): boolean {
+    const inner = unwrap(expr);
+    if (ts.isConditionalExpression(inner)) return (kind === "login" ? isNothing(inner.whenFalse) : isAbsent(unwrap(inner.whenFalse))) && this.isLookup(inner.whenTrue, kind);
+    return ts.isCallExpression(inner) && LOOKUP.test(calledName(inner)) && this.asksStore(inner) && !inner.arguments.some((argument) => /\b(?:default|fallback)/.test(ts.isObjectLiteralExpression(argument) ? argument.getText(this.ast) : ""));
+  }
+
+  /** Whether something other than the request is asked for the state, before the function itself has put anything there. */
+  private asksStore(call: ts.CallExpression): boolean {
+    const callee = unwrap(call.expression);
+    if (!ts.isPropertyAccessExpression(callee) || !call.arguments[0] || FROM_REQUEST.test(callee.expression.getText(this.ast)) || !this.isState(call.arguments[0])) return false;
+    if (this.storedAt === undefined) {
+      const stores = this.own.filter((inner) => {
+        if (ts.isCallExpression(inner)) return STORES.test(calledName(inner)) && inner.arguments[0] !== undefined && this.isState(inner.arguments[0]);
+        return ts.isBinaryExpression(inner) && inner.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isElementAccessExpression(inner.left) && this.isState(inner.left.argumentExpression);
+      });
+      this.storedAt = Math.min(...stores.slice(0, 1).map((inner) => inner.getStart(this.ast)), Infinity);
+    }
+    return call.getStart(this.ast) < this.storedAt;
+  }
+
+  /** Whether the lack of a stored login alone makes a condition true: `!login`, `!login || expired`, `login == null`, `!logins.has(state)`. */
+  private refuses(condition: ts.Expression): boolean {
+    const inner = unwrap(condition);
+    if (ts.isBinaryExpression(inner)) {
+      if (inner.operatorToken.kind === ts.SyntaxKind.BarBarToken) return this.refuses(inner.left) || this.refuses(inner.right);
+      const name = unwrap(inner.left);
+      return inner.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken && ts.isIdentifier(name) && isAbsent(unwrap(inner.right)) && this.holds(name.text, inner.getStart(this.ast), "login or null");
+    }
+    if (!ts.isPrefixUnaryExpression(inner) || inner.operator !== ts.SyntaxKind.ExclamationToken) return false;
+    const value = unwrap(inner.operand);
+    if (ts.isCallExpression(value)) return KNOWS.test(calledName(value)) && this.asksStore(value);
+    return ts.isIdentifier(value) && this.holds(value.text, inner.getStart(this.ast), "login");
+  }
+
+  /** The places that may trade the code: calls that are given it, or are named after that. Missing if they cannot be told. */
+  private trades(): number[] | undefined {
+    const names = new Set<string>();
+    const holdsCode = (value: ts.Node): boolean => {
+      let found = false;
+      visitAst(value, (inner) => void (found ||= isGiven(this.ast, inner, "code") || (ts.isIdentifier(inner) && names.has(inner.text) && !(ts.isPropertyAccessExpression(inner.parent) && inner.parent.name === inner))));
+      return found;
+    };
+    const waiting: Array<{ name: string; value?: ts.Node; key?: string }> = [];
+    for (const [name, values] of this.given) waiting.push(...values.map((entry) => ({ name, ...entry })));
+    for (const inner of this.own) {
+      if (ts.isVariableDeclaration(inner) && inner.initializer && !ts.isIdentifier(inner.name)) for (const name of namesIn(inner.name)) waiting.push({ name, value: inner.initializer });
+      if (!ts.isCallExpression(inner) || !FILLS.test(calledName(inner)) || !ts.isPropertyAccessExpression(inner.expression)) continue;
+      const form = unwrap(inner.expression.expression);
+      if (ts.isIdentifier(form)) for (const value of inner.arguments) waiting.push({ name: form.text, value });
+    }
+    for (let step = 0, grown = true; grown; step++) {
+      if (step === MAX_STEPS) return undefined;
+      grown = false;
+      for (const { name, value, key } of waiting) {
+        if (names.has(name) || !(key === "code" || (value && holdsCode(value)))) continue;
+        names.add(name);
+        grown = true;
+      }
+    }
+    const found: number[] = [];
+    visitAst(this.node.body!, (inner) => {
+      if (!ts.isCallExpression(inner) || isGiven(this.ast, inner, "code")) return;
+      const name = calledName(inner);
+      const isTrade = TRADES.test(name) || this.readers.has(name) || (!LOOKS.test(name) && !FILLS.test(name) && inner.arguments.some(holdsCode));
+      if (isTrade) found.push(inner.getStart(this.ast));
+    });
+    return found;
+  }
+
+  /** What is left of the block after a check, and of each block around it that every request leaves only past the check. */
+  private after(check: ts.IfStatement): Array<readonly [number, number]> {
+    const ranges: Array<readonly [number, number]> = [];
+    let step: ts.Node = check;
+    for (;;) {
+      const around: ts.Node = step.parent;
+      if (ts.isBlock(around) || ts.isCaseOrDefaultClause(around)) ranges.push([step.getEnd(), around.getEnd()]);
+      if (!goesOn(step, around)) return ranges;
+      step = around;
+    }
+  }
+}
+
+/** Whether whoever gets past a node has gone through this part of it. */
+function goesOn(step: ts.Node, around: ts.Node): boolean {
+  if (ts.isBlock(around)) return !ts.isFunctionLike(around.parent);
+  if (ts.isIfStatement(around)) return around.elseStatement === step ? leaves(around.thenStatement) : around.elseStatement !== undefined && leaves(around.elseStatement);
+  // An error in the block goes to the caller, or to a catch that does not go on either.
+  return ts.isTryStatement(around) && (around.finallyBlock === step || (around.tryBlock === step && (!around.catchClause || leaves(around.catchClause.block))));
+}
+
+function namesIn(pattern: ts.BindingName): string[] {
+  return ts.isIdentifier(pattern) ? [pattern.text] : pattern.elements.flatMap((element) => (ts.isBindingElement(element) ? namesIn(element.name) : []));
+}

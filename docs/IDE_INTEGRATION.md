@@ -1,4 +1,4 @@
-# IDE & Coding-Agent Integration Guide (`mcp-desktop-guard v1.6.2`)
+# IDE & Coding-Agent Integration Guide (`mcp-desktop-guard v1.6.6`)
 
 ## 1. Read-Only MCP Server Mode (Claude Desktop / Cursor / Windsurf / Antigravity)
 
@@ -9,7 +9,7 @@ Add `mcp-desktop-guard` to your `mcp.json` or `claude_desktop_config.json` so yo
   "mcpServers": {
     "mcp-desktop-guard": {
       "command": "npx",
-      "args": ["-y", "github:Gao2612/mcp-desktop-guard#v1.6.2", "--mcp-server"]
+      "args": ["-y", "github:Gao2612/mcp-desktop-guard#v1.6.6", "--mcp-server"]
     }
   }
 }

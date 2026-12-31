@@ -1,4 +1,4 @@
-import { isObject } from "./readSource.js";
+import { isObject, parseJsonObject } from "./readSource.js";
 
 const SECRET_NAME = /API_?KEY|TOKEN|SECRET|PASSW(?:OR)?D|PRIVATE_?KEY/i;
 const SECRET_HEADER = /^(?:(?:proxy-)?authorization|cookie|api-?key|x-[\w-]*(?:key|token|secret|auth)[\w-]*)$/i;
@@ -38,6 +38,21 @@ export function plaintextSecrets(server: Record<string, unknown>): PlaintextSecr
     if (header && SECRET_HEADER.test(header) && isWrittenOut(sent)) add(`args ${header}`, arg, sent);
   });
   return found;
+}
+
+/** Servers in the client layouts: `mcpServers` (Claude, Cursor), `servers` (VS Code) and `mcp.servers` (VS Code settings). */
+export function mcpServers(parsed: Record<string, unknown>): Array<[string, Record<string, unknown>]> {
+  const nested = isObject(parsed.mcp) ? parsed.mcp.servers : undefined;
+  const servers = [parsed.mcpServers, parsed.servers, nested].find(isObject) ?? {};
+  return Object.entries(servers).filter((entry): entry is [string, Record<string, unknown>] => isObject(entry[1]));
+}
+
+/** Every credential written out in a manifest, for keeping them out of reports. */
+export function secretsInManifest(content: string): string[] {
+  const parsed = parseJsonObject(content);
+  const values = parsed ? mcpServers(parsed).flatMap(([, server]) => plaintextSecrets(server).map(({ value }) => value)) : [];
+  // As they are and as JSON writes them, the longest first.
+  return [...new Set(values.flatMap((value) => [value, JSON.stringify(value).slice(1, -1)]))].sort((a, b) => b.length - a.length);
 }
 
 function isSecretVariable(name: string, value: string): boolean {
