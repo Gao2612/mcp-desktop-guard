@@ -292,3 +292,28 @@ test("MCP-010 does not count a comparison of state that comes after the code is 
   ])
     assert.ok(!isReported(lines), lines);
 });
+
+test("MCP-010 accepts a check in a block that every request leaves past it", () => {
+  for (const lines of [
+    `try {\n    ${LOOK_UP}\n  } catch (error) {\n    throw error;\n  }`,
+    `try {\n    ${LOOK_UP}\n  } catch (error) {\n    console.error(error);\n    return refuse();\n  }`,
+    `try {\n    ${LOOK_UP}\n  } finally {\n    log();\n  }`,
+    `if (state) {\n    ${LOOK_UP}\n  } else {\n    return refuse();\n  }`,
+    `if (!state) {\n    return refuse();\n  } else {\n    ${LOOK_UP}\n  }`
+  ])
+    assert.ok(!isReported(lines), lines);
+  for (const lines of [
+    `try {\n    ${LOOK_UP}\n  } catch (error) {\n    console.error(error);\n  }`,
+    `try {\n    ${LOOK_UP}\n  } catch (error) {\n    if (store.strict) throw error;\n  }`,
+    `try {\n    connect();\n  } catch (error) {\n    ${LOOK_UP}\n  }`,
+    `if (state) {\n    ${LOOK_UP}\n  }`,
+    `if (state) {\n    ${LOOK_UP}\n  } else {\n    log();\n  }`
+  ])
+    assert.ok(isReported(lines), lines);
+  const inTry = (last: string, more = "") => inPython(`try:\n    login = self.logins[self.key]\n    if state not in self.logins:\n        raise KeyError(state)\nexcept KeyError:\n    log.info("unknown")\n    ${last}${more}`);
+  assert.equal(inTry("return error()"), 0);
+  assert.equal(inTry("raise"), 0);
+  assert.equal(inTry("pass"), 1);
+  assert.equal(inTry("return error()", "\nexcept ValueError:\n    pass"), 1);
+  assert.equal(inPython("if state:\n    if state not in self.logins:\n        return error()\nelse:\n    return error()"), 0);
+});

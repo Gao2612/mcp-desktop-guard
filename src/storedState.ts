@@ -134,7 +134,7 @@ class Callback {
     const trades = checks.length > 0 ? this.trades() : undefined;
     if (!trades) return undefined;
     const [first, last] = [Math.min(...trades), Math.max(...trades)];
-    return checks.map((check) => this.after(check)).find((range) => range && range[0] <= first && last < range[1]);
+    return checks.flatMap((check) => this.after(check)).find((range) => range[0] <= first && last < range[1]);
   }
 
   /** The key of the query that a name in `const { state } = req.query` is taken from. */
@@ -251,16 +251,25 @@ class Callback {
     return found;
   }
 
-  /** What is left of the block after a check, or of the one around it if every request that goes on has passed the check. */
-  private after(check: ts.IfStatement): readonly [number, number] | undefined {
-    let step: ts.Statement = check;
+  /** What is left of the block after a check, and of each block around it that every request leaves only past the check. */
+  private after(check: ts.IfStatement): Array<readonly [number, number]> {
+    const ranges: Array<readonly [number, number]> = [];
+    let step: ts.Node = check;
     for (;;) {
-      const around = step.parent;
-      if (ts.isIfStatement(around) && around.elseStatement === step && leaves(around.thenStatement)) step = around;
-      else if (ts.isBlock(around) && ts.isBlock(around.parent)) step = around;
-      else return ts.isBlock(around) || ts.isCaseOrDefaultClause(around) ? [step.getEnd(), around.getEnd()] : undefined;
+      const around: ts.Node = step.parent;
+      if (ts.isBlock(around) || ts.isCaseOrDefaultClause(around)) ranges.push([step.getEnd(), around.getEnd()]);
+      if (!goesOn(step, around)) return ranges;
+      step = around;
     }
   }
+}
+
+/** Whether whoever gets past a node has gone through this part of it. */
+function goesOn(step: ts.Node, around: ts.Node): boolean {
+  if (ts.isBlock(around)) return !ts.isFunctionLike(around.parent);
+  if (ts.isIfStatement(around)) return around.elseStatement === step ? leaves(around.thenStatement) : around.elseStatement !== undefined && leaves(around.elseStatement);
+  // An error in the block goes to the caller, or to a catch that does not go on either.
+  return ts.isTryStatement(around) && (around.finallyBlock === step || (around.tryBlock === step && (!around.catchClause || leaves(around.catchClause.block))));
 }
 
 function namesIn(pattern: ts.BindingName): string[] {

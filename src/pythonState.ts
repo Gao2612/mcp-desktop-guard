@@ -166,12 +166,21 @@ class Callback:
                 around, block, place = self.places[id(step)]
                 if place + 1 < len(block) and position(block[place + 1]) <= first and last < (block[-1].end_lineno, block[-1].end_col_offset):
                     return True
-                # The last branch of an if whose others end the function, or a block that is always gone through.
-                if isinstance(around, ast.If) and around.orelse == [step] and isinstance(around.body[-1], (ast.Return, ast.Raise)) or leaves and isinstance(around, (ast.With, ast.AsyncWith)) and "suppress" not in ast.dump(around.items[0]):
+                if self.goes_on(step, around, leaves):
                     step = around
                 else:
                     break
         return False
+
+    def goes_on(self, step, around, leaves):
+        """Whether whoever gets past a node has gone through the block this step is in."""
+        gone = (ast.Return, ast.Raise)
+        if isinstance(around, ast.If):
+            other = around.body if step in around.orelse else around.orelse
+            return bool(other) and isinstance(other[-1], gone)
+        if isinstance(around, ast.Try):
+            return step in around.finalbody or step in around.body and not around.orelse and all(isinstance(handler.body[-1], gone) for handler in around.handlers)
+        return leaves and isinstance(around, (ast.With, ast.AsyncWith)) and "suppress" not in ast.dump(around.items[0])
 
 def checked_codes():
     """The places where a function reads a code that it trades only for a state it knows."""
