@@ -2,7 +2,7 @@
  * The part of the Python helper that finds OAuth callbacks which look the
  * `state` they were given up and turn the request away when nothing is stored
  * for it. Reading, requiring or logging a `state` does not count, as in
- * `looksUpState` for JavaScript, nor does a check that not every request passes
+ * `storedState.ts` for JavaScript, nor does a check that not every request passes
  * before its code is traded, or one in another function. It uses the names that
  * `pythonAst.ts` and `pythonStoredCode.ts` define before it.
  */

@@ -5,7 +5,8 @@ import { isSelfContainedCommand } from "../constantCommand.js";
 import { isDemoVisitorText } from "../demoData.js";
 import { collectUncheckedRequests } from "../outboundRequests.js";
 import { isPinnedManifestRequest } from "../pinnedDownload.js";
-import { comparesState, comparesStateInText, looksUpState } from "../oauthState.js";
+import { comparesState, comparesStateInText } from "../oauthState.js";
+import { checkedCodeLines } from "../storedState.js";
 import { isPlaceholderKey } from "../placeholderKey.js";
 import { isSettledCommand } from "../settledCommand.js";
 import { collectShellCalls, hasVariableCommand } from "../shellCalls.js";
@@ -20,6 +21,7 @@ import { collectLineMatches } from "./electron.js";
 
 /** Not `task-...`, whose `sk-` belongs to a word. */
 const KEY_LITERAL = /(?<![A-Za-z0-9])(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-or-v1-[A-Fa-f0-9]{48,}|sk-(?:proj-)?[A-Za-z0-9_-]{24,}|gsk_[A-Za-z0-9]{40,}|pplx-[A-Za-z0-9]{32,}|xai-[A-Za-z0-9]{40,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{40,})/;
+
 
 const DECODED_FILE = "Runs a file that it wrote with text it decodes at runtime, which keeps the real code out of the source; decode and read it before trusting this file.";
 
@@ -692,14 +694,19 @@ export const mcpRules: AuditRule[] = [
       const checksState =
         /\b(?:expectedState|storedState|verifyState|validateState|session\.state|oauthState|stateMismatch)\b/i.test(ctx.content) ||
         (ctx.ast && parsedCleanly(ctx.ast) ? comparesState(ctx.ast) : comparesStateInText(ctx.content));
+      let checkedLines: Set<number> | undefined;
+      const isChecked = (line: number) => {
+        checkedLines ??= ctx.ast ? checkedCodeLines(ctx.ast) : new Set(ctx.pythonAstHits?.filter((hit) => hit.kind === "state-lookup").map((hit) => hit.line));
+        return checkedLines.has(line);
+      };
       const missingStateFindings =
-        readsAuthCode && exchangesToken && !checksState && !(ctx.ast && looksUpState(ctx.ast))
+        readsAuthCode && exchangesToken && !checksState
           ? collectLineMatches(
               ctx,
               this,
               /(?:req\.query\.code\b|c\.req\.query\s*\(\s*["']code["']\s*\)|searchParams\.get\s*\(\s*["']code["']\s*\)|request\.(?:args|query_params)\.get\s*\(\s*["']code["']\s*\))/,
               "OAuth callback exchanges an authorization `code` without visible CSRF `state` verification."
-            ).filter(({ line }) => !ctx.pythonAstHits?.some((hit) => hit.kind === "state-lookup" && hit.line === line))
+            ).filter(({ line }) => !isChecked(line))
           : [];
 
       return [...openRedirectFindings, ...missingStateFindings];

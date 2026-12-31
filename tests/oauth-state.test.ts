@@ -205,3 +205,90 @@ test("MCP-010 asks for the check in the function that trades the code", () => {
   // One that checks does not speak for one that does not.
   assert.equal(countIn([...good, ...callback("pass")].join("\n").replace(/callback(?=[^]*callback)/, "first")), 1);
 });
+
+const LOOK_UP = 'const login = store.get(state);\n  if (!login) throw new Error("unknown");';
+
+test("MCP-010 still reports a callback whose check of the state lets some requests through", () => {
+  for (const lines of [
+    // What is looked up is never empty, or not what is checked.
+    'let login = store.get(state);\n  login = "x";\n  if (!login) throw new Error();',
+    'let login = store.get(state);\n  if (store.open) login = { user: 1 };\n  if (!login) throw new Error();',
+    "let login = store.get(state);\n  login ||= store.fallback;\n  if (!login) throw new Error();",
+    "let login = store.get(state);\n  [login] = store.all;\n  if (!login) throw new Error();",
+    "let login = store.get(state);\n  store.each((item) => { login = item; });\n  if (!login) throw new Error();",
+    "const login = store.get(state) ?? {};\n  if (!login) throw new Error();",
+    'const login = state ? store.get(state) : "none";\n  if (!login) throw new Error();',
+    "const login = store.get(state, { default: {} });\n  if (!login) throw new Error();",
+    "const login = url.searchParams.get(state);\n  if (!login) throw new Error();",
+    "if (!url.searchParams.has(state)) throw new Error();",
+    `store.set(state, {});\n  ${LOOK_UP}`,
+    `logins[state] = {};\n  ${LOOK_UP}`,
+    // Only some requests are checked.
+    `if (store.strict) {\n    ${LOOK_UP}\n  }`,
+    "if (store.strict) log();\n  else if (!store.has(state)) throw new Error();",
+    `try {\n    ${LOOK_UP}\n  } catch (error) {\n    log(error);\n  }`,
+    `for (const name of store.names) {\n    ${LOOK_UP}\n  }`,
+    `store.names.forEach(() => {\n    ${LOOK_UP}\n  });`,
+    // Too late.
+    `const tokens = await exchangeCode({ code });\n  ${LOOK_UP}`,
+    `const tokens = await store.client.exchange(request);\n  ${LOOK_UP}`,
+    `const form = new URLSearchParams();\n  form.set("code", code);\n  const tokens = await fetch(store.url, { body: form });\n  ${LOOK_UP}`,
+    `const { value } = { value: code };\n  const tokens = await send(value);\n  ${LOOK_UP}`,
+    `const finish = () => send(code);\n  const tokens = await finish();\n  ${LOOK_UP}`
+  ])
+    assert.ok(isReported(lines), lines);
+});
+
+test("MCP-010 knows more ways to turn a request without a known state away", () => {
+  for (const lines of [
+    LOOK_UP,
+    'const login = await store.get(state, { type: "json" });\n  if (!login) return refuse();',
+    "let login;\n  if (state) login = await store.get(state);\n  if (!login) return refuse();",
+    "const login = state ? await store.get(state) : null;\n  if (login == null) return refuse();",
+    "if (!code || !state || !store.has(state)) return refuse();",
+    'if (url.searchParams.get("error")) return refuse();\n  else if (!store.has(state)) return refuse();',
+    `console.log("code", code);\n  if (!isValid(code)) return refuse();\n  ${LOOK_UP}`,
+    `const form = new URLSearchParams();\n  form.set("code", code);\n  ${LOOK_UP}`,
+    `${LOOK_UP}\n  store.set(state, null);`,
+    "const { login } = store;\n  if (!store.has(state)) throw new Error();"
+  ])
+    assert.ok(!isReported(lines), lines);
+});
+
+test("MCP-010 asks for the check where the code is traded", () => {
+  const countInJs = (source: string) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mdg-state-"));
+    try {
+      fs.writeFileSync(path.join(dir, "callback.ts"), source, "utf8");
+      return scanDirectory({ targetDir: dir, ruleIds: ["MCP-010"] }).findings.map(({ line }) => line);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const trade = 'const code = url.searchParams.get("code");\n  return exchangeCode({ code });\n}\n';
+  const check = `const state = url.searchParams.get("state");\n  ${LOOK_UP}\n  `;
+  assert.deepEqual(countInJs(`function status(url) {\n  ${check}return login;\n}\nfunction callback(url) {\n  ${trade}`), [8]);
+  assert.deepEqual(countInJs(`function first(url) {\n  ${check}${trade}function second(url) {\n  ${trade}`), [9]);
+  // One that is only called after the check.
+  const finish = `function finish(url, login) {\n  ${trade}`;
+  assert.deepEqual(countInJs(`function callback(url) {\n  ${check}return finish(url, login);\n}\n${finish}`), []);
+  assert.deepEqual(countInJs(`function callback(url) {\n  ${check}return finish(url, login);\n}\n${finish}finish(location);\n`), [8]);
+  assert.deepEqual(countInJs('app.get("/callback", async (req, res) => {\n  const { code, state } = req.query;\n  if (!logins.has(state)) return res.sendStatus(400);\n  await exchangeCode(req.query.code);\n});\n'), []);
+});
+
+test("MCP-010 does not count a comparison of state that comes after the code is traded", () => {
+  const compare = "if (state !== store.saved) throw new Error();";
+  for (const lines of [
+    `const tokens = await exchangeCode({ code });\n  ${compare}`,
+    `const tokens = await fetch(store.url, { body: new URLSearchParams({ grant_type: "authorization_code", code }) });\n  if (tokens.ok) {\n    ${compare}\n  }`,
+    `await store.client.getToken(code);\n  try {\n    ${compare}\n  } finally {\n    log();\n  }`
+  ])
+    assert.ok(isReported(lines), lines);
+  for (const lines of [
+    `const known = await store.getTokens(state);\n  ${compare}`,
+    `const finish = () => exchangeCode({ code });\n  ${compare}`,
+    `if (store.isDevice) {\n    const tokens = await exchangeCode({ code });\n    return tokens;\n  }\n  ${compare}`,
+    `${compare}\n  const tokens = await exchangeCode({ code });\n  if (tokens.state !== store.saved) throw new Error();`
+  ])
+    assert.ok(!isReported(lines), lines);
+});
