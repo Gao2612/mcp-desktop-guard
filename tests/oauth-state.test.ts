@@ -393,6 +393,68 @@ test("MCP-010 looks at what Python does with the state, not at the names in it",
     assert.equal(inPython(check), 0, check);
 });
 
+test("MCP-010 reports a check that is skipped when nothing was stored, or when the state is left out", () => {
+  const saved = "request.session.state";
+  for (const lines of [
+    `if (${saved} && state !== ${saved}) throw new Error();`,
+    `if (state !== ${saved} && ${saved}) return refuse();`,
+    `if (request.session?.state != null && state !== ${saved}) throw new Error();`,
+    `if (state && state !== ${saved}) throw new Error();`,
+    `if (!!${saved} && state !== ${saved}) throw new Error();`,
+    `if (${saved}) {\n    if (state !== ${saved}) throw new Error();\n  }`,
+    `const isWrong = ${saved} && state !== ${saved};\n  if (isWrong) throw new Error();`,
+    // Without a state, the code is still traded below.
+    `if (state) {\n    if (state !== ${saved}) throw new Error();\n    return exchangeCode({ code });\n  }`
+  ])
+    assert.ok(isReported(lines), lines);
+  for (const lines of [
+    `if (!${saved} || state !== ${saved}) throw new Error();`,
+    `if (!${saved}) return refuse();\n  if (${saved} && state !== ${saved}) throw new Error();`,
+    `if (!code || !state) return refuse();\n  if (state && state !== ${saved}) throw new Error();`,
+    `if (${saved} === undefined) return refuse();\n  if (${saved} && state !== ${saved}) throw new Error();`,
+    `if (${saved}) {\n    if (state !== ${saved}) throw new Error();\n  } else {\n    return refuse();\n  }`,
+    `if (store.isReady && state !== ${saved}) throw new Error();`,
+    `if (${saved} && state === ${saved}) return exchangeCode({ code });`
+  ])
+    assert.ok(!isReported(lines), lines);
+  for (const check of [
+    `if ${SAVED} and state != ${SAVED}:\n    return error()`,
+    `if state and state != ${SAVED}:\n    return error()`,
+    `if self.saved_state is not None and state != self.saved_state:\n    return error()`,
+    `if self.saved_state:\n    if state != self.saved_state:\n        return error()`
+  ])
+    assert.equal(inPython(check), 1, check);
+  for (const check of [
+    `if not self.saved_state or state != self.saved_state:\n    return error()`,
+    `if not state:\n    return error()\nif state and state != ${SAVED}:\n    return error()`,
+    `if not all([code, state]):\n    return error()\nif state and state != ${SAVED}:\n    return error()`,
+    `if self.saved_state is None:\n    abort(400)\nif self.saved_state and state != self.saved_state:\n    return error()`,
+    `if state:\n    if state != ${SAVED}:\n        return error()\n    return await self.exchange_code(code)`
+  ])
+    // The last one still trades the code below, for a request without a state.
+    assert.equal(inPython(check), check.endsWith("(code)") ? 1 : 0, check);
+});
+
+test("MCP-010 does not count a state that is compared with itself", () => {
+  const read = 'url.searchParams.get("state")';
+  for (const lines of [
+    `if (state !== ${read}) throw new Error();`,
+    `if (${read} !== ${read}) throw new Error();`,
+    "const given = state;\n  if (given !== state) throw new Error();",
+    `const given = ${read} ?? "";\n  const again = given;\n  if (again !== state) throw new Error();`,
+    "if (state === state) log();\n  if (timingSafeEqual(state, state)) log();"
+  ])
+    assert.ok(isReported(lines), lines);
+  for (const lines of [
+    "let given = state;\n  given = store.saved;\n  if (given !== state) throw new Error();",
+    `const check = (saved) => {\n    if (saved !== ${read}) throw new Error();\n  };\n  check(store.saved);`,
+    `const saved = store.state;\n  if (saved !== ${read}) throw new Error();`
+  ])
+    assert.ok(!isReported(lines), lines);
+  for (const check of ['if state != request.query_params.get("state"):\n    return error()', "given = state\nif given != state:\n    return error()", "if not compare_digest(state, state):\n    return error()"]) assert.equal(inPython(check), 1, check);
+  for (const check of ["given = state\ngiven = self.saved\nif given != state:\n    return error()", 'saved = self.state\nif saved != request.query_params.get("state"):\n    return error()']) assert.equal(inPython(check), 0, check);
+});
+
 test("MCP-010 reads code that does not parse as well as it can", () => {
   const broken = (lines: string) => isReported(`${lines}\n  const = ;`);
   for (const lines of ["", 'const message = "oauthState";', "const tokens = await exchangeCode({ code });\n  if (state !== request.session.state) throw new Error();", 'if (state !== request.session.state) console.warn("mismatch");']) assert.ok(broken(lines), lines);
@@ -403,3 +465,10 @@ test("MCP-010 reads code that does not parse as well as it can", () => {
   for (const check of ["if state != session.state:\n    return error()", 'if state != session["state"]:\n    return error()', "verify_state(state)"]) assert.equal(old(check), 0, check);
 });
 
+test("MCP-010 stays fast on a callback with thousands of checks", () => {
+  const started = Date.now();
+  const skipped = "if (saved && state !== saved) throw new Error();\n".repeat(4000);
+  assert.ok(isReported(skipped));
+  assert.equal(inPython("if self.saved and state != self.saved:\n    return error()\n".repeat(4000).trimEnd()), 1);
+  assert.ok(Date.now() - started < 20_000, `${Date.now() - started} ms`);
+});
