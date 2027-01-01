@@ -230,6 +230,9 @@ class Callback {
     const inner = unwrap(expr);
     // `oauth:${state}`
     if (ts.isTemplateExpression(inner)) return inner.templateSpans.some((span) => this.isState(span.expression));
+    // state ?? ""
+    if (ts.isBinaryExpression(inner) && (inner.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || inner.operatorToken.kind === ts.SyntaxKind.BarBarToken))
+      return this.isState(inner.left) && ts.isStringLiteralLike(unwrap(inner.right)) && (unwrap(inner.right) as ts.StringLiteralLike).text === "";
     if (ts.isBinaryExpression(inner)) return inner.operatorToken.kind === ts.SyntaxKind.PlusToken && (this.isState(inner.left) || this.isState(inner.right));
     return ts.isIdentifier(inner) ? this.holds(inner.text, inner.getStart(this.ast), "state") : isGiven(this.ast, inner, "state");
   }

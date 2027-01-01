@@ -576,6 +576,8 @@ test("MCP-010 knows a login that falls back to null", () => {
     "const login = logins.get(state) ?? null;\n  if (login === null) return refuse();",
     "const login = (await logins.take(state)) ?? undefined;\n  if (login === undefined) return refuse();",
     "const login = logins.get(state) || null;\n  if (!login) return refuse();",
+    'const login = logins.get(state ?? "");\n  if (!login) return refuse();',
+    'const login = await db.login.findUnique({ where: { state: state || "" } });\n  if (!login) return refuse();',
     "const logins = new Map();\n  const login = logins.get(state) ?? null;\n  if (login === null) return refuse();"
   ])
     assert.ok(!isReported(lines), lines);
@@ -583,7 +585,8 @@ test("MCP-010 knows a login that falls back to null", () => {
     "const login = logins.get(state) ?? null;\n  if (login === undefined) return refuse();",
     "const login = logins.get(state) ?? { user: null };\n  if (!login) return refuse();",
     "const login = logins.get(state) ?? makeLogin();\n  if (login === null) return refuse();",
-    "const login = logins.get(code) ?? null;\n  if (login === null) return refuse();"
+    "const login = logins.get(code) ?? null;\n  if (login === null) return refuse();",
+    'const login = logins.get(state ?? "default");\n  if (!login) return refuse();'
   ])
     assert.ok(isReported(lines), lines);
 });
