@@ -523,3 +523,64 @@ test("MCP-010 stays fast on a callback with thousands of checks", () => {
   assert.equal(inPython(`if ${each(4000, (name) => `self.${name} and state != self.${name} and `)}True:\n    return error()`), 1);
   assert.ok(Date.now() - started < 20_000, `${Date.now() - started} ms`);
 });
+
+test("MCP-010 knows a stored state that is found with an object or a condition", () => {
+  const required = "if (!code || !state) return refuse();\n  ";
+  const refused = "if (!login) return refuse();";
+  for (const lines of [
+    `const login = await db.login.findUnique({ where: { state } });\n  ${refused}`,
+    `const login = await db.login.findUnique({ where: { provider_state: { provider: "x", state } } });\n  if (login === null) throw new Error();`,
+    `${required}const login = await db.login.findFirst({ where: { state, usedAt: null }, orderBy: { id: "desc" } });\n  ${refused}`,
+    `${required}const login = await db.login.findFirst({ where: { AND: [{ provider: "x" }, { state: { equals: state } }] } });\n  ${refused}`,
+    `${required}const login = await logins.findOne({ state });\n  ${refused}`,
+    `${required}const login = await logins.findOneAndDelete({ state: state });\n  ${refused}`,
+    `if (typeof state !== "string") return refuse();\n  const login = await logins.findOneBy({ state });\n  ${refused}`,
+    `const login = await db.query.logins.findFirst({ where: eq(logins.state, state) });\n  ${refused}`,
+    `const login = await db.query.logins.findFirst({ where: and(eq(logins.state, state), gt(logins.until, now)) });\n  if (login === undefined) throw new Error();`,
+    `const login = await db.query.logins.findFirst({ where: (login, { eq }) => eq(login.state, state) });\n  ${refused}`,
+    "await db.login.findUniqueOrThrow({ where: { state } });",
+    "const login = await db.login.findUniqueOrThrow({ where: { state } });\n  log(login);"
+  ])
+    assert.ok(!isReported(lines), lines);
+  for (const lines of [
+    // Some libraries leave a condition out if its value is missing, and then find any login.
+    `const login = await db.login.findFirst({ where: { state } });\n  ${refused}`,
+    `const login = await logins.findOneBy({ state });\n  ${refused}`,
+    // ?state[not]=x is an object by the time it gets there.
+    `if (!request.query.state) return refuse();\n  const login = await logins.findOne({ state: request.query.state });\n  ${refused}`,
+    `${required}const login = await db.login.findFirst({ where: { OR: [{ state }, { provider: "x" }] } });\n  ${refused}`,
+    `${required}const login = await db.login.findFirst({ where: { NOT: { state } } });\n  ${refused}`,
+    `${required}const login = await db.login.findFirst({ where: { state: { not: state } } });\n  ${refused}`,
+    `${required}const login = await logins.findOne({ state: { $ne: state } });\n  ${refused}`,
+    `${required}const login = await db.login.findFirst({ where: { code }, select: { state } });\n  ${refused}`,
+    `${required}const login = await db.query.logins.findFirst({ where: or(eq(logins.state, state), eq(logins.code, code)) });\n  ${refused}`,
+    // A list is there even if it is empty.
+    `${required}const login = await db.login.findMany({ where: { state } });\n  ${refused}`,
+    // Put there by the callback itself.
+    `await db.login.create({ data: { state } });\n  const login = await db.login.findUnique({ where: { state } });\n  ${refused}`,
+    // One library has null for what it does not find, the other undefined.
+    "const login = await db.login.findUnique({ where: { state } });\n  if (login === undefined) throw new Error();",
+    "const login = await db.query.logins.findFirst({ where: eq(logins.state, state) });\n  if (login === null) throw new Error();",
+    "const login = await db.login.findUnique({ where: { state } });\n  if (!login) log();",
+    "try {\n    await db.login.findUniqueOrThrow({ where: { state } });\n  } catch (error) {\n    log(error);\n  }",
+    "if (strict) await db.login.findUniqueOrThrow({ where: { state } });"
+  ])
+    assert.ok(isReported(lines), lines);
+});
+
+test("MCP-010 knows a login that falls back to null", () => {
+  for (const lines of [
+    "const login = logins.get(state) ?? null;\n  if (login === null) return refuse();",
+    "const login = (await logins.take(state)) ?? undefined;\n  if (login === undefined) return refuse();",
+    "const login = logins.get(state) || null;\n  if (!login) return refuse();",
+    "const logins = new Map();\n  const login = logins.get(state) ?? null;\n  if (login === null) return refuse();"
+  ])
+    assert.ok(!isReported(lines), lines);
+  for (const lines of [
+    "const login = logins.get(state) ?? null;\n  if (login === undefined) return refuse();",
+    "const login = logins.get(state) ?? { user: null };\n  if (!login) return refuse();",
+    "const login = logins.get(state) ?? makeLogin();\n  if (login === null) return refuse();",
+    "const login = logins.get(code) ?? null;\n  if (login === null) return refuse();"
+  ])
+    assert.ok(isReported(lines), lines);
+});

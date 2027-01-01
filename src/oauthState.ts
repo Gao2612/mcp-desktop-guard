@@ -215,7 +215,7 @@ function isSkipped(ast: ts.SourceFile, comparison: ts.BinaryExpression): boolean
 }
 
 /** The values without which a function turns the request away. */
-function requiredIn(ast: ts.SourceFile, scope: ts.Node): Set<string> {
+export function requiredIn(ast: ts.SourceFile, scope: ts.Node): Set<string> {
   let values = required.get(scope);
   if (!values) {
     const found = (values = new Set<string>());
