@@ -52,6 +52,15 @@
 npx github:Gao2612/mcp-desktop-guard /path/to/target-repo --exclude-tests
 ```
 
+想留着常用，可以装一次：
+
+```bash
+npm install -g github:Gao2612/mcp-desktop-guard
+mcp-desktop-guard /path/to/target-repo --exclude-tests
+```
+
+更新时先运行 `npm rm -g mcp-desktop-guard`，再重新安装。npm 12 默认不从 Git 安装，要加上 `--allow-git=root`。
+
 ## GitHub Action 快速接入
 
 ```yaml

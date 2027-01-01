@@ -52,6 +52,15 @@ Findings from audits with this tool are fed back upstream as fixes, not just rep
 npx github:Gao2612/mcp-desktop-guard /path/to/target-repo --exclude-tests
 ```
 
+To keep it at hand, install it once:
+
+```bash
+npm install -g github:Gao2612/mcp-desktop-guard
+mcp-desktop-guard /path/to/target-repo --exclude-tests
+```
+
+To update it, run `npm rm -g mcp-desktop-guard` first and then install it again. npm 12 takes nothing from Git unless you add `--allow-git=root`.
+
 ## GitHub Action Usage
 
 ```yaml
