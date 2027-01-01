@@ -680,3 +680,29 @@ test("MCP-010 sees that a check is skipped, however the stored state is read", (
   assert.ok(isReported('if ("state" in request.session && state !== request.session.state) return refuse();'));
   assert.ok(!isReported('if (!("state" in request.session) || state !== request.session.state) return refuse();'));
 });
+
+test("MCP-010 knows a stored state that is taken away or marked as used, which fails if there is none", () => {
+  const required = "if (!code || !state) return refuse();\n  ";
+  for (const lines of [
+    "await db.login.delete({ where: { state } });",
+    "const login = await db.login.delete({ where: { state } });\n  log(login);",
+    "const login = await db.login.delete({ where: { state } });\n  if (!login) return refuse();",
+    "await db.login.update({ where: { state, usedAt: null }, data: { usedAt: new Date() } });",
+    "try {\n    await db.login.delete({ where: { state } });\n  } catch {\n    return refuse();\n  }"
+  ])
+    assert.ok(!isReported(lines), lines);
+  for (const lines of [
+    // These only say how many there were, or nothing at all.
+    `${required}await db.login.deleteMany({ where: { state } });`,
+    `${required}await logins.delete({ state });`,
+    `${required}await db.login.updateMany({ where: { state }, data: { usedAt: new Date() } });`,
+    "db.login.delete({ where: { state } });",
+    "await db.login.delete({ where: { id: login.id } });",
+    "await db.login.update({ where: { id: login.id }, data: { state } });",
+    "await db.login.delete({ where: { state } }).catch(() => null);",
+    "try {\n    await db.login.delete({ where: { state } });\n  } catch (error) {\n    console.warn(error);\n  }",
+    "await db.login.create({ data: { state } });\n  await db.login.delete({ where: { state } });",
+    "const login = await db.login.delete({ where: { state } }).catch(() => null);\n  if (login === undefined) return refuse();"
+  ])
+    assert.ok(isReported(lines), lines);
+});

@@ -1,16 +1,20 @@
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import path from "node:path";
 import { PY_ARCHIVES } from "./pythonArchives.js";
+import { PY_HOSTS } from "./pythonHosts.js";
 import { PY_SHELLS } from "./pythonShells.js";
 import { PY_STATE } from "./pythonState.js";
 import { PY_STATE_CHECKS } from "./pythonStateChecks.js";
 import { PY_STORED_CODE } from "./pythonStoredCode.js";
+import { PY_TOLD } from "./pythonTold.js";
 
 export interface PythonAstHit {
-  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "unpack" | "own" | "start" | "checked" | "tool" | "approval-flag" | "approval-argument" | "archive" | "state-lookup" | "state-check";
+  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "unpack" | "own" | "start" | "checked" | "tool" | "approval-flag" | "approval-argument" | "archive" | "state-lookup" | "state-check" | "open-option" | "told";
   line: number;
   column: number;
   detail: string;
+  /** Where a text ends, as line and column. */
+  end?: [number, number];
   /** Decoding call whose output is executed, e.g. `b64decode`. */
   decoder?: string;
   /** The shell command, when the call writes it out in full and passes nothing else that could steer it. */
@@ -761,9 +765,13 @@ ${PY_STORED_CODE}
 ${PY_ARCHIVES}
 ${PY_STATE}
 ${PY_STATE_CHECKS}
+${PY_HOSTS}
+${PY_TOLD}
 hits = stored_steps() + approvals
 hits += [{"kind": "state-lookup", "line": read.end_lineno, "column": read.col_offset + 1, "detail": ""} for read in checked_codes()]
 hits += [{"kind": "state-check", "line": check.lineno, "column": check.col_offset + 1, "detail": ""} for check in state_checks()]
+hits += [{"kind": "open-option", "line": value.lineno, "column": value.col_offset + 1, "detail": ""} for value in open_options()]
+hits += told_hits()
 for node in nodes_of(ast.Call):
     line = getattr(node, "lineno", 1)
     col = getattr(node, "col_offset", 0) + 1
@@ -862,10 +870,29 @@ function hitsIn(answer: string, content: string): PythonAstResult {
   if (!Array.isArray(parsed)) return parsed === null ? "not-parsed" : "not-followed";
   // Python counts columns in UTF-8 bytes; everything else here counts characters.
   const lines = parsed.length > 0 ? content.split(/\r?\n/) : [];
+  const counted = new Map<number, number[]>();
+  const columnOf = (line: number, column: number): number => {
+    const columns = counted.get(line) ?? columnsIn(lines[line - 1] ?? "");
+    counted.set(line, columns);
+    return columns[Math.min(column, columns.length) - 1]!;
+  };
   return parsed.map((hit) => ({
     ...hit,
-    column: Buffer.from(lines[hit.line - 1] ?? "", "utf8").subarray(0, hit.column - 1).toString("utf8").length + 1
+    column: columnOf(hit.line, hit.column),
+    ...(hit.end && { end: [hit.end[0], columnOf(...hit.end)] as [number, number] })
   }));
+}
+
+/** The column of the character that each byte of a line belongs to, and the one behind the line. Both count from one. */
+function columnsIn(line: string): number[] {
+  const columns: number[] = [];
+  let column = 1;
+  for (const character of line) {
+    for (let bytes = Buffer.byteLength(character); bytes > 0; bytes--) columns.push(column);
+    column += character.length;
+  }
+  columns.push(column);
+  return columns;
 }
 
 /**

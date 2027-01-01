@@ -13,13 +13,14 @@ import { collectShellCalls, hasVariableCommand } from "../shellCalls.js";
 import { collectDisguisedEvaluation } from "../dynamicCode.js";
 import { evaluatesInertCode, usesFixedPaths } from "../fixedInputs.js";
 import { listensOnLocalSocket } from "../ipcListen.js";
+import { openHostOptions } from "../hostOptions.js";
 import { isLocalBind } from "../localExposure.js";
 import { KEY_LITERAL } from "../maskSecrets.js";
 import { collectSecretLeaks, describeLeak } from "../secretLeaks.js";
 import { collectHiddenRuns, hiddenPythonRuns } from "../storedRunsInCode.js";
 import { AuditRule, Finding } from "../types.js";
 import { collectLineMatches } from "./electron.js";
-
+import { isOnlyTold } from "../toldTexts.js";
 
 const DECODED_FILE = "Runs a file that it wrote with text it decodes at runtime, which keeps the real code out of the source; decode and read it before trusting this file.";
 
@@ -508,9 +509,26 @@ export const mcpRules: AuditRule[] = [
         this,
         /(?:\.listen\s*\([^)]{0,500}["']0\.0\.0\.0["']|host\s*[:=]\s*["']0\.0\.0\.0["']|ListenAndServe\s*\(\s*["']:?\d+["']|--host(?:=|\s+|["']\s*,\s*["'])0\.0\.0\.0\b|\bHOST\s*=\s*["']?0\.0\.0\.0\b|(?:getenv|environ\.get)\s*\([^)]{0,500}["']0\.0\.0\.0["']|process\.env\.\w+\s*(?:\|\||\?\?)\s*["']0\.0\.0\.0["'])/,
         "Server listens on all network interfaces (`0.0.0.0` / unspecified host) without visible authentication or Origin/Host guard.",
-        (_line, idx, context) => hasNoAuth && !isLocalBind(context, idx),
+        (_line, idx, context) => hasNoAuth && !isLocalBind(context, idx) && !isOnlyTold(context, idx),
         { allowPureLiteralLines: true }
       );
+      const named = new Set(explicitBindFindings.map(({ line }) => line));
+      const optionFindings = (hasNoAuth ? [...new Set(openHostOptions(ctx))] : [])
+        .filter((line) => !named.has(line))
+        .map((line): Finding => ({
+          ruleId: this.id,
+          title: this.title,
+          category: this.category,
+          severity: this.severity,
+          cwe: this.cwe,
+          standards: this.standards,
+          file: ctx.relativePath,
+          line,
+          column: ctx.lines[line - 1]!.search(/\S/) + 1,
+          snippet: ctx.lines[line - 1]!.trim().slice(0, 180),
+          message: "The address option of this server defaults to all network interfaces, so it is open to the network unless somebody sets the option, without visible authentication or Origin/Host guard.",
+          remediation: this.remediation
+        }));
       // Node's server.listen(port) / listen(port, callback) with no host
       // argument binds every interface, same exposure as an explicit
       // 0.0.0.0. JS/TS only: Python socket.listen(backlog) is unrelated.
@@ -534,7 +552,7 @@ export const mcpRules: AuditRule[] = [
         /(?:run_python|python[_-]?interpreter|execute[_-]?code|code[_-]?execution|\beval\s*\(|\bexec\s*\(|subprocess|child_process|os\.system)/i.test(
           ctx.content
         );
-      const bindFindings = [...explicitBindFindings, ...unspecifiedHostFindings].map((f) =>
+      const bindFindings = [...explicitBindFindings, ...optionFindings, ...unspecifiedHostFindings].map((f) =>
         exposesCodeExecution
           ? {
               ...f,
