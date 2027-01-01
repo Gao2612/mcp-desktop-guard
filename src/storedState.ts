@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { visitAst } from "./ast.js";
 import { unwrap } from "./moduleCalls.js";
-import { calledName, COMPARISONS, joined, leaves, visitOwn } from "./oauthState.js";
+import { calledName, COMPARISONS, joined, leaves, requiredIn, visitOwn } from "./oauthState.js";
 
 /**
  * OAuth callbacks in JavaScript and TypeScript that look the `state` they were
@@ -16,6 +16,8 @@ const REQUEST_VALUE = { state: valuePattern("state"), code: valuePattern("code")
 const LOOKUP = /^(?:get|take|find|load|consume|pop|lookup|fetch|read|verify|validate)(?![a-z])/;
 /** What tells whether something is there, or was until it is taken away: `logins.delete(state)`. */
 const KNOWS = /^(?:has|exists|includes|delete|del)$/;
+/** Queries that find one record. Without one there is nothing, or an error if the name says so. */
+const FINDS_ONE = /^find(?:One|First|Unique)(?![a-z])/;
 const STORES = /^(?:set|put|save|store|add|insert|update|create)(?![a-z])/;
 /** What a request brings along is not a store. */
 const FROM_REQUEST = /(?:^|\.)(?:searchParams|query|params|body|headers|formData)(?:\(\))?$/;
@@ -26,6 +28,8 @@ const LOOKS = /^(?:log|info|warn|error|debug|trace|String|Boolean|test|trim|(?:i
 /** Calls that put a code into the form or list they are called on. */
 const FILLS = /^(?:set|append|push|add)$/;
 const MAX_STEPS = 12;
+
+const isOrThrow = (node: ts.Node): node is ts.CallExpression => ts.isCallExpression(node) && /^find\w+OrThrow$/.test(calledName(node));
 
 function valuePattern(name: string): RegExp {
   return new RegExp(`^(?:\\w+\\.)*(?:searchParams|query)(?:\\.get)?\\(\\s*["']${name}["']\\s*\\)$|^(?:\\w+\\.)*query\\.${name}$`);
@@ -64,7 +68,9 @@ export function checkedCodeLines(ast: ts.SourceFile): Set<number> {
   const calls = new Map<string, number[]>();
   visitAst(ast, (node) => {
     if (!ts.isIdentifier(node) || !readers.has(node.text) || ts.isFunctionLike(node.parent) || (ts.isVariableDeclaration(node.parent) && node.parent.name === node)) return;
-    calls.set(node.text, [...(calls.get(node.text) ?? []), node.getStart(ast)]);
+    const places = calls.get(node.text) ?? [];
+    places.push(node.getStart(ast));
+    calls.set(node.text, places);
   });
   for (const [name, node] of readers) {
     const places = calls.get(name);
@@ -125,6 +131,7 @@ class Callback {
   /** Where a name first holds something of a kind, and where it first holds something else. */
   private readonly known = new Map<string, readonly [number, number]>();
   private storedAt: number | undefined;
+  private readonly texts = new Map<string, boolean>();
 
   constructor(
     private readonly ast: ts.SourceFile,
@@ -136,7 +143,7 @@ class Callback {
 
   /** The part of the function that only a request with a stored state gets to, if every code is traded there. */
   guarded(): readonly [number, number] | undefined {
-    const conditions = this.own.filter((inner) => ts.isIfStatement(inner) || ts.isConditionalExpression(inner) || (ts.isBinaryExpression(inner) && inner.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken));
+    const conditions = this.own.filter((inner) => ts.isIfStatement(inner) || isOrThrow(inner) || ts.isConditionalExpression(inner) || (ts.isBinaryExpression(inner) && inner.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken));
     // Most functions have no state at all.
     if (conditions.length === 0 || !this.own.some((inner) => isGiven(this.ast, inner, "state") || (ts.isBindingElement(inner) && this.queryKey(inner) === "state"))) return undefined;
     this.collect();
@@ -162,6 +169,12 @@ class Callback {
       const answer = this.withoutLogin(node.condition);
       return answer === undefined ? [] : [range(answer ? node.whenFalse : node.whenTrue)];
     }
+    if (isOrThrow(node)) {
+      let step: ts.Node = node.parent;
+      if (!ts.isAwaitExpression(step) || !this.isLookup(node, "login")) return [];
+      while (ts.isAwaitExpression(step) || ts.isParenthesizedExpression(step) || ts.isVariableDeclaration(step) || ts.isVariableDeclarationList(step)) step = step.parent;
+      return ts.isVariableStatement(step) || ts.isExpressionStatement(step) ? this.after(step) : [];
+    }
     if (!ts.isIfStatement(node)) return [];
     const answer = this.withoutLogin(node.expression);
     if (answer === undefined) return [];
@@ -179,7 +192,11 @@ class Callback {
   private collect(): void {
     const own = new Set(this.own);
     const add = (name: ts.Node, rest: Omit<Given, "at"> = {}): void => {
-      if (ts.isIdentifier(name)) this.given.set(name.text, [...(this.given.get(name.text) ?? []), { at: name.getStart(this.ast), ...rest }]);
+      if (ts.isIdentifier(name)) {
+        const list = this.given.get(name.text) ?? [];
+        list.push({ at: name.getStart(this.ast), ...rest });
+        this.given.set(name.text, list);
+      }
       else if (ts.isBindingElement(name)) add(name.name, { key: this.queryKey(name) });
       else if (!ts.isPropertyAccessExpression(name) && !ts.isElementAccessExpression(name)) ts.forEachChild(name, (child) => add(child));
     };
@@ -213,6 +230,9 @@ class Callback {
     const inner = unwrap(expr);
     // `oauth:${state}`
     if (ts.isTemplateExpression(inner)) return inner.templateSpans.some((span) => this.isState(span.expression));
+    // state ?? ""
+    if (ts.isBinaryExpression(inner) && (inner.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || inner.operatorToken.kind === ts.SyntaxKind.BarBarToken))
+      return this.isState(inner.left) && ts.isStringLiteralLike(unwrap(inner.right)) && (unwrap(inner.right) as ts.StringLiteralLike).text === "";
     if (ts.isBinaryExpression(inner)) return inner.operatorToken.kind === ts.SyntaxKind.PlusToken && (this.isState(inner.left) || this.isState(inner.right));
     return ts.isIdentifier(inner) ? this.holds(inner.text, inner.getStart(this.ast), "state") : isGiven(this.ast, inner, "state");
   }
@@ -221,8 +241,77 @@ class Callback {
   private isLookup(expr: ts.Expression, kind: Kind): boolean {
     const inner = unwrap(expr);
     if (ts.isConditionalExpression(inner)) return isMissing(inner.whenFalse, kind) && this.isLookup(inner.whenTrue, kind);
-    if (ts.isCallExpression(inner) && !this.answersWith(inner, kind)) return false;
-    return ts.isCallExpression(inner) && LOOKUP.test(calledName(inner)) && this.asksStore(inner) && !inner.arguments.some((argument) => /\b(?:default|fallback)/.test(ts.isObjectLiteralExpression(argument) ? argument.getText(this.ast) : ""));
+    // logins.get(state) ?? null
+    if (ts.isBinaryExpression(inner) && (inner.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || inner.operatorToken.kind === ts.SyntaxKind.BarBarToken))
+      return isMissing(inner.right, kind) && this.isLookup(inner.left, kind === "login" ? kind : "login or nothing");
+    if (!ts.isCallExpression(inner)) return false;
+    if (FINDS_ONE.test(calledName(inner)) && this.query(inner)) return this.finds(inner, kind);
+    if (!this.answersWith(inner, kind)) return false;
+    return LOOKUP.test(calledName(inner)) && this.asksStore(inner) && !inner.arguments.some((argument) => /\b(?:default|fallback)/.test(ts.isObjectLiteralExpression(argument) ? argument.getText(this.ast) : ""));
+  }
+
+  private query(call: ts.CallExpression): ts.ObjectLiteralExpression | undefined {
+    const query = call.arguments[0] && unwrap(call.arguments[0]);
+    return query && ts.isObjectLiteralExpression(query) && ts.isPropertyAccessExpression(unwrap(call.expression)) ? query : undefined;
+  }
+
+  /**
+   * Whether a query finds a record only under the state: `findUnique({ where: { state } })`,
+   * `findOne({ state })` or `findFirst({ where: eq(logins.state, state) })`.
+   */
+  private finds(call: ts.CallExpression, kind: Kind): boolean {
+    const [query, name] = [this.query(call)!, calledName(call)];
+    const where = property(query, "where");
+    if ((!where && !name.startsWith("findOne")) || call.getStart(this.ast) >= this.stored()) return false;
+    const condition = where && unwrap(where);
+    if (condition && !ts.isObjectLiteralExpression(condition)) return kind !== "login or null" && this.isEqual(condition);
+    if (kind === "login or undefined") return false;
+    const state = this.stateIn(condition ?? query);
+    // A value that is missing can count as no condition at all, and one from `?state[not]=x` as another condition.
+    return state !== undefined && (name.startsWith("findUnique") || this.isText(state));
+  }
+
+  /** `eq(logins.state, state)`, also in an `and(...)` or in a function that gives it. */
+  private isEqual(condition: ts.Expression): boolean {
+    const inner = unwrap(condition);
+    if (ts.isArrowFunction(inner)) return !ts.isBlock(inner.body) && this.isEqual(inner.body);
+    if (!ts.isCallExpression(inner)) return false;
+    const name = calledName(inner);
+    return name === "and" ? inner.arguments.some((part) => this.isEqual(part)) : name === "eq" && inner.arguments.slice(0, 2).some((side) => this.isState(side));
+  }
+
+  /** The state where an object asks for a record that has exactly this, whatever else it asks for. */
+  private stateIn(condition: ts.ObjectLiteralExpression, isNested = false): ts.Expression | undefined {
+    for (const item of condition.properties) {
+      const value = ts.isShorthandPropertyAssignment(item) ? item.name : ts.isPropertyAssignment(item) ? unwrap(item.initializer) : undefined;
+      const name = item.name && !ts.isComputedPropertyName(item.name) ? item.name.text : "";
+      if (!value || name === "" || /^(?:OR|NOT|\$(?!and$|eq$).*)$/.test(name)) continue;
+      // In `{ state: { equals: state } }` the name says how, in `{ provider_state: { provider, state } }` it is a column.
+      if (this.isState(value) && (!isNested || /^(?:equals|\$eq|\w*state)$/i.test(name))) return value;
+      const parts = /^(?:AND|\$and)$/.test(name) && ts.isArrayLiteralExpression(value) ? value.elements.map(unwrap) : [value];
+      for (const part of parts) {
+        const found = ts.isObjectLiteralExpression(part) ? this.stateIn(part, !/^(?:AND|\$and)$/.test(name)) : undefined;
+        if (found) return found;
+      }
+    }
+    return undefined;
+  }
+
+  /** Whether a state is a text and not missing, or the function turns the request away. */
+  private isText(state: ts.Expression): boolean {
+    if (!ts.isIdentifier(state)) return ts.isTemplateExpression(state);
+    let answer = this.texts.get(state.text);
+    if (answer === undefined) this.texts.set(state.text, (answer = this.isTextName(state.text)));
+    return answer;
+  }
+
+  private isTextName(name: string): boolean {
+    const isAsked = (condition: ts.Expression): boolean =>
+      joined(condition, ts.SyntaxKind.BarBarToken).some(
+        (part) => ts.isBinaryExpression(part) && /^!==?$/.test(part.operatorToken.getText(this.ast)) && ts.isTypeOfExpression(part.left) && unwrap(part.left.expression).getText(this.ast) === name && ts.isStringLiteralLike(part.right) && part.right.text === "string"
+      );
+    if (this.own.some((inner) => ts.isIfStatement(inner) && leaves(inner.thenStatement) && isAsked(inner.expression))) return true;
+    return requiredIn(this.ast, this.node).has(name) && (this.given.get(name) ?? []).every(({ value }) => value !== undefined && ts.isCallExpression(unwrap(value)));
   }
 
   /** A Map has undefined for what it does not hold, a key-value store null. The other of the two never comes. */
@@ -238,14 +327,25 @@ class Callback {
   private asksStore(call: ts.CallExpression): boolean {
     const callee = unwrap(call.expression);
     if (!ts.isPropertyAccessExpression(callee) || !call.arguments[0] || FROM_REQUEST.test(callee.expression.getText(this.ast)) || !this.isState(call.arguments[0])) return false;
+    return call.getStart(this.ast) < this.stored();
+  }
+
+  /** Where the function first puts something under the state itself. */
+  private stored(): number {
     if (this.storedAt === undefined) {
+      const holdsState = (value: ts.Node): boolean => {
+        let found = false;
+        visitAst(value, (inner) => void (found ||= ts.isIdentifier(inner) && !(ts.isPropertyAssignment(inner.parent) && inner.parent.name === inner) && this.isState(inner)));
+        return found;
+      };
       const stores = this.own.filter((inner) => {
+        if (ts.isCallExpression(inner) && /^(?:create|insert|save|upsert|add|values)(?![a-z])/.test(calledName(inner)) && this.query(inner)) return holdsState(inner.arguments[0]!);
         if (ts.isCallExpression(inner)) return STORES.test(calledName(inner)) && inner.arguments[0] !== undefined && this.isState(inner.arguments[0]);
         return ts.isBinaryExpression(inner) && inner.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isElementAccessExpression(inner.left) && this.isState(inner.left.argumentExpression);
       });
       this.storedAt = Math.min(...stores.slice(0, 1).map((inner) => inner.getStart(this.ast)), Infinity);
     }
-    return call.getStart(this.ast) < this.storedAt;
+    return this.storedAt;
   }
 
   /**
@@ -317,7 +417,7 @@ class Callback {
   }
 
   /** What is left of the block after a check, and of each block around it that every request leaves only past the check. */
-  private after(check: ts.IfStatement): Array<readonly [number, number]> {
+  private after(check: ts.Statement): Array<readonly [number, number]> {
     const ranges: Array<readonly [number, number]> = [];
     let step: ts.Node = check;
     for (;;) {
@@ -335,6 +435,11 @@ function goesOn(step: ts.Node, around: ts.Node): boolean {
   if (ts.isIfStatement(around)) return around.elseStatement === step ? leaves(around.thenStatement) : around.elseStatement !== undefined && leaves(around.elseStatement);
   // An error in the block goes to the caller, or to a catch that does not go on either.
   return ts.isTryStatement(around) && (around.finallyBlock === step || (around.tryBlock === step && (!around.catchClause || leaves(around.catchClause.block))));
+}
+
+function property(object: ts.ObjectLiteralExpression, name: string): ts.Expression | undefined {
+  for (const item of object.properties) if (ts.isPropertyAssignment(item) && (ts.isIdentifier(item.name) || ts.isStringLiteralLike(item.name)) && item.name.text === name) return item.initializer;
+  return undefined;
 }
 
 function namesIn(pattern: ts.BindingName): string[] {

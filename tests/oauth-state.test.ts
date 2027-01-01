@@ -376,7 +376,6 @@ test("MCP-010 looks at what Python does with the state, not at the names in it",
   for (const check of [
     `if state != ${SAVED}:\n    return error()`,
     `if (state or "") != ${SAVED}:\n    log.warning("mismatch")\n    return error()`,
-    `if state != ${SAVED}:\n    log.warning("mismatch")\nelse:\n    log.info("fine")`,
     `if str(state) != self.saved_state:\n    abort(400)`,
     `assert state == ${SAVED}`,
     `is_same = state == ${SAVED}\nif not is_same:\n    return error()`,
@@ -521,5 +520,163 @@ test("MCP-010 stays fast on a callback with thousands of checks", () => {
   // Python that takes too long is read as text, where this passes for a check.
   assert.equal(inPython(each(4000, (name) => `if self.${name} and state != self.${name}:\n    return error()\n`).trimEnd()), 1);
   assert.equal(inPython(`if ${each(4000, (name) => `self.${name} and state != self.${name} and `)}True:\n    return error()`), 1);
+  // The same for a result that is thrown away thousands of times.
+  assert.ok(isReported(`let isSame;\n${"isSame = state === session.state;\nconsole.log(isSame);\n".repeat(6000)}`));
+  assert.ok(isReported("try { if (state !== session.state) throw new Error(); } catch { console.log(1); }\n".repeat(3000)));
+  assert.equal(inPython(Array.from({ length: 3000 }, () => `try:\n    if state != ${SAVED}:\n        raise ValueError()\nexcept ValueError:\n    pass`).join("\n")), 1);
   assert.ok(Date.now() - started < 20_000, `${Date.now() - started} ms`);
+});
+
+test("MCP-010 knows a stored state that is found with an object or a condition", () => {
+  const required = "if (!code || !state) return refuse();\n  ";
+  const refused = "if (!login) return refuse();";
+  for (const lines of [
+    `const login = await db.login.findUnique({ where: { state } });\n  ${refused}`,
+    `const login = await db.login.findUnique({ where: { provider_state: { provider: "x", state } } });\n  if (login === null) throw new Error();`,
+    `${required}const login = await db.login.findFirst({ where: { state, usedAt: null }, orderBy: { id: "desc" } });\n  ${refused}`,
+    `${required}const login = await db.login.findFirst({ where: { AND: [{ provider: "x" }, { state: { equals: state } }] } });\n  ${refused}`,
+    `${required}const login = await logins.findOne({ state });\n  ${refused}`,
+    `${required}const login = await logins.findOneAndDelete({ state: state });\n  ${refused}`,
+    `if (typeof state !== "string") return refuse();\n  const login = await logins.findOneBy({ state });\n  ${refused}`,
+    `const login = await db.query.logins.findFirst({ where: eq(logins.state, state) });\n  ${refused}`,
+    `const login = await db.query.logins.findFirst({ where: and(eq(logins.state, state), gt(logins.until, now)) });\n  if (login === undefined) throw new Error();`,
+    `const login = await db.query.logins.findFirst({ where: (login, { eq }) => eq(login.state, state) });\n  ${refused}`,
+    "await db.login.findUniqueOrThrow({ where: { state } });",
+    "const login = await db.login.findUniqueOrThrow({ where: { state } });\n  log(login);"
+  ])
+    assert.ok(!isReported(lines), lines);
+  for (const lines of [
+    // Some libraries leave a condition out if its value is missing, and then find any login.
+    `const login = await db.login.findFirst({ where: { state } });\n  ${refused}`,
+    `const login = await logins.findOneBy({ state });\n  ${refused}`,
+    // ?state[not]=x is an object by the time it gets there.
+    `if (!request.query.state) return refuse();\n  const login = await logins.findOne({ state: request.query.state });\n  ${refused}`,
+    `${required}const login = await db.login.findFirst({ where: { OR: [{ state }, { provider: "x" }] } });\n  ${refused}`,
+    `${required}const login = await db.login.findFirst({ where: { NOT: { state } } });\n  ${refused}`,
+    `${required}const login = await db.login.findFirst({ where: { state: { not: state } } });\n  ${refused}`,
+    `${required}const login = await logins.findOne({ state: { $ne: state } });\n  ${refused}`,
+    `${required}const login = await db.login.findFirst({ where: { code }, select: { state } });\n  ${refused}`,
+    `${required}const login = await db.query.logins.findFirst({ where: or(eq(logins.state, state), eq(logins.code, code)) });\n  ${refused}`,
+    // A list is there even if it is empty.
+    `${required}const login = await db.login.findMany({ where: { state } });\n  ${refused}`,
+    // Put there by the callback itself.
+    `await db.login.create({ data: { state } });\n  const login = await db.login.findUnique({ where: { state } });\n  ${refused}`,
+    // One library has null for what it does not find, the other undefined.
+    "const login = await db.login.findUnique({ where: { state } });\n  if (login === undefined) throw new Error();",
+    "const login = await db.query.logins.findFirst({ where: eq(logins.state, state) });\n  if (login === null) throw new Error();",
+    "const login = await db.login.findUnique({ where: { state } });\n  if (!login) log();",
+    "try {\n    await db.login.findUniqueOrThrow({ where: { state } });\n  } catch (error) {\n    log(error);\n  }",
+    "if (strict) await db.login.findUniqueOrThrow({ where: { state } });"
+  ])
+    assert.ok(isReported(lines), lines);
+});
+
+test("MCP-010 knows a login that falls back to null", () => {
+  for (const lines of [
+    "const login = logins.get(state) ?? null;\n  if (login === null) return refuse();",
+    "const login = (await logins.take(state)) ?? undefined;\n  if (login === undefined) return refuse();",
+    "const login = logins.get(state) || null;\n  if (!login) return refuse();",
+    'const login = logins.get(state ?? "");\n  if (!login) return refuse();',
+    'const login = await db.login.findUnique({ where: { state: state || "" } });\n  if (!login) return refuse();',
+    "const logins = new Map();\n  const login = logins.get(state) ?? null;\n  if (login === null) return refuse();"
+  ])
+    assert.ok(!isReported(lines), lines);
+  for (const lines of [
+    "const login = logins.get(state) ?? null;\n  if (login === undefined) return refuse();",
+    "const login = logins.get(state) ?? { user: null };\n  if (!login) return refuse();",
+    "const login = logins.get(state) ?? makeLogin();\n  if (login === null) return refuse();",
+    "const login = logins.get(code) ?? null;\n  if (login === null) return refuse();",
+    'const login = logins.get(state ?? "default");\n  if (!login) return refuse();'
+  ])
+    assert.ok(isReported(lines), lines);
+});
+
+test("MCP-010 does not count a comparison that changes nothing", () => {
+  const same = "state === request.session.state";
+  const fail = 'throw new Error("state")';
+  for (const lines of [
+    `const isSame = ${same};`,
+    `${same};`,
+    `const isSame = ${same};\n  console.log("same", isSame);`,
+    `const isSame = ${same};\n  if (!isSame) console.warn(\`state: \${isSame}\`);`,
+    `let isWrong = false;\n  if (!(${same})) isWrong = true;`,
+    `let isWrong = false;\n  if (!(${same})) {\n    isWrong = true;\n    console.warn("state");\n  }\n  console.info(isWrong);`,
+    `if (${same}) console.info("fine");\n  else console.warn("state");`,
+    `try {\n    if (!(${same})) ${fail};\n  } catch {}`,
+    `try {\n    if (!(${same})) ${fail};\n  } catch (error) {\n    console.error(error);\n  }`,
+    "try {\n    verifyState(state);\n  } catch (error) {\n    console.error(error);\n  }",
+    `const isSame = ${same};\n  const tokens = await exchangeCode({ code });\n  if (!isSame) ${fail};`
+  ])
+    assert.ok(isReported(lines), lines);
+  for (const lines of [
+    `const isSame = ${same};\n  if (!isSame) ${fail};`,
+    `const isSame = ${same};\n  const isFine = isSame && !!code;\n  if (!isFine) return refuse();`,
+    `let isWrong = false;\n  if (!(${same})) isWrong = true;\n  if (isWrong) ${fail};`,
+    `let problem;\n  if (!(${same})) problem = "state";\n  if (problem) return refuse(problem);`,
+    `const problems = [];\n  if (!(${same})) problems.push("state");\n  if (problems.length) ${fail};`,
+    `this.isSame = ${same};`,
+    `${same} || refuse();`,
+    `assert(${same});`,
+    `try {\n    if (!(${same})) ${fail};\n  } catch (error) {\n    return refuse(error);\n  }`,
+    `let isWrong = false;\n  try {\n    if (!(${same})) ${fail};\n  } catch {\n    isWrong = true;\n  }\n  if (isWrong) return refuse();`,
+    `try {\n    if (!(${same})) ${fail};\n    return await exchangeCode({ code });\n  } catch (error) {\n    console.error(error);\n    return refuse();\n  }`,
+    "verifyState(state);",
+    "const claims = verifyState(state);"
+  ])
+    assert.ok(!isReported(lines), lines);
+
+  for (const check of [
+    `is_same = state == ${SAVED}`,
+    `state == ${SAVED}`,
+    `is_same = state == ${SAVED}\nlog.info("same: %s", is_same)`,
+    `is_same = state == ${SAVED}\nif not is_same:\n    log.warning(f"same: {is_same}")`,
+    `is_same = hmac.compare_digest(state, ${SAVED})`,
+    `is_wrong = False\nif state != ${SAVED}:\n    is_wrong = True`,
+    `is_wrong = False\nif state != ${SAVED}:\n    log.warning("state")\n    is_wrong = True\nlog.info(is_wrong)`,
+    `if state != ${SAVED}:\n    log.warning("state")\nelse:\n    log.info("fine")`,
+    `try:\n    if state != ${SAVED}:\n        raise ValueError("state")\nexcept:\n    pass`,
+    `try:\n    if state != ${SAVED}:\n        raise ValueError("state")\nexcept Exception as error:\n    log.warning(error)`,
+    `try:\n    if state != ${SAVED}:\n        raise ValueError("state")\nexcept (KeyError, ValueError):\n    pass`,
+    `try:\n    if state != ${SAVED}:\n        abort(400)\nexcept HTTPException:\n    pass`,
+    `try:\n    assert state == ${SAVED}\nexcept AssertionError:\n    pass`,
+    "try:\n    verify_state(state)\nexcept Exception:\n    log.warning('state')",
+    `with contextlib.suppress(Exception):\n    if state != ${SAVED}:\n        raise ValueError("state")`,
+    `is_same = state == ${SAVED}\ntokens = await self.exchange_code(code)\nif not is_same:\n    return error()`
+  ])
+    assert.equal(inPython(check), 1, check);
+  for (const check of [
+    `is_same = state == ${SAVED}\nif not is_same:\n    return error()`,
+    `is_wrong = False\nif state != ${SAVED}:\n    is_wrong = True\nif is_wrong:\n    return error()`,
+    `problem = None\nif state != ${SAVED}:\n    problem = "state"\nif problem is not None:\n    raise ValueError(problem)`,
+    `problems = []\nif state != ${SAVED}:\n    problems.append("state")\nif problems:\n    return error()`,
+    `self.is_same = state == ${SAVED}`,
+    `state == ${SAVED} or abort(400)`,
+    `try:\n    if state != ${SAVED}:\n        raise ValueError("state")\nexcept ValueError:\n    return error()`,
+    `try:\n    if state != ${SAVED}:\n        raise ValueError("state")\nexcept KeyError:\n    pass`,
+    `is_wrong = False\ntry:\n    if state != ${SAVED}:\n        raise ValueError("state")\nexcept ValueError:\n    is_wrong = True\nif is_wrong:\n    return error()`,
+    `try:\n    if state != ${SAVED}:\n        return error()\nexcept Exception:\n    pass`,
+    "try:\n    claims = jwt.decode(state, self.key)\nexcept Exception:\n    claims = None\nif claims is None:\n    return error()",
+    "verify_state(state)"
+  ])
+    assert.equal(inPython(check), 0, check);
+});
+
+test("MCP-010 sees that a check is skipped, however the stored state is read", () => {
+  for (const check of [
+    `if request.session.get("state") is not None:\n    if state != ${SAVED}:\n        return error()`,
+    `if "state" in request.session and state != ${SAVED}:\n    return error()`,
+    `if "state" in request.session:\n    if state != request.session.pop("state"):\n        return error()`,
+    `if ${SAVED} and state != request.session.get("state"):\n    return error()`
+  ])
+    assert.equal(inPython(check), 1, check);
+  for (const check of [
+    `if "state" not in request.session or state != ${SAVED}:\n    return error()`,
+    `if "state" not in request.session:\n    return error()\nif request.session.get("state") and state != ${SAVED}:\n    return error()`,
+    `if "user" in request.session and state != ${SAVED}:\n    return error()`,
+    `if "state" in request.cookies and state != ${SAVED}:\n    return error()`
+  ])
+    // The last two are skipped as well, but by something that is not what is compared.
+    assert.equal(inPython(check), 0, check);
+  assert.ok(isReported('if ("state" in request.session && state !== request.session.state) return refuse();'));
+  assert.ok(!isReported('if (!("state" in request.session) || state !== request.session.state) return refuse();'));
 });

@@ -35,6 +35,14 @@ jobs:
       - name: Run unit tests
         run: npm test
 
+      - name: Install globally from Git, as from GitHub, and scan
+        run: |
+          root="$(pwd)"
+          npm install -g "git+file://$root#$(git rev-parse HEAD)"
+          cd "$RUNNER_TEMP"
+          mcp-desktop-guard "$root/fixtures" --format json --output fixtures.json
+          node -e 'const n = JSON.parse(require("fs").readFileSync("fixtures.json", "utf8")).findings.length; console.log(`${n} findings`); if (n === 0) process.exit(1)'
+
       - name: Self-audit with SARIF output
         run: node dist/cli.js . --exclude fixtures --exclude tests --format sarif --output audit.sarif --fail-on high
 
