@@ -11,7 +11,7 @@ NAMES_A_TEXT = re.compile(r"usage|help|banner|epilog|desc|doc|text|message|msg|e
 SHAPES_TEXT = {"format", "join", "strip", "dedent", "upper", "lower", "rstrip", "lstrip", "cleandoc"}
 
 def is_only_text(joined):
-    """Whether an f-string has no 0.0.0.0 in code that it runs, as in f"{run('--host 0.0.0.0')}"."""
+    """Whether an f-string has no 0.0.0.0 in the code between its braces, which runs."""
     # Before Python 3.12 its parts have no places of their own, so all of it is text or nothing is.
     parts = [part for part in joined.values if isinstance(part, ast.FormattedValue)]
     shown = {id(text) for part in parts for text in texts_in(part.value)}
