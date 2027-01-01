@@ -29,7 +29,13 @@ const LOOKS = /^(?:log|info|warn|error|debug|trace|String|Boolean|test|trim|(?:i
 const FILLS = /^(?:set|append|push|add)$/;
 const MAX_STEPS = 12;
 
-const isOrThrow = (node: ts.Node): node is ts.CallExpression => ts.isCallExpression(node) && /^find\w+OrThrow$/.test(calledName(node));
+/** Calls that fail if there is no such record: `findUniqueOrThrow`, and `delete` or `update` of one record with a `where`. */
+const isOrThrow = (node: ts.Node): node is ts.CallExpression => ts.isCallExpression(node) && (/^find\w+OrThrow$/.test(calledName(node)) || changesOne(node));
+
+function changesOne(call: ts.CallExpression): boolean {
+  const query = call.arguments[0];
+  return /^(?:delete|update)$/.test(calledName(call)) && query !== undefined && ts.isObjectLiteralExpression(query) && property(query, "where") !== undefined;
+}
 
 function valuePattern(name: string): RegExp {
   return new RegExp(`^(?:\\w+\\.)*(?:searchParams|query)(?:\\.get)?\\(\\s*["']${name}["']\\s*\\)$|^(?:\\w+\\.)*query\\.${name}$`);
@@ -245,7 +251,7 @@ class Callback {
     if (ts.isBinaryExpression(inner) && (inner.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || inner.operatorToken.kind === ts.SyntaxKind.BarBarToken))
       return isMissing(inner.right, kind) && this.isLookup(inner.left, kind === "login" ? kind : "login or nothing");
     if (!ts.isCallExpression(inner)) return false;
-    if (FINDS_ONE.test(calledName(inner)) && this.query(inner)) return this.finds(inner, kind);
+    if ((FINDS_ONE.test(calledName(inner)) || changesOne(inner)) && this.query(inner)) return this.finds(inner, kind);
     if (!this.answersWith(inner, kind)) return false;
     return LOOKUP.test(calledName(inner)) && this.asksStore(inner) && !inner.arguments.some((argument) => /\b(?:default|fallback)/.test(ts.isObjectLiteralExpression(argument) ? argument.getText(this.ast) : ""));
   }
@@ -268,7 +274,7 @@ class Callback {
     if (kind === "login or undefined") return false;
     const state = this.stateIn(condition ?? query);
     // A value that is missing can count as no condition at all, and one from `?state[not]=x` as another condition.
-    return state !== undefined && (name.startsWith("findUnique") || this.isText(state));
+    return state !== undefined && (name.startsWith("findUnique") || changesOne(call) || this.isText(state));
   }
 
   /** `eq(logins.state, state)`, also in an `and(...)` or in a function that gives it. */
