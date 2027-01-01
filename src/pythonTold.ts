@@ -5,19 +5,32 @@
  */
 export const PY_TOLD = String.raw`
 TOLD_KEYWORDS = {"help", "description", "epilog", "usage", "short_help", "summary", "example", "examples", "title", "metavar", "prompt"}
-TELLS_SOMEBODY = re.compile(r"(?:^|[._])(?:log|logger|logging|console|print|pprint|echo|secho|warn|warnings|exit|fail)(?:$|\.)", re.I)
+# The method itself: console.run(...) does more than tell.
+TELLS_SOMEBODY = re.compile(r"(?:^|\.)(?:(?:log|print)_)?(?:log|print|pprint|echo|secho|trace|debug|info|success|notice|warn|warning|error|critical|fatal|exception|exit|fail)$", re.I)
 NAMES_A_TEXT = re.compile(r"usage|help|banner|epilog|desc|doc|text|message|msg|example|hint|info|note|warning|error", re.I)
 SHAPES_TEXT = {"format", "join", "strip", "dedent", "upper", "lower", "rstrip", "lstrip", "cleandoc"}
 
+def is_only_text(joined):
+    """Whether an f-string has no 0.0.0.0 in code that it runs, as in f"{run('--host 0.0.0.0')}"."""
+    # Before Python 3.12 its parts have no places of their own, so all of it is text or nothing is.
+    parts = [part for part in joined.values if isinstance(part, ast.FormattedValue)]
+    shown = {id(text) for part in parts for text in texts_in(part.value)}
+    return all(id(item) in shown for part in parts for item in ast.walk(part) if "0.0.0.0" in (text_of(item) or ""))
+
 def texts_in(value):
     """The texts that a value is made of, but not those that a call in it is given."""
-    if isinstance(value, ast.JoinedStr) or text_of(value) is not None:
-        return [value]
-    if isinstance(value, (ast.BinOp, ast.IfExp, ast.BoolOp, ast.List, ast.Tuple)):
-        return [text for child in ast.iter_child_nodes(value) for text in texts_in(child)]
-    if isinstance(value, ast.Call) and called_name(value) in SHAPES_TEXT:
-        return [text for child in [*value.args, value.func.value if isinstance(value.func, ast.Attribute) else value] if child is not value for text in texts_in(child)]
-    return []
+    texts, rest = [], [value]
+    while rest:
+        item = rest.pop()
+        if text_of(item) is not None or isinstance(item, ast.JoinedStr) and is_only_text(item):
+            texts.append(item)
+        elif isinstance(item, (ast.BinOp, ast.IfExp, ast.BoolOp, ast.List, ast.Tuple)):
+            rest.extend(ast.iter_child_nodes(item))
+        elif isinstance(item, ast.Call) and called_name(item) in SHAPES_TEXT:
+            rest.extend(item.args)
+            if isinstance(item.func, ast.Attribute):
+                rest.append(item.func.value)
+    return texts
 
 def told_texts():
     """The texts that a program only shows to somebody: its help, what it prints or logs, its errors, docstrings."""
@@ -37,8 +50,8 @@ def told_texts():
             if kw.arg in TOLD_KEYWORDS:
                 tell(kw.value)
         name = dotted(call.func) or ""
-        # print(..., file=script) writes something down that may run later.
-        if TELLS_SOMEBODY.search(name) and not any(kw.arg == "file" and "std" not in (dotted(kw.value) or "") for kw in call.keywords) or re.search(r"(?:Error|Exception|Exit|Warning)$", name):
+        # print(..., file=script) and sh.echo(..., _out="start.sh") write something down that may run later.
+        if TELLS_SOMEBODY.search(name) and not any(kw.arg in ("file", "_out") and "std" not in (dotted(kw.value) or "") for kw in call.keywords) or re.search(r"(?:Error|Exception|Exit|Warning)$", name):
             for value in call.args:
                 tell(value)
     # USAGE = "...", if this file does nothing but show it. Other files can import it, so the name has to say so too.

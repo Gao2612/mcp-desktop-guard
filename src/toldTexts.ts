@@ -10,7 +10,9 @@ import { FileContext } from "./types.js";
  * it up`. They are not what the program does. `pythonTold.ts` is the same for Python.
  */
 
-const TELLS_SOMEBODY = /^(?:console\.\w+|(?:\w+\.)*(?:log|logger|print|echo|warn|debug|info)(?:\.\w+)?|process\.std(?:out|err)\.write)$/;
+/** The method itself: `console.run(...)` does more than tell. */
+const TELLS_SOMEBODY = /^(?:log|logger|print|echo|trace|debug|info|success|notice|warn|warning|error|critical|fatal|group|groupCollapsed|table|dir)$/;
+const JOINS = new Set([ts.SyntaxKind.PlusToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.AmpersandAmpersandToken]);
 /** Calls that only change how a text looks. */
 const SHAPES_TEXT = /^(?:(?:chalk|pc|kleur|colors|styles?)\b[\w.]*|.*\.(?:trim|join|padEnd|repeat|toString))$/s;
 const DESCRIBES = /^(?:description|usage|example|epilogue|epilog|summary|addHelpText)$/;
@@ -47,10 +49,8 @@ function addRange(told: Told, [line, column]: readonly [number, number], [endLin
 
 function toldInPython(ctx: FileContext): Told {
   const told: Told = new Map();
-  // Python counts columns in bytes.
-  const columnOf = (line: number, bytes: number) => Buffer.from(ctx.lines[line] ?? "", "utf8").subarray(0, bytes).toString("utf8").length;
   for (const { kind, line, column, end } of ctx.pythonAstHits ?? []) {
-    if (kind === "told" && end) addRange(told, [line - 1, columnOf(line - 1, column - 1)], [end[0] - 1, columnOf(end[0] - 1, end[1] - 1)]);
+    if (kind === "told" && end) addRange(told, [line - 1, column - 1], [end[0] - 1, end[1] - 1]);
   }
   return told;
 }
@@ -77,8 +77,8 @@ function toldInScript(ast: ts.SourceFile): Told {
       const name = calledName(node);
       // echo("...").to("start.sh") writes something down that may run later.
       if (ts.isPropertyAccessExpression(node.parent) && /^(?:to|toEnd|exec|pipe)$/.test(node.parent.name.text)) return;
-      if (TELLS_SOMEBODY.test(node.expression.getText(ast).slice(0, 200)) || DESCRIBES.test(name)) node.arguments.forEach(tell);
-      else if (/^(?:option|requiredOption|command|argument)$/.test(name) && node.arguments[1] && ts.isStringLiteralLike(unwrap(node.arguments[1]))) tell(node.arguments[1]);
+      if (TELLS_SOMEBODY.test(name) || /^process\.std(?:out|err)\.write$/.test(node.expression.getText(ast).slice(0, 40)) || DESCRIBES.test(name)) node.arguments.forEach(tell);
+      else if (/^(?:option|requiredOption|argument)$/.test(name) && node.arguments[1] && ts.isStringLiteralLike(unwrap(node.arguments[1]))) tell(node.arguments[1]);
     } else if (ts.isNewExpression(node) && /(?:Error|Exception)$/.test(node.expression.getText(ast))) node.arguments?.forEach(tell);
     else if (ts.isPropertyAssignment(node) && DESCRIPTION_KEYS.test(nameOf(node))) tell(node.initializer);
   });
@@ -104,7 +104,7 @@ function textsIn(ast: ts.SourceFile, value: ts.Expression): ts.Node[] {
   const inner = unwrap(value);
   if (ts.isStringLiteralLike(inner)) return [inner];
   if (ts.isTemplateExpression(inner)) return [inner.head, ...inner.templateSpans.flatMap((span) => [...textsIn(ast, span.expression), span.literal])];
-  if (ts.isBinaryExpression(inner)) return [...textsIn(ast, inner.left), ...textsIn(ast, inner.right)];
+  if (ts.isBinaryExpression(inner) && JOINS.has(inner.operatorToken.kind)) return [...textsIn(ast, inner.left), ...textsIn(ast, inner.right)];
   if (ts.isConditionalExpression(inner)) return [...textsIn(ast, inner.whenTrue), ...textsIn(ast, inner.whenFalse)];
   if (ts.isArrayLiteralExpression(inner)) return inner.elements.flatMap((element) => textsIn(ast, element));
   if (ts.isCallExpression(inner) && SHAPES_TEXT.test(inner.expression.getText(ast))) return [...inner.arguments.flatMap((argument) => textsIn(ast, argument)), ...(ts.isPropertyAccessExpression(inner.expression) ? textsIn(ast, inner.expression.expression) : [])];

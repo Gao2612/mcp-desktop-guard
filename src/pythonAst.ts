@@ -870,10 +870,29 @@ function hitsIn(answer: string, content: string): PythonAstResult {
   if (!Array.isArray(parsed)) return parsed === null ? "not-parsed" : "not-followed";
   // Python counts columns in UTF-8 bytes; everything else here counts characters.
   const lines = parsed.length > 0 ? content.split(/\r?\n/) : [];
+  const counted = new Map<number, number[]>();
+  const columnOf = (line: number, column: number): number => {
+    const columns = counted.get(line) ?? columnsIn(lines[line - 1] ?? "");
+    counted.set(line, columns);
+    return columns[Math.min(column, columns.length) - 1]!;
+  };
   return parsed.map((hit) => ({
     ...hit,
-    column: Buffer.from(lines[hit.line - 1] ?? "", "utf8").subarray(0, hit.column - 1).toString("utf8").length + 1
+    column: columnOf(hit.line, hit.column),
+    ...(hit.end && { end: [hit.end[0], columnOf(...hit.end)] as [number, number] })
   }));
+}
+
+/** The column of the character that each byte of a line belongs to, and the one behind the line. Both count from one. */
+function columnsIn(line: string): number[] {
+  const columns: number[] = [];
+  let column = 1;
+  for (const character of line) {
+    for (let bytes = Buffer.byteLength(character); bytes > 0; bytes--) columns.push(column);
+    column += character.length;
+  }
+  columns.push(column);
+  return columns;
 }
 
 /**
