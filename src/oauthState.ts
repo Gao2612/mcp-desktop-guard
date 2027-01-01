@@ -38,11 +38,12 @@ export function checksState(ast: ts.SourceFile): boolean {
     }
   });
   const own = requestNames(ast);
+  const idle = new Idle(ast);
   let found = false;
   visitAst(ast, (node) => {
     if (found) return;
     const isCheck = ts.isCallExpression(node) ? callChecks(ast, node, states) : ts.isBinaryExpression(node) && COMPARISONS.has(node.operatorToken.kind) && compares(ast, node, states, own);
-    found = isCheck && !isTooLate(ast, node) && !isOnlyLogged(ast, node) && !(ts.isBinaryExpression(node) && isSkipped(ast, node));
+    found = isCheck && !isTooLate(ast, node) && !idle.isIdle(node) && !(ts.isBinaryExpression(node) && isSkipped(ast, node));
   });
   return found;
 }
@@ -109,15 +110,113 @@ export function calledName(call: ts.CallExpression): string {
 }
 
 const LOG_CALL = /^(?:[\w.]*\.)?(?:console|log|logger|debug)(?:\.\w+)?$/i;
+const MAX_PASSED_ON = 20;
+const isLog = (node: ts.Node, ast: ts.SourceFile): boolean => ts.isCallExpression(node) && LOG_CALL.test(node.expression.getText(ast));
+const isAssignment = (node: ts.Node): node is ts.BinaryExpression => ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
+const isLogical = (node: ts.Node): boolean => ts.isBinaryExpression(node) && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(node.operatorToken.kind);
+/** Calls that say whether two values are the same, and do nothing else about it. */
+const TELLS = /^(?:timingSafeEqual|constantTimeEqual|safeCompare)$/;
 
-/** `if (state !== saved) console.warn("mismatch")`, and on it goes. */
-function isOnlyLogged(ast: ts.SourceFile, check: ts.Node): boolean {
-  let node = check;
-  while (ts.isBinaryExpression(node.parent) || ts.isPrefixUnaryExpression(node.parent) || ts.isParenthesizedExpression(node.parent) || ts.isAwaitExpression(node.parent)) node = node.parent;
-  const { parent } = node;
-  if (!ts.isIfStatement(parent) || parent.expression !== node || parent.elseStatement) return false;
-  const steps = ts.isBlock(parent.thenStatement) ? parent.thenStatement.statements : [parent.thenStatement];
-  return steps.every((step) => ts.isExpressionStatement(step) && ts.isCallExpression(step.expression) && LOG_CALL.test(step.expression.expression.getText(ast)));
+/**
+ * Whether a request goes on in the same way whatever a check finds:
+ * `if (state !== saved) console.warn("mismatch")`, a result that nobody looks
+ * at, or an error that is caught and forgotten before the code is traded.
+ */
+class Idle {
+  private readonly reads = new Map<ts.Node, Map<string, ts.Identifier[]>>();
+  private readonly known = new Map<string, boolean>();
+  private readonly caught = new Map<ts.Node, boolean>();
+  private readonly blocks = new Map<ts.Block, boolean>();
+  private depth = 0;
+
+  constructor(private readonly ast: ts.SourceFile) {}
+
+  isIdle(check: ts.Node): boolean {
+    let node = check;
+    let isJoined = false;
+    while ((ts.isBinaryExpression(node.parent) && !isAssignment(node.parent)) || ts.isPrefixUnaryExpression(node.parent) || ts.isParenthesizedExpression(node.parent) || ts.isAwaitExpression(node.parent) || ts.isTemplateSpan(node.parent) || ts.isTemplateExpression(node.parent)) {
+      node = node.parent;
+      isJoined ||= isLogical(node);
+    }
+    const { parent } = node;
+    if (isLog(parent, this.ast) && (parent as ts.CallExpression).expression !== node) return true;
+    if (ts.isIfStatement(parent) && parent.expression === node) return this.doNothing(parent.thenStatement) && (!parent.elseStatement || this.doNothing(parent.elseStatement));
+    // A call can throw, a comparison cannot.
+    const isCall = ts.isCallExpression(check) && !TELLS.test(calledName(check));
+    if (ts.isExpressionStatement(parent)) return isCall ? this.isForgotten(parent) : !isJoined;
+    if (isCall) return false;
+    if (ts.isVariableDeclaration(parent)) return ts.isIdentifier(parent.name) && this.isUnused(parent.name);
+    return isAssignment(parent) && parent.right === node && this.isUnused(parent.left) && ts.isExpressionStatement(parent.parent);
+  }
+
+  private doNothing(step: ts.Statement): boolean {
+    if (ts.isBlock(step)) {
+      let answer = this.blocks.get(step);
+      if (answer === undefined) this.blocks.set(step, (answer = step.statements.every((inner) => this.doNothing(inner))));
+      return answer;
+    }
+    if (ts.isEmptyStatement(step)) return true;
+    if (ts.isThrowStatement(step)) return this.isForgotten(step);
+    if (!ts.isExpressionStatement(step)) return false;
+    const inner = unwrap(step.expression);
+    return isLog(inner, this.ast) || (isAssignment(inner) && (ts.isLiteralExpression(inner.right) || /^(?:true|false|null|undefined)$/.test(inner.right.getText(this.ast))) && this.isUnused(inner.left));
+  }
+
+  /** Whether an error of a step is caught by something that does nothing about it, and the code is traded after that. */
+  private isForgotten(step: ts.Statement): boolean {
+    for (let node: ts.Node = step; node.parent && !ts.isFunctionLike(node); node = node.parent) {
+      const { parent } = node;
+      if (!ts.isTryStatement(parent) || parent.tryBlock !== node || !parent.catchClause) continue;
+      let answer = this.caught.get(parent);
+      if (answer === undefined) this.caught.set(parent, (answer = this.doNothing(parent.catchClause.block) && tradesAfter(this.ast, parent)));
+      return answer;
+    }
+    return false;
+  }
+
+  /** Whether a variable of a function is only logged, if it is read at all. */
+  private isUnused(name: ts.Node): boolean {
+    if (!ts.isIdentifier(name)) return false;
+    let scope: ts.Node = name;
+    while (scope.parent && !ts.isFunctionLike(scope)) scope = scope.parent;
+    const id = `${scope.pos} ${name.text}`;
+    let answer = this.known.get(id);
+    if (answer === undefined) {
+      // A result that is passed on this often is taken as one that somebody looks at.
+      if (this.depth === MAX_PASSED_ON) return false;
+      this.depth++;
+      // What is only read to work itself out is not used either.
+      this.known.set(id, true);
+      answer = ts.isFunctionLike(scope) && this.isOwn(scope, name.text) && (this.readsIn(scope).get(name.text) ?? []).every((read) => this.isIdle(read) || isTooLate(this.ast, read));
+      this.known.set(id, answer);
+      this.depth--;
+    }
+    return answer;
+  }
+
+  private isOwn(scope: ts.Node, name: string): boolean {
+    return this.readsIn(scope).has(`${name} declared`);
+  }
+
+  private readsIn(scope: ts.Node): Map<string, ts.Identifier[]> {
+    let reads = this.reads.get(scope);
+    if (!reads) {
+      const found = (reads = new Map<string, ts.Identifier[]>());
+      this.reads.set(scope, found);
+      visitAst(scope, (node) => {
+        if (!ts.isIdentifier(node)) return;
+        const { parent } = node;
+        if ((ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent)) && parent.name === node) return;
+        const isDeclared = ts.isVariableDeclaration(parent) && parent.name === node;
+        if (!isDeclared && isAssignment(parent) && parent.left === node) return;
+        const id = isDeclared ? `${node.text} declared` : node.text;
+        const list = found.get(id);
+        if (list) list.push(node);
+        else found.set(id, [node]);
+      });
+    }
+    return reads;
+  }
 }
 
 /** The same thing however it is written: `session?.state` and `session.state`. */
@@ -232,33 +331,36 @@ const TRADE = /(?:exchange|authorizationCode|^(?:get|fetch|request|obtain)(?:Acc
 /** Calls that only write down what is to be sent. */
 const PREPARES = /^(?:set|append|push|add|assign|stringify|encode|from|String|concat)$/;
 
-const lastTrades = new WeakMap<ts.Block, number>();
+const tradesOf = new WeakMap<ts.Block, readonly [number, number]>();
+
+/** Where the first step of a block that trades the code and goes on starts, and the last that trades it at all. */
+function tradesIn(ast: ts.SourceFile, block: ts.Block): readonly [number, number] {
+  let places = tradesOf.get(block);
+  if (!places) {
+    const steps = block.statements.filter((step) => tradesCode(ast, step));
+    places = [steps.find((step) => ts.isVariableStatement(step) || ts.isExpressionStatement(step))?.pos ?? Infinity, steps.at(-1)?.pos ?? -1];
+    tradesOf.set(block, places);
+  }
+  return places;
+}
 
 /** Whether the code is traded after a step, where also those get to that the step let pass. */
 function tradesAfter(ast: ts.SourceFile, step: ts.Statement): boolean {
   for (let node: ts.Node = step; node.parent && !ts.isFunctionLike(node); node = node.parent) {
-    const block = node.parent;
-    if (!ts.isBlock(block)) continue;
-    let last = lastTrades.get(block);
-    if (last === undefined) lastTrades.set(block, (last = block.statements.filter((other) => tradesCode(ast, other)).at(-1)?.pos ?? -1));
-    if (last >= node.end) return true;
+    if (ts.isBlock(node.parent) && tradesIn(ast, node.parent)[1] >= node.end) return true;
   }
   return false;
 }
 
-/** Whether the steps ahead of a comparison, in the blocks around it, already trade the code. */
-function isTooLate(ast: ts.SourceFile, comparison: ts.Node): boolean {
-  for (let node = comparison; node.parent && !ts.isFunctionLike(node); node = node.parent) {
-    if (!ts.isBlock(node.parent)) continue;
-    for (const step of node.parent.statements) {
-      if (step === node) break;
-      if ((ts.isVariableStatement(step) || ts.isExpressionStatement(step)) && tradesCode(ast, step)) return true;
-    }
+/** Whether the steps ahead of a check, in the blocks around it, already trade the code. */
+function isTooLate(ast: ts.SourceFile, check: ts.Node): boolean {
+  for (let node = check; node.parent && !ts.isFunctionLike(node); node = node.parent) {
+    if (ts.isBlock(node.parent) && tradesIn(ast, node.parent)[0] < node.pos) return true;
   }
   return false;
 }
 
-/** The answer for each statement; every comparison asks about all that stand ahead of it. */
+/** The answer for each statement, which is also part of the ones around it. */
 const trading = new WeakMap<ts.Statement, boolean>();
 
 function tradesCode(ast: ts.SourceFile, step: ts.Statement): boolean {

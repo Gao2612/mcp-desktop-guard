@@ -376,7 +376,6 @@ test("MCP-010 looks at what Python does with the state, not at the names in it",
   for (const check of [
     `if state != ${SAVED}:\n    return error()`,
     `if (state or "") != ${SAVED}:\n    log.warning("mismatch")\n    return error()`,
-    `if state != ${SAVED}:\n    log.warning("mismatch")\nelse:\n    log.info("fine")`,
     `if str(state) != self.saved_state:\n    abort(400)`,
     `assert state == ${SAVED}`,
     `is_same = state == ${SAVED}\nif not is_same:\n    return error()`,
@@ -583,4 +582,74 @@ test("MCP-010 knows a login that falls back to null", () => {
     "const login = logins.get(code) ?? null;\n  if (login === null) return refuse();"
   ])
     assert.ok(isReported(lines), lines);
+});
+
+test("MCP-010 does not count a comparison that changes nothing", () => {
+  const same = "state === request.session.state";
+  const fail = 'throw new Error("state")';
+  for (const lines of [
+    `const isSame = ${same};`,
+    `${same};`,
+    `const isSame = ${same};\n  console.log("same", isSame);`,
+    `const isSame = ${same};\n  if (!isSame) console.warn(\`state: \${isSame}\`);`,
+    `let isWrong = false;\n  if (!(${same})) isWrong = true;`,
+    `let isWrong = false;\n  if (!(${same})) {\n    isWrong = true;\n    console.warn("state");\n  }\n  console.info(isWrong);`,
+    `if (${same}) console.info("fine");\n  else console.warn("state");`,
+    `try {\n    if (!(${same})) ${fail};\n  } catch {}`,
+    `try {\n    if (!(${same})) ${fail};\n  } catch (error) {\n    console.error(error);\n  }`,
+    "try {\n    verifyState(state);\n  } catch (error) {\n    console.error(error);\n  }",
+    `const isSame = ${same};\n  const tokens = await exchangeCode({ code });\n  if (!isSame) ${fail};`
+  ])
+    assert.ok(isReported(lines), lines);
+  for (const lines of [
+    `const isSame = ${same};\n  if (!isSame) ${fail};`,
+    `const isSame = ${same};\n  const isFine = isSame && !!code;\n  if (!isFine) return refuse();`,
+    `let isWrong = false;\n  if (!(${same})) isWrong = true;\n  if (isWrong) ${fail};`,
+    `let problem;\n  if (!(${same})) problem = "state";\n  if (problem) return refuse(problem);`,
+    `const problems = [];\n  if (!(${same})) problems.push("state");\n  if (problems.length) ${fail};`,
+    `this.isSame = ${same};`,
+    `${same} || refuse();`,
+    `assert(${same});`,
+    `try {\n    if (!(${same})) ${fail};\n  } catch (error) {\n    return refuse(error);\n  }`,
+    `let isWrong = false;\n  try {\n    if (!(${same})) ${fail};\n  } catch {\n    isWrong = true;\n  }\n  if (isWrong) return refuse();`,
+    `try {\n    if (!(${same})) ${fail};\n    return await exchangeCode({ code });\n  } catch (error) {\n    console.error(error);\n    return refuse();\n  }`,
+    "verifyState(state);",
+    "const claims = verifyState(state);"
+  ])
+    assert.ok(!isReported(lines), lines);
+
+  for (const check of [
+    `is_same = state == ${SAVED}`,
+    `state == ${SAVED}`,
+    `is_same = state == ${SAVED}\nlog.info("same: %s", is_same)`,
+    `is_same = state == ${SAVED}\nif not is_same:\n    log.warning(f"same: {is_same}")`,
+    `is_same = hmac.compare_digest(state, ${SAVED})`,
+    `is_wrong = False\nif state != ${SAVED}:\n    is_wrong = True`,
+    `is_wrong = False\nif state != ${SAVED}:\n    log.warning("state")\n    is_wrong = True\nlog.info(is_wrong)`,
+    `if state != ${SAVED}:\n    log.warning("state")\nelse:\n    log.info("fine")`,
+    `try:\n    if state != ${SAVED}:\n        raise ValueError("state")\nexcept:\n    pass`,
+    `try:\n    if state != ${SAVED}:\n        raise ValueError("state")\nexcept Exception as error:\n    log.warning(error)`,
+    `try:\n    if state != ${SAVED}:\n        raise ValueError("state")\nexcept (KeyError, ValueError):\n    pass`,
+    `try:\n    if state != ${SAVED}:\n        abort(400)\nexcept HTTPException:\n    pass`,
+    `try:\n    assert state == ${SAVED}\nexcept AssertionError:\n    pass`,
+    "try:\n    verify_state(state)\nexcept Exception:\n    log.warning('state')",
+    `with contextlib.suppress(Exception):\n    if state != ${SAVED}:\n        raise ValueError("state")`,
+    `is_same = state == ${SAVED}\ntokens = await self.exchange_code(code)\nif not is_same:\n    return error()`
+  ])
+    assert.equal(inPython(check), 1, check);
+  for (const check of [
+    `is_same = state == ${SAVED}\nif not is_same:\n    return error()`,
+    `is_wrong = False\nif state != ${SAVED}:\n    is_wrong = True\nif is_wrong:\n    return error()`,
+    `problem = None\nif state != ${SAVED}:\n    problem = "state"\nif problem is not None:\n    raise ValueError(problem)`,
+    `problems = []\nif state != ${SAVED}:\n    problems.append("state")\nif problems:\n    return error()`,
+    `self.is_same = state == ${SAVED}`,
+    `state == ${SAVED} or abort(400)`,
+    `try:\n    if state != ${SAVED}:\n        raise ValueError("state")\nexcept ValueError:\n    return error()`,
+    `try:\n    if state != ${SAVED}:\n        raise ValueError("state")\nexcept KeyError:\n    pass`,
+    `is_wrong = False\ntry:\n    if state != ${SAVED}:\n        raise ValueError("state")\nexcept ValueError:\n    is_wrong = True\nif is_wrong:\n    return error()`,
+    `try:\n    if state != ${SAVED}:\n        return error()\nexcept Exception:\n    pass`,
+    "try:\n    claims = jwt.decode(state, self.key)\nexcept Exception:\n    claims = None\nif claims is None:\n    return error()",
+    "verify_state(state)"
+  ])
+    assert.equal(inPython(check), 0, check);
 });

@@ -10,6 +10,8 @@ STATE_NAME = re.compile(r"state$", re.I)
 OTHER_STATE = re.compile(r"^(?:ready|connection|network|loading)_?state$", re.I)
 STATE_CHECK = re.compile(r"(?:^|_)(?:verify|validate|check|assert|ensure|match|compare|consume)_(?:oauth2?_|csrf_|auth_|login_|request_|returned_|callback_)?state$|^_*(?:is_)?valid_(?:oauth2?_)?state$|^_*(?:is_)?state_(?:is_)?valid$", re.I)
 SAME = re.compile(r"^(?:compare_digest|constant_time_compare|safe_str_cmp|unsign|verify|decrypt)$")
+# Calls that say whether two values are the same, and do nothing else about it.
+TELLS = re.compile(r"^(?:compare_digest|constant_time_compare|safe_str_cmp)$")
 SIGNED = re.compile(r"^(?:loads|decode)$")
 PLAIN_READERS = re.compile(r"(?:^|\.)(?:json|orjson|ujson|simplejson|pickle|yaml|base64|codecs|ast)(?:$|\.)")
 # Libraries that are told the state to expect, or keep it themselves.
@@ -82,8 +84,9 @@ def settled_without(test, result):
 class StateChecks:
     def __init__(self):
         self.parents, self.ifs, self.trading, self.steps = {}, {}, set(), {}
+        self.passed_on = 0
         # Each condition and each function is gone through once, however many comparisons ask for it.
-        self.late, self.beside, self.skipped, self.around_step, self.required = {}, {}, {}, {}, {}
+        self.late, self.beside, self.skipped, self.around_step, self.required, self.loads, self.unused, self.idle = {}, {}, {}, {}, {}, {}, {}, {}
         for parent in nodes:
             for field, value in ast.iter_fields(parent):
                 for child in value if isinstance(value, list) else (value,):
@@ -177,14 +180,97 @@ class StateChecks:
             self.late[id(step)] = any(isinstance(node, ast.stmt) and (self.trades_in(block)[0] or position(node)) < position(node) for _, node, block, _ in self.around(step))
         return self.late[id(step)]
 
-    def is_only_logged(self, check):
-        """if state != saved: log.warning("mismatch"), and on it goes."""
-        for parent, _, _, field in self.around(check):
-            if isinstance(parent, ast.If):
-                return field == "test" and not parent.orelse and all(isinstance(step, ast.Pass) or isinstance(step, ast.Expr) and isinstance(step.value, ast.Call) and REMARKS.search(dotted(step.value.func) or "") is not None for step in parent.body)
-            if not isinstance(parent, (ast.BoolOp, ast.UnaryOp, ast.Compare)):
-                return False
+    def is_idle(self, check):
+        """Whether a request goes on in the same way whatever a check finds: a mismatch that is only logged, a result that nobody looks at, or an error that is caught and forgotten before the code is traded."""
+        node, is_joined = check, False
+        while id(node) in self.parents:
+            parent, _, field = self.parents[id(node)]
+            if not isinstance(parent, (ast.BoolOp, ast.UnaryOp, ast.Compare, ast.Await, ast.FormattedValue, ast.JoinedStr)):
+                break
+            node, is_joined = parent, is_joined or isinstance(parent, ast.BoolOp)
+        else:
+            return False
+        if isinstance(parent, ast.Call):
+            return field == "args" and REMARKS.search(dotted(parent.func) or "") is not None
+        if isinstance(parent, ast.If) and field == "test":
+            return self.does_nothing(parent.body) and self.does_nothing(parent.orelse)
+        if isinstance(parent, ast.Assert):
+            return field == "test" and self.is_forgotten(parent, "AssertionError")
+        # A call can raise an error, a comparison cannot.
+        is_call = isinstance(check, ast.Call) and not TELLS.search(last_name(check))
+        if isinstance(parent, ast.Expr):
+            return self.is_forgotten(parent, "") if is_call else not is_joined
+        if is_call or not isinstance(parent, (ast.Assign, ast.AnnAssign)):
+            return False
+        return self.sets_unused(parent)
+
+    def does_nothing(self, steps):
+        if id(steps) not in self.idle:
+            self.idle[id(steps)] = self.nothing_in(steps)
+        return self.idle[id(steps)]
+
+    def nothing_in(self, steps):
+        for step in steps:
+            if isinstance(step, ast.Pass):
+                continue
+            if isinstance(step, ast.Expr) and isinstance(step.value, ast.Call):
+                name = dotted(step.value.func) or ""
+                if REMARKS.search(name) or last_name(step.value) == "abort" and self.is_forgotten(step, "HTTPException"):
+                    continue
+            elif isinstance(step, ast.Raise):
+                raised = step.exc.func if isinstance(step.exc, ast.Call) else step.exc
+                if self.is_forgotten(step, (dotted(raised) or "").rpartition(".")[2] if raised else ""):
+                    continue
+            elif isinstance(step, (ast.Assign, ast.AnnAssign)) and isinstance(step.value, ast.Constant) and self.sets_unused(step):
+                continue
+            return False
+        return True
+
+    def is_forgotten(self, step, name):
+        """Whether an error of a step is caught by something that does nothing about it, and the code is traded after that."""
+        def catches(kind):
+            kinds = kind.elts if isinstance(kind, ast.Tuple) else [kind]
+            return kind is None or any((dotted(item) or "").rpartition(".")[2] in ("Exception", "BaseException", name or "Exception") for item in kinds)
+        for parent, _, _, field in self.around(step):
+            if field != "body":
+                continue
+            if isinstance(parent, ast.Try):
+                handler = next((handler for handler in parent.handlers if catches(handler.type)), None)
+                if handler:
+                    return self.trades_after(parent) and self.does_nothing(handler.body)
+            elif isinstance(parent, (ast.With, ast.AsyncWith)):
+                for item in parent.items:
+                    call = item.context_expr
+                    if isinstance(call, ast.Call) and last_name(call) == "suppress" and any(map(catches, call.args)):
+                        return self.trades_after(parent)
         return False
+
+    def sets_unused(self, step):
+        """Whether all that a step sets are variables of a function that are only logged, if they are read at all."""
+        scope = scope_of.get(id(step))
+        targets = step.targets if isinstance(step, ast.Assign) else [step.target]
+        return scope is not None and all(isinstance(target, ast.Name) and target.id not in shared and self.is_unused(scope, target.id) for target in targets)
+
+    def is_unused(self, scope, name):
+        if not self.loads:
+            self.loads[None] = []
+            for node in nodes_of(ast.Name):
+                if isinstance(node.ctx, ast.Load):
+                    place = scope_of.get(id(node))
+                    # A function inside another one can read what that one sets.
+                    while place is not None:
+                        self.loads.setdefault((place, node.id), []).append(node)
+                        place = outer.get(place)
+        if (scope, name) not in self.unused:
+            # A result that is passed on this often is taken as one that somebody looks at.
+            if self.passed_on == 20:
+                return False
+            self.passed_on += 1
+            # What is only read to work itself out is not used either.
+            self.unused[scope, name] = True
+            self.unused[scope, name] = all(self.is_idle(node) or self.is_too_late(node) for node in self.loads.get((scope, name), []))
+            self.passed_on -= 1
+        return self.unused[scope, name]
 
     def is_skipped(self, check):
         """Whether the comparison is only made if there is something to compare, as in "if saved and state != saved: abort()", and nothing else turns the request away when there is not."""
@@ -244,7 +330,7 @@ def state_checks():
         return []
     checks = StateChecks()
     for node in nodes_of(ast.Compare, ast.Call):
-        if (checks.call_checks(node) if isinstance(node, ast.Call) else checks.compares(node)) and not checks.is_too_late(node) and not checks.is_only_logged(node) and not checks.is_skipped(node):
+        if (checks.call_checks(node) if isinstance(node, ast.Call) else checks.compares(node)) and not checks.is_too_late(node) and not checks.is_idle(node) and not checks.is_skipped(node):
             return [node]
     return []
 `;
