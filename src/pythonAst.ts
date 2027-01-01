@@ -6,12 +6,15 @@ import { PY_SHELLS } from "./pythonShells.js";
 import { PY_STATE } from "./pythonState.js";
 import { PY_STATE_CHECKS } from "./pythonStateChecks.js";
 import { PY_STORED_CODE } from "./pythonStoredCode.js";
+import { PY_TOLD } from "./pythonTold.js";
 
 export interface PythonAstHit {
-  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "unpack" | "own" | "start" | "checked" | "tool" | "approval-flag" | "approval-argument" | "archive" | "state-lookup" | "state-check" | "open-option";
+  kind: "shell" | "open" | "eval" | "leak" | "remote-shell" | "store" | "move" | "unpack" | "own" | "start" | "checked" | "tool" | "approval-flag" | "approval-argument" | "archive" | "state-lookup" | "state-check" | "open-option" | "told";
   line: number;
   column: number;
   detail: string;
+  /** Where a text ends, as line and column. */
+  end?: [number, number];
   /** Decoding call whose output is executed, e.g. `b64decode`. */
   decoder?: string;
   /** The shell command, when the call writes it out in full and passes nothing else that could steer it. */
@@ -763,10 +766,12 @@ ${PY_ARCHIVES}
 ${PY_STATE}
 ${PY_STATE_CHECKS}
 ${PY_HOSTS}
+${PY_TOLD}
 hits = stored_steps() + approvals
 hits += [{"kind": "state-lookup", "line": read.end_lineno, "column": read.col_offset + 1, "detail": ""} for read in checked_codes()]
 hits += [{"kind": "state-check", "line": check.lineno, "column": check.col_offset + 1, "detail": ""} for check in state_checks()]
 hits += [{"kind": "open-option", "line": value.lineno, "column": value.col_offset + 1, "detail": ""} for value in open_options()]
+hits += told_hits()
 for node in nodes_of(ast.Call):
     line = getattr(node, "lineno", 1)
     col = getattr(node, "col_offset", 0) + 1

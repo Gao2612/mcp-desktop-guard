@@ -20,7 +20,7 @@ import { collectSecretLeaks, describeLeak } from "../secretLeaks.js";
 import { collectHiddenRuns, hiddenPythonRuns } from "../storedRunsInCode.js";
 import { AuditRule, Finding } from "../types.js";
 import { collectLineMatches } from "./electron.js";
-
+import { isOnlyTold } from "../toldTexts.js";
 
 const DECODED_FILE = "Runs a file that it wrote with text it decodes at runtime, which keeps the real code out of the source; decode and read it before trusting this file.";
 
@@ -509,7 +509,7 @@ export const mcpRules: AuditRule[] = [
         this,
         /(?:\.listen\s*\([^)]{0,500}["']0\.0\.0\.0["']|host\s*[:=]\s*["']0\.0\.0\.0["']|ListenAndServe\s*\(\s*["']:?\d+["']|--host(?:=|\s+|["']\s*,\s*["'])0\.0\.0\.0\b|\bHOST\s*=\s*["']?0\.0\.0\.0\b|(?:getenv|environ\.get)\s*\([^)]{0,500}["']0\.0\.0\.0["']|process\.env\.\w+\s*(?:\|\||\?\?)\s*["']0\.0\.0\.0["'])/,
         "Server listens on all network interfaces (`0.0.0.0` / unspecified host) without visible authentication or Origin/Host guard.",
-        (_line, idx, context) => hasNoAuth && !isLocalBind(context, idx),
+        (_line, idx, context) => hasNoAuth && !isLocalBind(context, idx) && !isOnlyTold(context, idx),
         { allowPureLiteralLines: true }
       );
       const named = new Set(explicitBindFindings.map(({ line }) => line));
