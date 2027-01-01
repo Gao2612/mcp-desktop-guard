@@ -476,7 +476,7 @@
     ],
     "description": "Detects remote Streamable HTTP / SSE MCP servers binding directly to 0.0.0.0 (in code, Dockerfile/compose/startup arguments, or an env-var default) or listening with no host specified, without visible authentication/origin checks, or enabling wildcard CORS (`*`) alongside `credentials: true`. Escalates to critical when the same file also exposes a code-execution tool surface (the CVE-2026-155815 pattern: unauthenticated run_python_code reachable by anyone who can reach the port).",
     "remediation": "Bind local MCP servers strictly to `127.0.0.1` (including Dockerfile/compose defaults and env-var fallbacks), enforce OAuth/Bearer authentication and Origin/Host validation (anti-DNS-rebinding) for remote transports, and never pair wildcard CORS with `credentials: true`. A container may listen on 0.0.0.0 inside when its ports are published on `127.0.0.1` only.",
-    "evaluateHash": "2402e86f9e640978ceb5a619d17e714efea90244d0ad9a1a72e161464021ce04"
+    "evaluateHash": "b064bb028402834b28be76e9849a3eafce6e62a7d19db43aab0b2625b059e71d"
   },
   {
     "id": "MCP-009",
