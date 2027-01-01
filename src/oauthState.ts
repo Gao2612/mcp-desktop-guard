@@ -257,6 +257,8 @@ function settledWithout(ast: ts.SourceFile, condition: ts.Expression, result: bo
     }
     return common;
   }
+  // "state" in session
+  if (kind === ts.SyntaxKind.InKeyword) return new Set(!result && ts.isStringLiteralLike(unwrap(inner.left)) ? [`${written(ast, inner.right)}.${(unwrap(inner.left) as ts.StringLiteralLike).text}`] : []);
   const isAbsent = (expr: ts.Expression) => /^(?:null|undefined|""|'')$/.test(unwrap(expr).getText(ast));
   if (!COMPARISONS.has(kind) || result !== (kind === ts.SyntaxKind.EqualsEqualsToken || kind === ts.SyntaxKind.EqualsEqualsEqualsToken)) return new Set();
   return new Set([...(isAbsent(inner.right) ? [written(ast, inner.left)] : []), ...(isAbsent(inner.left) ? [written(ast, inner.right)] : [])]);

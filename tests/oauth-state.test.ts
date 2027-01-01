@@ -653,3 +653,23 @@ test("MCP-010 does not count a comparison that changes nothing", () => {
   ])
     assert.equal(inPython(check), 0, check);
 });
+
+test("MCP-010 sees that a check is skipped, however the stored state is read", () => {
+  for (const check of [
+    `if request.session.get("state") is not None:\n    if state != ${SAVED}:\n        return error()`,
+    `if "state" in request.session and state != ${SAVED}:\n    return error()`,
+    `if "state" in request.session:\n    if state != request.session.pop("state"):\n        return error()`,
+    `if ${SAVED} and state != request.session.get("state"):\n    return error()`
+  ])
+    assert.equal(inPython(check), 1, check);
+  for (const check of [
+    `if "state" not in request.session or state != ${SAVED}:\n    return error()`,
+    `if "state" not in request.session:\n    return error()\nif request.session.get("state") and state != ${SAVED}:\n    return error()`,
+    `if "user" in request.session and state != ${SAVED}:\n    return error()`,
+    `if "state" in request.cookies and state != ${SAVED}:\n    return error()`
+  ])
+    // The last two are skipped as well, but by something that is not what is compared.
+    assert.equal(inPython(check), 0, check);
+  assert.ok(isReported('if ("state" in request.session && state !== request.session.state) return refuse();'));
+  assert.ok(!isReported('if (!("state" in request.session) || state !== request.session.state) return refuse();'));
+});

@@ -54,6 +54,15 @@ def called(value):
         return text_of(value.args[0]) or ""
     return ""
 
+def known_as(value):
+    """The same thing however it is read: session["state"], session.get("state"), session.pop("state", None)."""
+    value = plain(value)
+    if isinstance(value, ast.Subscript) and key_text(value) is not None:
+        return ast.dump(value.value) + " has " + key_text(value)
+    if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr in ("get", "pop") and value.args and text_of(value.args[0]) is not None:
+        return ast.dump(value.func.value) + " has " + text_of(value.args[0])
+    return ast.dump(value)
+
 def is_fixed(value):
     if isinstance(value, ast.Attribute):
         return isinstance(value.value, ast.Name) and value.value.id[:1].isupper() and value.attr[:1].isupper()
@@ -76,10 +85,14 @@ def settled_without(test, result):
     # all([code, state])
     if isinstance(test, ast.Call) and isinstance(test.func, ast.Name) and test.func.id == "all" and test.args and isinstance(test.args[0], (ast.List, ast.Tuple)):
         return set() if result else {name for item in test.args[0].elts for name in settled_without(item, False)}
+    # "state" in session
+    if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], (ast.In, ast.NotIn)):
+        name = text_of(test.left)
+        return {ast.dump(test.comparators[0]) + " has " + name} if name is not None and result == isinstance(test.ops[0], ast.NotIn) else set()
     if isinstance(test, ast.Compare):
         is_asked = len(test.ops) == 1 and isinstance(test.ops[0], (ast.Is, ast.Eq) if result else (ast.IsNot, ast.NotEq)) and is_nothing(test.comparators[0])
-        return {ast.dump(plain(test.left))} if is_asked else set()
-    return set() if result else {ast.dump(plain(test))}
+        return {known_as(test.left)} if is_asked else set()
+    return set() if result else {known_as(test)}
 
 class StateChecks:
     def __init__(self):
@@ -276,7 +289,7 @@ class StateChecks:
         """Whether the comparison is only made if there is something to compare, as in "if saved and state != saved: abort()", and nothing else turns the request away when there is not."""
         if not isinstance(check, ast.Compare) or not isinstance(check.ops[0], ast.NotEq):
             return False
-        sides = {ast.dump(plain(side)) for side in (check.left, check.comparators[0])}
+        sides = {known_as(side) for side in (check.left, check.comparators[0])}
         skippable = set(sides & self.skipped_around(self.step_of(check)))
         for parent, node, _, _ in self.around(check):
             if isinstance(node, ast.stmt):
