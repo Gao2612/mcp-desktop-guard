@@ -520,6 +520,10 @@ test("MCP-010 stays fast on a callback with thousands of checks", () => {
   // Python that takes too long is read as text, where this passes for a check.
   assert.equal(inPython(each(4000, (name) => `if self.${name} and state != self.${name}:\n    return error()\n`).trimEnd()), 1);
   assert.equal(inPython(`if ${each(4000, (name) => `self.${name} and state != self.${name} and `)}True:\n    return error()`), 1);
+  // The same for a result that is thrown away thousands of times.
+  assert.ok(isReported(`let isSame;\n${"isSame = state === session.state;\nconsole.log(isSame);\n".repeat(6000)}`));
+  assert.ok(isReported("try { if (state !== session.state) throw new Error(); } catch { console.log(1); }\n".repeat(3000)));
+  assert.equal(inPython(Array.from({ length: 3000 }, () => `try:\n    if state != ${SAVED}:\n        raise ValueError()\nexcept ValueError:\n    pass`).join("\n")), 1);
   assert.ok(Date.now() - started < 20_000, `${Date.now() - started} ms`);
 });
 
