@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 
-const manifest = JSON.parse(fs.readFileSync("package.json", "utf8")) as { name: string; files: string[]; scripts: Record<string, string> };
+const manifest = JSON.parse(fs.readFileSync("package.json", "utf8")) as { name: string; dependencies: Record<string, string>; bundleDependencies: string[]; files: string[]; scripts: Record<string, string> };
 const made: string[] = [];
 after(() => made.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
 
@@ -40,6 +40,11 @@ function clone(hasCompiler = false) {
   };
   return { dir, place, prepare };
 }
+
+test("what the package needs to run comes with it", () => {
+  // With -g, npm moves away what it has installed beside the package before that is built.
+  assert.deepEqual([...manifest.bundleDependencies].sort(), Object.keys(manifest.dependencies).sort());
+});
 
 test("the script that npm builds the package with is part of the package", () => {
   assert.equal(manifest.scripts.prepare, "node scripts/prepare.mjs");

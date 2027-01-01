@@ -57,6 +57,9 @@
   "dependencies": {
     "typescript": "^5.7.0"
   },
+  "bundleDependencies": [
+    "typescript"
+  ],
   "devDependencies": {
     "@types/node": "^22.0.0"
   }
