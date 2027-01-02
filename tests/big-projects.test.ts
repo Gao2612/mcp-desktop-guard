@@ -39,6 +39,32 @@ test("a bundle whose functions all call their parameter `e` is read in seconds",
   });
 });
 
+test("a long chain of calls does not stall the scan", () => {
+  const files = {
+    "bind.js": `const cp = require("child_process");\nconst run = cp.exec${".bind(x)".repeat(40)};\nexport const go = (name) => run(\`ls \${name}\`);\n`,
+    "say.js": `const say = console.log${".bind(x)".repeat(40)};\nexport const go = (name) => say(\`ls \${name}\`);\n`,
+    "chain.js": `export const build = (n) => n${".a(n)".repeat(4000)};\n`
+  };
+  withTarget(files, (dir) => {
+    const started = Date.now();
+    assert.deepEqual(found(scanDirectory({ targetDir: dir })), ["MCP-001:bind.js:3"]);
+    // Every `bind` doubled the work, so that 40 of them never ended.
+    assert.ok(Date.now() - started < 15_000, `took ${Date.now() - started} ms`);
+  });
+});
+
+test("`bind` that is a method of the file's own is that method", () => {
+  const code = [
+    'const { exec } = require("child_process");',
+    'const { promisify } = require("util");',
+    "class Tool {",
+    "  bind = promisify;",
+    "  run(name) { return this.bind(exec)(`ls ${name}`); }",
+    "}"
+  ].join("\n");
+  withTarget({ "tool.js": code }, (dir) => assert.deepEqual(found(scanDirectory({ targetDir: dir })), ["MCP-001:tool.js:5"]));
+});
+
 test("what a parameter is given stays with its own function", () => {
   const code = [
     'const cp = require("child_process");',

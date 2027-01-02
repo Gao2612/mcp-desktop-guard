@@ -192,18 +192,26 @@ function originOf(expr: ts.Expression, names: ReadonlyMap<string, string>, depth
     return inner.properties.map((p) => (ts.isSpreadAssignment(p) ? again(p.expression) : undefined)).find((origin) => origin?.endsWith(".*"));
   if (ts.isCallExpression(inner) && inner.arguments.length > 0) {
     const callee = unwrap(inner.expression);
-    const wrapper = again(callee);
+    // `fn.bind(...)` is still that function, unless `bind` is one that is kept here.
+    const isBind = ts.isPropertyAccessExpression(callee) && callee.name.text === "bind";
+    const wrapper = isBind ? heldOrigin(callee, names) : again(callee);
+    if (isBind && wrapper === undefined) return again(callee.expression);
     if ((ts.isIdentifier(callee) && callee.text === "require") || callee.kind === ts.SyntaxKind.ImportKeyword || wrapper === REQUIRE) {
       const name = moduleName(inner.arguments[0]);
       return name && `${name}.*`;
     }
     if (wrapper === "module.createRequire") return REQUIRE;
-    const isWrapper = wrapper !== undefined ? PROMISIFY.test(wrapper) : PROMISIFY_NAME.test(callee.getText()) || MODULE_INTEROP.test(callee.getText());
+    const name = writtenName(callee);
+    const isWrapper = wrapper !== undefined ? PROMISIFY.test(wrapper) : PROMISIFY_NAME.test(name) || MODULE_INTEROP.test(name);
     if (isWrapper) return again(inner.arguments[0]);
-    // `fn.bind(...)` is still that function.
-    if (ts.isPropertyAccessExpression(callee) && callee.name.text === "bind") return again(callee.expression);
   }
   return undefined;
+}
+
+/** `promisify` or `util.promisify` as written; empty for anything longer, whose text is not worth copying at every link of a chain. */
+function writtenName(callee: ts.Expression): string {
+  const isShort = ts.isIdentifier(callee) || (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression));
+  return isShort ? callee.getText() : "";
 }
 
 const CHOICES = new Set([ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.AmpersandAmpersandToken]);
