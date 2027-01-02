@@ -46,6 +46,27 @@ function blankLeadingComments(line: string, language: FileContext["language"]): 
   return comments ? " ".repeat(comments[0].length) + line.slice(comments[0].length) : line;
 }
 
+interface CodeLine {
+  index: number;
+  code: string;
+  /** Worked out when a rule first asks. */
+  isPureLiteral?: boolean;
+}
+let lastRead: { ctx: FileContext; lines: CodeLine[] } | undefined;
+
+/** The lines that hold code. Kept for the file at hand, because every line rule asks for the same ones. */
+function codeLinesOf(ctx: FileContext): CodeLine[] {
+  if (lastRead?.ctx === ctx) return lastRead.lines;
+  const lines: CodeLine[] = [];
+  ctx.lines.forEach((line, index) => {
+    const code = blankLeadingComments(line, ctx.language);
+    if (isCommentLine(code, ctx.language) || isRegexLiteralLine(code)) return;
+    lines.push({ index, code });
+  });
+  lastRead = { ctx, lines };
+  return lines;
+}
+
 export function collectLineMatches(
   ctx: FileContext,
   rule: Omit<AuditRule, "evaluate">,
@@ -55,12 +76,10 @@ export function collectLineMatches(
   options?: { allowPureLiteralLines?: boolean }
 ): Finding[] {
   const findings: Finding[] = [];
-  for (let i = 0; i < ctx.lines.length; i++) {
+  for (const line of codeLinesOf(ctx)) {
+    const { index: i, code } = line;
+    if (!options?.allowPureLiteralLines && (line.isPureLiteral ??= isPureStringLiteralLine(code, ctx.language))) continue;
     const rawLine = ctx.lines[i];
-    const code = blankLeadingComments(rawLine, ctx.language);
-    if (isCommentLine(code, ctx.language)) continue;
-    if (isRegexLiteralLine(code)) continue;
-    if (!options?.allowPureLiteralLines && isPureStringLiteralLine(code, ctx.language)) continue;
     const match = pattern.exec(code);
     if (!match) continue;
     if (extraGuard && !extraGuard(code, i, ctx)) continue;

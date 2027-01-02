@@ -1,6 +1,6 @@
 import path from "node:path";
 import ts from "typescript";
-import { createAstFinding, visitAst } from "./ast.js";
+import { createAstFinding, parseJsTsAst, visitAst } from "./ast.js";
 import { isFileSystemSink, shellCallAt } from "./shellCalls.js";
 import { AuditRule, FileContext, Finding } from "./types.js";
 
@@ -17,6 +17,22 @@ interface ExportedSinkSummary {
 interface ImportedRef {
   targetAbs: string;
   exportName: string; // "default" or named export, or "*" for namespace
+}
+
+/** An import as it is written, before it is known which file it names. */
+interface WrittenImport {
+  localName: string;
+  specifier: string;
+  exportName: string;
+}
+
+/** What the analysis needs to remember of a file once its syntax tree is gone. */
+export interface ModuleSummary {
+  ctx: FileContext;
+  imports: WrittenImport[];
+  sinks: ExportedSinkSummary[];
+  /** Why the file could not be followed. */
+  error?: unknown;
 }
 
 const CROSS_FILE_RULE: Omit<AuditRule, "evaluate"> = {
@@ -49,8 +65,7 @@ function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
   return Boolean(ts.getModifiers(node)?.some((m) => m.kind === kind));
 }
 
-function resolveImportTarget(fromFile: string, specifier: string, byAbsPath: Map<string, FileContext>): string | null {
-  if (!specifier.startsWith(".")) return null;
+function resolveImportTarget(fromFile: string, specifier: string, byAbsPath: ReadonlyMap<string, unknown>): string | null {
   const baseDir = path.dirname(fromFile);
   const raw = path.resolve(baseDir, specifier);
   const stripped = raw.replace(/\.(?:js|mjs|cjs|ts|mts|cts)$/i, "");
@@ -119,31 +134,25 @@ function collectExportedFunctions(
   return fns;
 }
 
-function collectImports(ctx: FileContext, byAbsPath: Map<string, FileContext>): Map<string, ImportedRef> {
-  const refs = new Map<string, ImportedRef>();
-  if (!ctx.ast) return refs;
-  const sf = ctx.ast;
-
+/** Every import of a file of the project itself, in the order they are written. */
+function collectImports(sf: ts.SourceFile): WrittenImport[] {
+  const imports: WrittenImport[] = [];
   visitAst(sf, (node) => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      const targetAbs = resolveImportTarget(ctx.filePath, node.moduleSpecifier.text, byAbsPath);
-      if (!targetAbs) return;
+      const specifier = node.moduleSpecifier.text;
       const clause = node.importClause;
-      if (!clause) return;
+      if (!clause || !specifier.startsWith(".")) return;
 
       if (clause.name) {
-        refs.set(clause.name.text, { targetAbs, exportName: "default" });
+        imports.push({ localName: clause.name.text, specifier, exportName: "default" });
       }
       if (clause.namedBindings) {
         if (ts.isNamedImports(clause.namedBindings)) {
           for (const el of clause.namedBindings.elements) {
-            refs.set(el.name.text, {
-              targetAbs,
-              exportName: el.propertyName?.text ?? el.name.text
-            });
+            imports.push({ localName: el.name.text, specifier, exportName: el.propertyName?.text ?? el.name.text });
           }
         } else if (ts.isNamespaceImport(clause.namedBindings)) {
-          refs.set(clause.namedBindings.name.text, { targetAbs, exportName: "*" });
+          imports.push({ localName: clause.namedBindings.name.text, specifier, exportName: "*" });
         }
       }
       return;
@@ -159,21 +168,31 @@ function collectImports(ctx: FileContext, byAbsPath: Map<string, FileContext>): 
       node.initializer.arguments.length === 1 &&
       ts.isStringLiteral(node.initializer.arguments[0])
     ) {
-      const targetAbs = resolveImportTarget(ctx.filePath, node.initializer.arguments[0].text, byAbsPath);
-      if (!targetAbs) return;
+      const specifier = node.initializer.arguments[0].text;
+      if (!specifier.startsWith(".")) return;
       if (ts.isIdentifier(node.name)) {
-        refs.set(node.name.text, { targetAbs, exportName: "*" });
+        imports.push({ localName: node.name.text, specifier, exportName: "*" });
       } else if (ts.isObjectBindingPattern(node.name)) {
         for (const el of node.name.elements) {
           if (ts.isIdentifier(el.name)) {
             const prop = el.propertyName && ts.isIdentifier(el.propertyName) ? el.propertyName.text : el.name.text;
-            refs.set(el.name.text, { targetAbs, exportName: prop });
+            imports.push({ localName: el.name.text, specifier, exportName: prop });
           }
         }
       }
     }
   });
 
+  return imports;
+}
+
+/** What each local name stands for; an import that names no scanned file is left out. */
+function resolveImports({ ctx, imports }: ModuleSummary, byAbsPath: ReadonlyMap<string, unknown>): Map<string, ImportedRef> {
+  const refs = new Map<string, ImportedRef>();
+  for (const { localName, specifier, exportName } of imports) {
+    const targetAbs = resolveImportTarget(ctx.filePath, specifier, byAbsPath);
+    if (targetAbs) refs.set(localName, { targetAbs, exportName });
+  }
   return refs;
 }
 
@@ -281,50 +300,71 @@ function analyzeDirectExportedSinks(ctx: FileContext): ExportedSinkSummary[] {
 }
 
 /**
+ * Reads what the cross-file analysis needs from one file, so that its syntax tree
+ * need not be kept until all files are read: in a big project, the trees of all
+ * files together take more memory than Node.js gets.
+ */
+export function summarizeModule(ctx: FileContext): ModuleSummary {
+  const summary: ModuleSummary = { ctx, imports: [], sinks: [] };
+  if (!ctx.ast) return summary;
+  try {
+    summary.imports = collectImports(ctx.ast);
+    summary.sinks = analyzeDirectExportedSinks(ctx);
+  } catch (error) {
+    summary.error = error;
+  }
+  return summary;
+}
+
+/**
  * Performs project-wide multi-hop cross-file taint analysis across JS/TS files
  * (supporting named, default, namespace ES imports and CommonJS require()).
  * With `onError`, a file that cannot be followed is handed to it and the others go on.
  */
 export function runCrossFileTaintAnalysis(contexts: FileContext[], onError?: (file: string, error: unknown) => void): Finding[] {
-  const jsTsContexts = contexts.filter((c) => (c.language === "javascript" || c.language === "typescript") && c.ast);
-  if (jsTsContexts.length < 2) return [];
+  return followModules(
+    contexts.filter((c) => (c.language === "javascript" || c.language === "typescript") && c.ast).map(summarizeModule),
+    onError
+  );
+}
 
-  const eachFile = (step: (ctx: FileContext) => void): void => {
-    for (const ctx of jsTsContexts) {
+/** The same for files that are summarized already. A file that calls into one with a sink is parsed again. */
+export function followModules(modules: readonly ModuleSummary[], onError?: (file: string, error: unknown) => void): Finding[] {
+  if (modules.length < 2) return [];
+
+  const report = (ctx: FileContext, error: unknown): void => {
+    if (!onError) throw error;
+    onError(ctx.relativePath, error);
+  };
+  const byAbsPath = new Map(modules.map((module) => [module.ctx.filePath, module]));
+  const summariesByFile = new Map<string, ExportedSinkSummary[]>();
+  const importsByFile = new Map<string, Map<string, ImportedRef>>();
+  for (const module of modules) {
+    importsByFile.set(module.ctx.filePath, resolveImports(module, byAbsPath));
+    if (module.sinks.length > 0) summariesByFile.set(module.ctx.filePath, module.sinks);
+    if (module.error !== undefined) report(module.ctx, module.error);
+  }
+
+  if (summariesByFile.size === 0) return [];
+
+  /** Goes through the files that import one with a sink; nothing can be found in the others. */
+  const eachCaller = (step: (ctx: FileContext, sf: ts.SourceFile, imports: Map<string, ImportedRef>) => void): void => {
+    for (const { ctx } of modules) {
+      const imports = importsByFile.get(ctx.filePath)!;
+      if (![...imports.values()].some((ref) => summariesByFile.has(ref.targetAbs))) continue;
       try {
-        step(ctx);
+        const ast = ctx.ast ?? parseJsTsAst(ctx.filePath, ctx.content);
+        if (ast) step({ ...ctx, ast }, ast, imports);
       } catch (error) {
-        if (!onError) throw error;
-        onError(ctx.relativePath, error);
+        report(ctx, error);
       }
     }
   };
-  const byAbsPath = new Map<string, FileContext>();
-  const summariesByFile = new Map<string, ExportedSinkSummary[]>();
-  const importsByFile = new Map<string, Map<string, ImportedRef>>();
-
-  for (const ctx of jsTsContexts) {
-    byAbsPath.set(ctx.filePath, ctx);
-  }
-  eachFile((ctx) => {
-    importsByFile.set(ctx.filePath, new Map());
-    importsByFile.set(ctx.filePath, collectImports(ctx, byAbsPath));
-    const direct = analyzeDirectExportedSinks(ctx);
-    if (direct.length > 0) {
-      summariesByFile.set(ctx.filePath, direct);
-    }
-  });
-
-  if (summariesByFile.size === 0) return [];
 
   // Multi-hop fixed-point propagation (up to 4 hops: A -> B -> C -> D)
   for (let hop = 0; hop < 3; hop++) {
     let changed = false;
-    eachFile((ctx) => {
-      const sf = ctx.ast!;
-      const imports = importsByFile.get(ctx.filePath)!;
-      if (imports.size === 0) return;
-
+    eachCaller((ctx, sf, imports) => {
       for (const { fnName, params, body } of collectExportedFunctions(ctx)) {
         const paramIndexByName = new Map<string, number>();
         params.forEach((p, idx) => {
@@ -374,11 +414,7 @@ export function runCrossFileTaintAnalysis(contexts: FileContext[], onError?: (fi
   const findings: Finding[] = [];
   const seenKey = new Set<string>();
 
-  eachFile((ctx) => {
-    const sf = ctx.ast!;
-    const imports = importsByFile.get(ctx.filePath)!;
-    if (imports.size === 0) return;
-
+  eachCaller((ctx, sf, imports) => {
     visitAst(sf, (fnNode) => {
       if (
         !ts.isFunctionDeclaration(fnNode) &&

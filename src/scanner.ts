@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseJsTsAst } from "./ast.js";
-import { runCrossFileTaintAnalysis } from "./crossFileTaint.js";
+import { followModules, ModuleSummary, summarizeModule } from "./crossFileTaint.js";
 import { discloseHiddenCode, maskFinding } from "./hiddenCode.js";
 import { mergeFormatCopies } from "./formatCopies.js";
 import { secretsInManifest } from "./plaintextSecrets.js";
@@ -24,7 +24,7 @@ import {
 import { findUnreadBuilds } from "./unreadBuild.js";
 import { UnreadLanguageCounter } from "./unreadLanguages.js";
 
-export const TOOL_VERSION = "1.6.11";
+export const TOOL_VERSION = "1.6.12";
 
 interface IgnoreConfig {
   ignoreRules: string[];
@@ -346,6 +346,10 @@ export function scanDirectory(options: ScanOptions): ScanResult {
   const minRank = options.minSeverity ? SEVERITY_RANK[options.minSeverity] : 0;
   const findings: Finding[] = [];
   const fileContexts: FileContext[] = [];
+  const modules: ModuleSummary[] = [];
+  const allowTaint003 =
+    !ignoredRuleSet.has("TAINT-003") &&
+    (!options.ruleIds || options.ruleIds.length === 0 || options.ruleIds.includes("TAINT-003"));
   /** Files that some rule could not get through. They withhold the grade; what the other rules found stays. */
   const failures = new Map<string, SkippedFile["reason"]>();
   const failed = (file: string, error?: unknown): void => {
@@ -404,6 +408,9 @@ export function scanDirectory(options: ScanOptions): ScanResult {
         failed(relativePath, error);
       }
     }
+    if (ctx.ast && allowTaint003) modules.push(summarizeModule(ctx));
+    // The trees of all files of a big project do not fit in memory together.
+    ctx.ast = undefined;
   }
 
   if (stat.isDirectory()) {
@@ -419,12 +426,9 @@ export function scanDirectory(options: ScanOptions): ScanResult {
   }
 
   // Project-wide cross-file taint pass (TAINT-003)
-  const allowTaint003 =
-    !ignoredRuleSet.has("TAINT-003") &&
-    (!options.ruleIds || options.ruleIds.length === 0 || options.ruleIds.includes("TAINT-003"));
   if (allowTaint003) {
     const linesByFile = new Map(fileContexts.map((ctx) => [ctx.relativePath, ctx.lines]));
-    for (const finding of runCrossFileTaintAnalysis(fileContexts, failed))
+    for (const finding of followModules(modules, failed))
       if (SEVERITY_RANK[finding.severity] >= minRank) findings.push(maskFinding(discloseHiddenCode(finding, linesByFile.get(finding.file)?.[finding.line - 1]), linesByFile.get(finding.file)?.[finding.line - 1], []));
   }
   for (const [file, reason] of failures) skippedFiles.push({ file, reason, sourceCode: true });
