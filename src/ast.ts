@@ -16,7 +16,21 @@ export function parseJsTsAst(filePath: string, content: string): ts.SourceFile |
   }
 }
 
+/** All nodes of the file at hand, because nearly every rule goes through the whole file. */
+let lastFile: { file: ts.SourceFile; nodes: ts.Node[] } | undefined;
+
+/** Calls `visitor` for a node and everything in it, in the order of the source. */
 export function visitAst(node: ts.Node, visitor: (n: ts.Node) => void): void {
+  if (!ts.isSourceFile(node)) return walk(node, visitor);
+  if (lastFile?.file !== node) {
+    const nodes: ts.Node[] = [];
+    walk(node, (each) => void nodes.push(each));
+    lastFile = { file: node, nodes };
+  }
+  lastFile.nodes.forEach((each) => visitor(each));
+}
+
+function walk(node: ts.Node, visitor: (n: ts.Node) => void): void {
   // An explicit stack: a long expression nests deeper than the call stack allows.
   const pending: ts.Node[] = [node];
   for (let next = pending.pop(); next; next = pending.pop()) {
