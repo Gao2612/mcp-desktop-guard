@@ -10,6 +10,11 @@ PRIVATE_CHECK = re.compile(
 # How the ipaddress module says it, and how it is written in a comparison.
 PRIVATE_KINDS = {"is_private", "is_global", "is_loopback", "is_link_local", "is_reserved"}
 PRIVATE_RANGE = re.compile(r"169\\?\.254|192\\?\.168|^\^?\(?10\\?\.")
+IS = {"is", "are", "in", "has", "check"}
+DEMANDS = {"assert", "ensure", "validate", "verify", "require", "check"}
+REFUSES = {"reject", "block", "deny", "refuse", "throw", "prevent", "guard"}
+PRIVATE_WORDS = {"private", "loopback", "link", "linklocal", "reserved", "metadata", "internal", "blocked", "unsafe", "local", "localhost", "lan", "bad", "forbidden", "denied"}
+PUBLIC_WORDS = {"public", "safe", "external", "global", "allowed", "valid"}
 ADDRESS_PARTS = {"hostname", "netloc", "host", "scheme", "port", "path", "geturl", "ip", "address"}
 REQUEST_METHODS = {"get", "post", "put", "patch", "delete", "options", "request", "stream"}
 # A request of theirs follows redirects, or only if it is told to.
@@ -40,7 +45,7 @@ def chain_of(node):
         else:
             return None
         node = node.value
-    while parts and parts[0] in ADDRESS_PARTS:
+    while parts and (parts[0] in ADDRESS_PARTS or parts[0] in PRIVATE_KINDS):
         parts.pop(0)
     return node, ".".join([node.id, *reversed(parts)])
 
@@ -115,6 +120,172 @@ def option(call, *names):
             return kw.value.value if isinstance(kw.value, ast.Constant) else "unknown"
     return None
 
+def said_by(name):
+    """What a name does, and 1 if it speaks of private addresses, -1 of public ones: is_not_private, assert_public_url."""
+    words = [word for word in re.split(r"[_\W]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower()) if word]
+    at = next((place for place, word in enumerate(words) if word in PRIVATE_WORDS | PUBLIC_WORDS), None)
+    if at is None:
+        return words[0] if words else "", 0
+    side = 1 if words[at] in PRIVATE_WORDS else -1
+    return words[0], -side if {"not", "non", "no"} & set(words[:at]) else side
+
+def keeps_out(name):
+    """Whether a check by this name lets nobody past with a private address; require_loopback lets nobody past without one."""
+    if PRIVATE_CHECK.search(name) is None:
+        return False
+    verb, side = said_by(name)
+    return "ssrf" in name.lower() or verb in DEMANDS and side == -1 or verb in REFUSES and side != -1 or verb == "guard" and side != 0
+
+def one_side(sides):
+    """What all agree on that say something."""
+    sides = set(sides) - {0}
+    return sides.pop() if len(sides) == 1 else 0
+
+class Checkers:
+    """What the functions of a file say about private addresses."""
+
+    def __init__(self, ranges, given):
+        self.ranges, self.given, self.known, self.behind = ranges, given, {}, {}
+        self.bodies, self.depth = {}, 0
+        for function in nodes_of(ast.FunctionDef, ast.AsyncFunctionDef):
+            self.bodies.setdefault(function.name, []).append(function)
+
+    def names_in(self, value):
+        return made_from(value, self.given.get(outermost(value), {}))
+
+    def side_of(self, test, depth=0):
+        """1 if a condition is true for a private address, -1 if for a public one, whatever else it asks; 0 if neither is known."""
+        if depth > 20:
+            return 0
+        again = lambda value: self.side_of(value, depth + 1)
+        if isinstance(test, (ast.Await, ast.NamedExpr)):
+            return again(test.value)
+        if isinstance(test, ast.UnaryOp):
+            return -again(test.operand) if isinstance(test.op, ast.Not) else 0
+        if isinstance(test, ast.BoolOp):
+            return one_side(map(again, test.values))
+        if isinstance(test, ast.Attribute):
+            return (-1 if test.attr == "is_global" else 1) if test.attr in PRIVATE_KINDS else 0
+        if isinstance(test, ast.Name):
+            values = self.given.get(outermost(test), {}).get(test.id, [])
+            return again(values[0]) if len(values) == 1 else 0
+        if isinstance(test, ast.Compare) and len(test.ops) == 1:
+            op, other = test.ops[0], test.comparators[0]
+            is_unlike = isinstance(op, (ast.NotEq, ast.NotIn, ast.IsNot))
+            if isinstance(other, ast.Constant) and (other.value is None or other.value in (True, False)):
+                is_more = isinstance(op, ast.Gt)
+                return again(test.left) if (other.value is True or is_more) != is_unlike else -again(test.left)
+            return (-1 if is_unlike else 1) if isinstance(op, (ast.Eq, ast.In, ast.NotEq, ast.NotIn)) and self.has_range(test) else 0
+        if isinstance(test, ast.Call):
+            name = called_name(test)
+            if name in ("any", "all", "bool") and test.args:
+                value = test.args[0]
+                return one_side(map(again, [value.elt, *(item for part in value.generators for item in part.ifs)])) if isinstance(value, (ast.GeneratorExp, ast.ListComp)) else again(value)
+            side = self.learn(name)[1]
+            verb, said = said_by(name)
+            if side or PRIVATE_CHECK.search(name) and verb in IS and said:
+                return side or said
+            return 1 if name not in self.bodies and self.has_range(test) else 0
+        return 0
+
+    def has_range(self, value):
+        return any(PRIVATE_RANGE.search(text_of(item) or "") for item in ast.walk(value)) or bool(self.ranges) and bool(self.names_in(value) & self.ranges)
+
+    def learn(self, name):
+        """Whether calling a function of this file ends the work on a private address, and what it means if it answers with yes."""
+        if name not in self.known:
+            # For one that calls itself.
+            self.known[name] = (False, 0)
+            functions = [function for function in self.bodies.get(name, []) if function.end_lineno - function.lineno < 400]
+            if functions and self.depth < 20:
+                self.depth += 1
+                self.known[name] = (any([self.look(function) for function in functions]), one_side(map(self.answers, functions)))
+                self.depth -= 1
+        return self.known[name]
+
+    def answers(self, function):
+        """What it means if a function answers with yes."""
+        sides, waiting = [], list(function.body)
+        while waiting:
+            node = waiting.pop()
+            if isinstance(node, (*FUNCTIONS, ast.ClassDef)):
+                continue
+            if isinstance(node, ast.Return) and node.value:
+                sides.append(self.side_of(node.value))
+            if isinstance(node, ast.If):
+                side = self.side_of(node.test)
+                for branch, sign in ((node.body, side), (node.orelse, -side)):
+                    last = branch[-1] if branch else None
+                    if isinstance(last, ast.Return) and isinstance(last.value, ast.Constant) and isinstance(last.value.value, bool):
+                        sides.append(sign if last.value.value else -sign)
+            waiting += [item for item in ast.iter_child_nodes(node) if not isinstance(item, ast.expr)]
+        return one_side(sides)
+
+    def look(self, root):
+        """Notes the places that are only reached with an address that is not private. Says whether a check in there raises."""
+        raises = False
+        end = (root.end_lineno, root.end_col_offset) if hasattr(root, "end_lineno") else (float("inf"), 0)
+        # Each node with how far a check holds there that raises, returns or goes on with the loop.
+        waiting = [(root, end, end, end)]
+        while waiting:
+            node, to_raise, to_return, to_loop = waiting.pop()
+            place = (getattr(node, "end_lineno", 0), getattr(node, "end_col_offset", 0))
+            if isinstance(node, FUNCTIONS):
+                to_return = place
+            elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+                to_loop = place
+            held = {"raise": to_raise, "return": to_return, "loop": to_loop}
+            if isinstance(node, ast.Call) and (keeps_out(called_name(node)) or self.learn(called_name(node))[0]):
+                self.note([*node.args, *(kw.value for kw in node.keywords)], place, to_raise)
+                raises = True
+            elif isinstance(node, ast.Assert) and self.side_of(node.test) == -1:
+                self.note([node.test], place, to_raise)
+                raises = True
+            elif isinstance(node, (ast.If, ast.IfExp)):
+                side = self.side_of(node.test)
+                bodies = [part if isinstance(part, list) else [part] for part in (node.body, node.orelse)]
+                within, without = bodies if side == 1 else bodies[::-1]
+                if side and without:
+                    self.note([node.test], (without[0].lineno, without[0].col_offset), (without[-1].end_lineno, without[-1].end_col_offset))
+                way = leaves_by(within) if side and isinstance(node, ast.If) else None
+                if way:
+                    self.note([node.test], place, held[way])
+                    raises = raises or way == "raise"
+            elif isinstance(node, ast.BoolOp):
+                # is_public_host(host) and requests.get(url)
+                for part in node.values[:-1]:
+                    if self.side_of(part) == (1 if isinstance(node.op, ast.Or) else -1):
+                        self.note([part], (part.end_lineno, part.end_col_offset), place)
+            caught = isinstance(node, ast.Try) and node.handlers and not all(leaves_by(handler.body) for handler in node.handlers)
+            for field, value in ast.iter_fields(node):
+                for child in value if isinstance(value, list) else [value]:
+                    if isinstance(child, ast.AST):
+                        ends_here = caught and field == "body"
+                        waiting.append((child, (value[-1].end_lineno, value[-1].end_col_offset) if ends_here else to_raise, to_return, to_loop))
+        return raises
+
+    def note(self, checked, first, last):
+        for value in checked:
+            around = outermost(value)
+            for name in self.names_in(value):
+                places = self.behind.setdefault((around, name), [])
+                if len(places) < 200 and not any(start <= first and last <= end for start, end in places):
+                    places.append((first, last))
+
+def leaves_by(body):
+    """How a block ends if nothing gets past it."""
+    last = body[-1] if body else None
+    if isinstance(last, ast.Raise):
+        return "raise"
+    if isinstance(last, ast.Return):
+        return "return"
+    if isinstance(last, (ast.Continue, ast.Break)):
+        return "loop"
+    if isinstance(last, ast.If):
+        ways = [leaves_by(last.body), leaves_by(last.orelse)]
+        return None if None in ways else min(ways, key=("loop", "return", "raise").index)
+    return None
+
 def followed_redirects():
     requests = [(call, client) for call, client in ((call, client_of(call)) for call in nodes_of(ast.Call)) if client]
     if not requests or any(node.attr in HANDLED_IN_FILE for node in nodes_of(ast.Attribute)) or any(name.rpartition(".")[2] in HANDLED_IN_FILE for name in origins.values()):
@@ -131,35 +302,10 @@ def followed_redirects():
     lists = {name: values[0] for (scope, name), values in assigned.items() if scope is None and len(values) == 1 and not isinstance(values[0], (ast.Constant, ast.Lambda))}
     ranges = {name for name, value in lists.items() if any(PRIVATE_RANGE.search(text_of(item) or "") for item in ast.walk(value))}
     ranges |= {name for name, value in lists.items() if ranges and any(isinstance(item, ast.Name) and item.id in ranges for item in ast.walk(value))}
-    # Functions of this file that look for private networks themselves.
-    checkers = {name for name in functions if PRIVATE_CHECK.search(name)}
-    looks = []
-    for node in nodes_of(ast.Attribute, ast.Call, ast.Constant):
-        if isinstance(node, ast.Attribute) and node.attr in PRIVATE_KINDS or isinstance(node, ast.Constant) and PRIVATE_RANGE.search(text_of(node) or ""):
-            looks.append(node)
-        elif isinstance(node, ast.Call) and PRIVATE_CHECK.search(called_name(node)):
-            looks.append(node)
-    looks += [node for node in nodes_of(ast.Name) if node.id in ranges] if ranges else []
-    inside = {outermost(node) for node in looks if not isinstance(node, ast.Call)} - {None}
-    checkers |= {name for name, places in functions.items() if any(place in inside for place in places)}
-    checks, answers = {}, set()
-    for node in nodes_of(ast.Attribute, ast.Call, ast.If):
-        if isinstance(node, ast.Attribute):
-            checked = [node.value] if node.attr in PRIVATE_KINDS else []
-        elif isinstance(node, ast.Call):
-            checked = node.args if PRIVATE_CHECK.search(called_name(node)) or isinstance(node.func, (ast.Name, ast.Attribute)) and called_name(node) in checkers else []
-        else:
-            leaves = node.body and isinstance(node.body[-1], (ast.Raise, ast.Return, ast.Continue))
-            checked = [node.test] if leaves and (any(PRIVATE_RANGE.search(text_of(item) or "") for item in ast.walk(node.test)) or ranges and made_from(node.test, given.get(outermost(node), {})) & ranges) else []
-        for value in checked:
-            around = outermost(node)
-            for name in made_from(value, given.get(around, {})):
-                first = checks.setdefault(around, {})
-                first[name] = min(first.get(name, (node.lineno, node.col_offset)), (node.lineno, node.col_offset))
-                if name.endswith(".url"):
-                    answers.add((around, name.rpartition(".")[0]))
+    checkers = Checkers(ranges, given)
+    checkers.look(tree)
     # Requests whose answer is asked where it came from: page = requests.get(url) and check(page.url).
-    values = [value for around, name in answers for value in given.get(around, {}).get(name, [])]
+    values = [value for around, name in checkers.behind if name.endswith(".url") for value in given.get(around, {}).get(name.rpartition(".")[0], [])]
     looked_at = {id(value.value if isinstance(value, ast.Await) else value) for value in values}
     found = []
     for call, (follows, made) in requests:
@@ -170,11 +316,9 @@ def followed_redirects():
             continue
         place = 1 if called_name(call) in ("request", "stream") else 0
         address = next((kw.value for kw in call.keywords if kw.arg == "url"), call.args[place] if len(call.args) > place else None)
-        known = checks.get(around)
-        if address is None or not known or id(call) in looked_at:
-            continue
-        address = host_in(address, given.get(around, {}))
-        if address is not None and any(known.get(name, (call.lineno + 1, 0)) < (call.lineno, call.col_offset) for name in made_from(address, given.get(around, {}))):
+        address = host_in(address, given.get(around, {})) if address is not None and id(call) not in looked_at else None
+        start = (call.lineno, call.col_offset)
+        if address is not None and any(first <= start < last for name in made_from(address, given.get(around, {})) for first, last in checkers.behind.get((around, name), [])):
             found.append(call)
     return found
 `;

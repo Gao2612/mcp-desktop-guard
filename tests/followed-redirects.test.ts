@@ -125,3 +125,68 @@ test("MCP-009 reports the same in Python", () => {
   ])
     assert.deepEqual(linesIn("load.py", source), [], source);
 });
+
+test("MCP-009 counts a check only if it keeps private addresses out", () => {
+  const LOCAL = "const host = new URL(url).hostname;";
+  for (const source of [
+    // Only this computer may be asked.
+    inScript('if (!isLoopbackHost(new URL(url).hostname)) throw new Error("only local");', "return fetch(url);"),
+    inScript("if (isLoopbackHost(new URL(url).hostname)) {", "  return fetch(url);", "}", "return null;"),
+    inScript("const isLocal = isLoopbackHost(new URL(url).hostname);", "if (!isLocal) return null;", "return fetch(url);"),
+    inScript("if (isPublicHost(new URL(url).hostname)) throw new Error('no');", "return fetch(url);"),
+    inScript("assertLoopbackHost(new URL(url).hostname);", "return fetch(url);"),
+    inScript(LOCAL, 'if (host !== "169.254.169.254" && !host.startsWith("192.168.")) throw new Error("no");', "return fetch(url);"),
+    inScript("return isPrivateHost(new URL(url).hostname) ? fetch(url) : null;"),
+    inScript("return isPrivateHost(new URL(url).hostname) && fetch(url);"),
+    `const isLocal = (host) => host.startsWith("10.") || host.startsWith("192.168.");\n${inScript("if (!isLocal(new URL(url).hostname)) throw new Error('no');", "return fetch(url);")}`,
+    `function onlyLocal(host) { if (!host.startsWith("192.168.")) throw new Error("no"); }\n${inScript("onlyLocal(new URL(url).hostname);", "return fetch(url);")}`,
+    // Nothing comes of the check.
+    inScript("const direct = isPrivateHost(new URL(url).hostname);", "log(direct);", "return fetch(url);"),
+    inScript("const agentName = isPrivateHost(new URL(url).hostname) ? 'lan' : 'web';", "return fetch(url, { headers: { agentName } });"),
+    inScript("if (isPrivateHost(new URL(url).hostname)) log('private');", "return fetch(url);"),
+    inScript("try { assertPublicUrl(url); } catch (error) { log(error); }", "return fetch(url);"),
+    // Both ways in one condition.
+    inScript(LOCAL, "if (isPrivateHost(host) && !isLoopbackHost(host)) throw new Error('no');", "return fetch(url);")
+  ])
+    assert.deepEqual(linesIn("load.js", source), [], source);
+  for (const [line, source] of [
+    [3, inScript("try { assertPublicUrl(url); } catch (error) { return null; }", "return fetch(url);")],
+    [5, inScript("if (isPrivateHost(new URL(url).hostname)) {", "  log('no');", "} else {", "  return fetch(url);", "}")],
+    [3, inScript("if (isPublicHost(new URL(url).hostname)) {", "  return fetch(url);", "}")],
+    [2, inScript("return isPrivateHost(new URL(url).hostname) ? null : fetch(url);")],
+    [2, inScript("return isPublicHost(new URL(url).hostname) && fetch(url);")],
+    [3, inScript(CHECK, "return retry(async () => fetch(url));")],
+    [3, inScript("if (!allowPrivate && isPrivateHost(new URL(url).hostname)) return null;", "return fetch(url);")],
+    [4, inScript("const isBlocked = await isPrivateHost(new URL(url).hostname);", "if (isBlocked === true) return null;", "return fetch(url);")],
+    [3, inScript("for (const link of url) { if (isPrivateHost(link)) continue;", "  await fetch(link); }")],
+    [5, `class Loader {\n  isInternal(host) { return host === "localhost" || /^(?:10\\.|192\\.168\\.)/.test(host); }\n  async load(url) {\n    if (this.isInternal(new URL(url).hostname)) return null;\n    return fetch(url);\n  }\n}\n`],
+    [6, `function allowed(host) {\n  if (host.startsWith("10.") || host.startsWith("192.168.")) return false;\n  return true;\n}\nasync function load(url) {\n  if (allowed(new URL(url).hostname)) return fetch(url);\n}\n`]
+  ] as Array<[number, string]>)
+    assert.deepEqual(linesIn("load.js", source), [line], source);
+  for (const source of [
+    inPython("if not is_loopback_host(urlparse(url).hostname): raise ValueError()", "return requests.get(url).text"),
+    inPython("proxies = {} if is_private_host(urlparse(url).hostname) else PROXIES", "return requests.get(url, proxies=proxies).text"),
+    inPython("if is_loopback_host(urlparse(url).hostname):", "    return requests.get(url).text", "return None"),
+    inPython("if not ipaddress.ip_address(resolve(url)).is_private: raise ValueError()", "return requests.get(url).text"),
+    inPython("if ipaddress.ip_address(resolve(url)).is_global: raise ValueError()", "return requests.get(url).text"),
+    inPython("assert ipaddress.ip_address(resolve(url)).is_loopback", "return requests.get(url).text"),
+    inPython("require_loopback_host(urlparse(url).hostname)", "return requests.get(url).text"),
+    inPython("direct = is_private_host(urlparse(url).hostname)", "log(direct)", "return requests.get(url).text"),
+    inPython("try: assert_public_url(url)", "except ValueError as error: log(error)", "return requests.get(url).text"),
+    inPython("return requests.get(url).text if is_private_host(urlparse(url).hostname) else None"),
+    `import requests\ndef only_local(link):\n    if not ipaddress.ip_address(link).is_private:\n        raise ValueError()\ndef load(url):\n    only_local(url)\n    return requests.get(url).text\n`
+  ])
+    assert.deepEqual(linesIn("load.py", source), [], source);
+  for (const [line, source] of [
+    [5, inPython("try: assert_public_url(url)", "except ValueError: return None", "return requests.get(url).text")],
+    [6, inPython("if is_private_host(urlparse(url).hostname):", "    log('no')", "else:", "    return requests.get(url).text")],
+    [3, inPython("return None if is_private_host(urlparse(url).hostname) else requests.get(url).text")],
+    [4, inPython("if not ipaddress.ip_address(resolve(url)).is_global: return None", "return requests.get(url).text")],
+    [4, inPython("assert not ipaddress.ip_address(resolve(url)).is_private", "return requests.get(url).text")],
+    [6, inPython("def attempt():", "    return requests.get(url).text", PY_CHECK, "return retry(lambda: requests.get(url))")],
+    [5, inPython("for link in url:", "    if is_private_host(link): continue", "    requests.get(link)")],
+    [7, "import requests\nclass Loader:\n    def _is_private(self, url):\n        return ipaddress.ip_address(resolve(url)).is_private\n    def load(self, url):\n        if self._is_private(url): return None\n        return requests.get(url).text\n"],
+    [8, "import httpx\nclass Loader:\n    def _is_safe(self, url):\n        address = ipaddress.ip_address(resolve(url))\n        return not (address.is_private or address.is_loopback)\n    async def load(self, url):\n        async with httpx.AsyncClient(follow_redirects=True) as client:\n            return await client.get(url) if self._is_safe(url) else None\n"]
+  ] as Array<[number, string]>)
+    assert.deepEqual(linesIn("load.py", source), [line], source);
+});
