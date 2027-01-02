@@ -1,12 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { scanDirectory } from "../src/scanner.js";
 import type { ScanResult } from "../src/types.js";
 
 /** A big project must get through in the time and the memory people have, with the same findings as a small one. */
+const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "cli.js");
 
 function withTarget(files: Record<string, string>, run: (dir: string) => void): void {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mdg-big-"));
@@ -51,4 +54,24 @@ test("what a parameter is given stays with its own function", () => {
     "}"
   ].join("\n");
   withTarget({ "tool.js": code }, (dir) => assert.deepEqual(found(scanDirectory({ targetDir: dir })), ["MCP-001:tool.js:10"]));
+});
+
+test("a big project is scanned with little memory, and calls across its files are still followed", () => {
+  const files: Record<string, string> = {
+    "run.js": 'import { exec } from "node:child_process";\nexport function run(line) {\n  exec(line);\n}\n',
+    "middle.js": 'import { run } from "./run.js";\nexport const again = (line) => run(line);\n',
+    "entry.js": 'import { again } from "./middle.js";\nexport function handle(args) {\n  again(args.line);\n}\n',
+    "fixed.js": 'import { again } from "./middle.js";\nexport function handle(args) {\n  again("ls");\n  return args;\n}\n'
+  };
+  for (let i = 0; i < 200; i++) {
+    const part = (n: number) => `export function part${n}(a, b) { return next({ first: a + ${n}, second: [b, a], third: a ? b : a }); }`;
+    files[`part${i}.js`] = `import { next } from "./part${i + 1}.js";\n${times(400, part)}\n`;
+  }
+  withTarget(files, (dir) => {
+    // The trees of all files take about 500 MB together.
+    const scan = spawnSync(process.execPath, ["--max-old-space-size=350", CLI, dir, "--format", "json"], { encoding: "utf8", maxBuffer: 1 << 26 });
+    assert.ok(scan.stdout.startsWith("{"), scan.stderr.slice(0, 500));
+    const crossFile = found(JSON.parse(scan.stdout) as ScanResult).filter((finding) => finding.startsWith("TAINT-003"));
+    assert.deepEqual(crossFile, ["TAINT-003:entry.js:3"]);
+  });
 });
