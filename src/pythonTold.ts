@@ -6,7 +6,7 @@
 export const PY_TOLD = String.raw`
 TOLD_KEYWORDS = {"help", "description", "epilog", "usage", "short_help", "summary", "example", "examples", "title", "metavar", "prompt"}
 # The method itself: console.run(...) does more than tell.
-TELLS_SOMEBODY = re.compile(r"(?:^|\.)(?:(?:log|print)_)?(?:log|print|pprint|echo|secho|trace|debug|info|success|notice|warn|warning|error|critical|fatal|exception|exit|fail)$", re.I)
+TELLS_SOMEBODY = re.compile(r"^(?:(?:log|print)_)?(?:log|print|pprint|echo|secho|trace|debug|info|success|notice|warn|warning|error|critical|fatal|exception|exit|fail)$", re.I)
 NAMES_A_TEXT = re.compile(r"usage|help|banner|epilog|desc|doc|text|message|msg|example|hint|info|note|warning|error", re.I)
 SHAPES_TEXT = {"format", "join", "strip", "dedent", "upper", "lower", "rstrip", "lstrip", "cleandoc"}
 
@@ -49,7 +49,7 @@ def told_texts():
         for kw in call.keywords:
             if kw.arg in TOLD_KEYWORDS:
                 tell(kw.value)
-        name = dotted(call.func) or ""
+        name = called_name(call)
         # print(..., file=script) and sh.echo(..., _out="start.sh") write something down that may run later.
         if TELLS_SOMEBODY.search(name) and not any(kw.arg in ("file", "_out") and "std" not in (dotted(kw.value) or "") for kw in call.keywords) or re.search(r"(?:Error|Exception|Exit|Warning)$", name):
             for value in call.args:

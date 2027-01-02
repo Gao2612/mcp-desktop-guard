@@ -32,6 +32,7 @@ test("MCP-008 reports a --host option of a Python server that is open by default
     [[4], `parser.add_argument(\n    "--host",\n    type=str,\n    default="0.0.0.0",\n)\nuvicorn.run(app, host=parser.parse_args().host)\n`],
     [[2], `HOST = "127.0.0.1"\nparser.add_argument("--listen", default=env_or("LISTEN", "0.0.0.0"))\nserver.serve_forever()\n`],
     [[1], `parser.add_argument("--ip", default="0.0.0.0")\nHTTPServer((args.ip, 80), Handler).serve_forever()\n`],
+    [[1], `get_parser().add_argument("--host", default="0.0.0.0")\nserver.serve_forever()\n`],
     [[3], `EVERYWHERE = "0.0.0.0"\n\nparser.add_argument("--host", default=EVERYWHERE)\nserver.serve_forever()\n`]
   ];
   for (const [lines, source] of samples) assert.deepEqual(linesIn("serve.py", source), lines, source);

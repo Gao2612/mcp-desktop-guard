@@ -480,7 +480,7 @@
   },
   {
     "id": "MCP-009",
-    "title": "SSRF Filter Bypass via Incomplete IPv6 Check or Unpinned DNS Rebinding",
+    "title": "SSRF Filter Bypass via Incomplete IPv6 Check, Unpinned DNS Rebinding or Followed Redirect",
     "category": "mcp",
     "severity": "high",
     "cwe": "CWE-918",
@@ -490,11 +490,12 @@
     ],
     "languages": [
       "javascript",
+      "python",
       "typescript"
     ],
-    "description": "Detects MCP HTTP/OAuth proxy SSRF guards that rely on naive `::ffff:` string-prefix stripping without full IPv6 16-bit group parsing (bypassed by hex IPv4-mapped `::ffff:a9fe:a9fe`, SIIT, NAT64 `64:ff9b::`, or 6to4), or that validate `dns.lookup()` addresses and then issue an unpinned `fetch()` vulnerable to DNS rebinding (TOCTOU).",
-    "remediation": "Parse IPv6 literals into 8 16-bit groups (checking IPv4-mapped, SIIT, IPv4-compatible, NAT64, and 6to4 embeddings) and pin the validated IP at socket connect time using a custom `lookup` callback (e.g., `undici` `Agent({ connect: { lookup } })` or `node:https` `lookup`).",
-    "evaluateHash": "b25c703632608103e01938f2b0e7d9556df56a730dfc8ec8877a8b9702bb1335"
+    "description": "Detects MCP HTTP/OAuth proxy SSRF guards that rely on naive `::ffff:` string-prefix stripping without full IPv6 16-bit group parsing (bypassed by hex IPv4-mapped `::ffff:a9fe:a9fe`, SIIT, NAT64 `64:ff9b::`, or 6to4), or that validate `dns.lookup()` addresses and then issue an unpinned `fetch()` vulnerable to DNS rebinding (TOCTOU), or that check an address for private networks and then let the client follow redirects to any other.",
+    "remediation": "Parse IPv6 literals into 8 16-bit groups (checking IPv4-mapped, SIIT, IPv4-compatible, NAT64, and 6to4 embeddings) and pin the validated IP at socket connect time using a custom `lookup` callback (e.g., `undici` `Agent({ connect: { lookup } })` or `node:https` `lookup`). Turn redirects off (`redirect: \"manual\"`, `maxRedirects: 0`, `allow_redirects=False`), or check the address of each one before following it.",
+    "evaluateHash": "6ca0396441fadcab3466bd5c6e629f0443c4538e1a1992a9a94baa0a2bc2e33e"
   },
   {
     "id": "MCP-010",

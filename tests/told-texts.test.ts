@@ -35,6 +35,10 @@ test("MCP-008 does not take what a program says for what it does", () => {
     `log_error("--host 0.0.0.0")\n`,
     `print("😀 é", "--host 0.0.0.0", "é")\n`,
     `print("--host 0.0.0.0"${' + "x"'.repeat(3000)})\n`,
+    `print("run {} on {port}".format("--host 0.0.0.0", port=port).strip())\n`,
+    `logging.getLogger(__name__).info("--host 0.0.0.0")\n`,
+    `get_logger().bind(port=port).warning("--host 0.0.0.0", port)\n`,
+    `loggers["web"].error(f"--host 0.0.0.0 on {port}")\n`,
     `é = print("é é é", "--host 0.0.0.0")\n`
   ])
     assert.deepEqual(linesIn("serve.py", source), [], source);
@@ -57,6 +61,9 @@ test("MCP-008 does not take what a program says for what it does", () => {
     `run_debug("server --host 0.0.0.0")\n`,
     `log_and_run("server --host 0.0.0.0")\n`,
     `run("éééééééééééééééééééé --host 0.0.0.0"); print("--host 0.0.0.0")\n`,
+    `get_console("web").run("server --host 0.0.0.0")\n`,
+    `logging.getLogger(run("server --host 0.0.0.0")).info("started")\n`,
+    `hosts["log"].exec_command("server --host 0.0.0.0")\n`,
     // What stands in the braces runs.
     `print(f"{uvicorn.run(app, host='0.0.0.0')}")\n`,
     `print(f"on --host 0.0.0.0: {subprocess.run('server --host 0.0.0.0', shell=True)}")\n`,

@@ -706,3 +706,44 @@ test("MCP-010 knows a stored state that is taken away or marked as used, which f
   ])
     assert.ok(isReported(lines), lines);
 });
+
+test("MCP-010 knows a lookup whose error is turned into nothing", () => {
+  const required = "if (!code || !state) return refuse();\n  ";
+  for (const lines of [
+    "const login = await db.login.delete({ where: { state } }).catch(() => null);\n  if (!login) return refuse();",
+    "const login = await db.login.delete({ where: { state } }).catch(() => null);\n  if (login === null) return refuse();",
+    "const login = await db.login.findUniqueOrThrow({ where: { state } }).catch(() => undefined);\n  if (!login) return refuse();",
+    "const login = await store.take(state).catch(() => null);\n  if (!login) return refuse();",
+    "const login = await store.take(state).catch(() => null);\n  if (login == null) return refuse();",
+    "const login = await store.take(state).catch(() => {});\n  if (!login) return refuse();",
+    "const login = await store.take(state).catch((error) => {\n    log(error);\n    return null;\n  });\n  if (!login) return refuse();",
+    "const login = await store.take(state).catch((error) => {\n    if (error.code !== 404) throw error;\n  });\n  if (!login) return refuse();",
+    "const login = await store.take(state).catch(function () {\n    return false;\n  });\n  if (!login) return refuse();",
+    "const login = await store.take(state).catch(console.error);\\n  if (!login) return refuse();",
+    "const login = await store.take(state).catch((error) => console.warn(error));\\n  if (!login) return refuse();",
+    "const login = await (state ? db.login.findUnique({ where: { state } }) : null);\\n  if (!login) return refuse();",
+    "const login = (await store.take(state).catch(() => undefined)) ?? null;\n  if (login === null) return refuse();",
+    `${required}const login = await db.login.findFirst({ where: { state } }).catch(() => null);\n  if (!login) return refuse();`
+  ])
+    assert.ok(!isReported(lines), lines);
+  for (const lines of [
+    "const login = await store.take(state).catch(() => null);",
+    "const login = await store.take(state).catch(() => ({}));\n  if (!login) return refuse();",
+    "const login = await store.take(state).catch(() => fallback);\n  if (!login) return refuse();",
+    "const login = await store.take(state).catch(fallback);\n  if (!login) return refuse();",
+    "const login = await store.take(state).catch((error) => {\n    if (error.code === 404) return { user: 1 };\n    return null;\n  });\n  if (!login) return refuse();",
+    "const login = await store.take(state).catch(async () => other.first());\n  if (!login) return refuse();",
+    // A promise is always something.
+    "const login = store.take(state).catch(() => null);\n  if (!login) return refuse();",
+    "const login = db.login.delete({ where: { state } });\n  if (!login) return refuse();",
+    "const login = db.login.findUnique({ where: { state } });\n  if (!login) return refuse();",
+    // The store may say undefined, the error null.
+    "const login = await store.take(state).catch(() => undefined);\n  if (login === null) return refuse();",
+    "const login = await db.login.delete({ where: { state } }).catch(() => undefined);\n  if (login === null) return refuse();",
+    "const login = await db.login.delete({ where: { state } }).catch((error) => {\n    if (error.code === 404) return null;\n  });\n  if (login === null) return refuse();",
+    "const login = await db.login.deleteMany({ where: { state } }).catch(() => null);\n  if (!login) return refuse();",
+    "const login = await db.login.findFirst({ where: { state } }).catch(() => null);\n  if (!login) return refuse();",
+    "const login = await db.login.delete({ where: { state } }).catch(() => null);\n  if (!login) log('none');"
+  ])
+    assert.ok(isReported(lines), lines);
+});

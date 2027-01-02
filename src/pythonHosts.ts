@@ -10,7 +10,8 @@ OPEN_ADDRESSES = ("0.0.0.0", "::", "[::]")
 READS_ENVIRONMENT = re.compile(r"(?:^|\.)(?:getenv|environ\.get)$")
 
 def called_name(call):
-    return (dotted(call.func) or "").rpartition(".")[2]
+    """The function or method itself, whatever it is called on: info in logging.getLogger(name).info(...)."""
+    return getattr(call.func, "attr", None) or getattr(call.func, "id", "")
 
 def is_open(value, follow=True):
     """Whether a default is every interface: "0.0.0.0", a constant of this file with that, or env_or("HOST", "0.0.0.0")."""
