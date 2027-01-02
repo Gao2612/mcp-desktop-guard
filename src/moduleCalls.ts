@@ -324,8 +324,7 @@ function givenValues(owner: FunctionWithBody, name: string): Given[] {
     }
   });
   // `run = run ?? exec`
-  for (const { left, right } of writesOf(owner.getSourceFile()).get(name) ?? [])
-    if (functionDeclaring(left) === owner && isParameterName(left)) values.push({ value: right, path: [] });
+  for (const value of writesOf(owner.getSourceFile()).get(owner)?.get(name) ?? []) values.push({ value, path: [] });
   return values;
 }
 
@@ -440,23 +439,30 @@ function scopeNaming(at: ts.Node, name: string): ts.Node | undefined {
   return scope;
 }
 
-const writesByFile = new WeakMap<ts.SourceFile, Map<string, { left: ts.Identifier; right: ts.Expression }[]>>();
+type Writes = Map<FunctionWithBody, Map<string, ts.Expression[]>>;
+const writesByFile = new WeakMap<ts.SourceFile, Writes>();
 
-/** Plain assignments to a name. */
-function writesOf(ast: ts.SourceFile): Map<string, { left: ts.Identifier; right: ts.Expression }[]> {
-  let known = writesByFile.get(ast);
+/**
+ * Plain assignments to parameters, by the function and the name. Sorted once for
+ * the whole file: in a bundle, thousands of functions call a parameter `e`.
+ */
+function writesOf(ast: ts.SourceFile): Writes {
+  const known = writesByFile.get(ast);
   if (known) return known;
-  known = new Map();
-  const found = known;
+  const found: Writes = new Map();
   const kinds = [ts.SyntaxKind.EqualsToken, ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken];
   visitAst(ast, (node) => {
     if (!ts.isBinaryExpression(node) || !ts.isIdentifier(node.left) || !kinds.includes(node.operatorToken.kind)) return;
-    const others = found.get(node.left.text);
-    if (others) others.push({ left: node.left, right: node.right });
-    else found.set(node.left.text, [{ left: node.left, right: node.right }]);
+    const owner = isParameterName(node.left) ? functionDeclaring(node.left) : undefined;
+    if (!owner) return;
+    let byName = found.get(owner);
+    if (!byName) found.set(owner, (byName = new Map()));
+    const others = byName.get(node.left.text);
+    if (others) others.push(node.right);
+    else byName.set(node.left.text, [node.right]);
   });
-  writesByFile.set(ast, known);
-  return known;
+  writesByFile.set(ast, found);
+  return found;
 }
 
 function collectOrigins(ast: ts.SourceFile): Map<string, string> {
@@ -559,10 +565,13 @@ function scopeAround(node: ts.Node): ts.Node | undefined {
       break;
     }
   }
+  if (scopeByNode.size > MAX_REMEMBERED_SCOPES) scopeByNode.clear();
   for (const at of passed) scopeByNode.set(at, scope);
   return scope;
 }
-const scopeByNode = new WeakMap<ts.Node, ts.Node | undefined>();
+const scopeByNode = new Map<ts.Node, ts.Node | undefined>();
+/** A scan goes from file to file. Keeping the nodes of all of them fills the memory and slows down each lookup in a big project. */
+const MAX_REMEMBERED_SCOPES = 50_000;
 
 /** Leftmost name of `a.b.c`, whose scope decides what the whole expression means. */
 function rootName(expr: ts.Expression): string | undefined {
