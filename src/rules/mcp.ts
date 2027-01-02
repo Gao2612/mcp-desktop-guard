@@ -13,6 +13,7 @@ import { collectShellCalls, hasVariableCommand } from "../shellCalls.js";
 import { collectDisguisedEvaluation } from "../dynamicCode.js";
 import { evaluatesInertCode, usesFixedPaths } from "../fixedInputs.js";
 import { listensOnLocalSocket } from "../ipcListen.js";
+import { collectFollowedRedirects } from "../followedRedirects.js";
 import { openHostOptions } from "../hostOptions.js";
 import { isLocalBind } from "../localExposure.js";
 import { KEY_LITERAL } from "../maskSecrets.js";
@@ -576,17 +577,37 @@ export const mcpRules: AuditRule[] = [
   },
   {
     id: "MCP-009",
-    title: "SSRF Filter Bypass via Incomplete IPv6 Check or Unpinned DNS Rebinding",
+    title: "SSRF Filter Bypass via Incomplete IPv6 Check, Unpinned DNS Rebinding or Followed Redirect",
     category: "mcp",
     severity: "high",
     cwe: "CWE-918",
     standards: ["OWASP-ASI02", "OWASP-ASI07"],
-    languages: ["javascript", "typescript"],
+    languages: ["javascript", "typescript", "python"],
     description:
-      "Detects MCP HTTP/OAuth proxy SSRF guards that rely on naive `::ffff:` string-prefix stripping without full IPv6 16-bit group parsing (bypassed by hex IPv4-mapped `::ffff:a9fe:a9fe`, SIIT, NAT64 `64:ff9b::`, or 6to4), or that validate `dns.lookup()` addresses and then issue an unpinned `fetch()` vulnerable to DNS rebinding (TOCTOU).",
+      "Detects MCP HTTP/OAuth proxy SSRF guards that rely on naive `::ffff:` string-prefix stripping without full IPv6 16-bit group parsing (bypassed by hex IPv4-mapped `::ffff:a9fe:a9fe`, SIIT, NAT64 `64:ff9b::`, or 6to4), or that validate `dns.lookup()` addresses and then issue an unpinned `fetch()` vulnerable to DNS rebinding (TOCTOU), or that check an address for private networks and then let the client follow redirects to any other.",
     remediation:
-      "Parse IPv6 literals into 8 16-bit groups (checking IPv4-mapped, SIIT, IPv4-compatible, NAT64, and 6to4 embeddings) and pin the validated IP at socket connect time using a custom `lookup` callback (e.g., `undici` `Agent({ connect: { lookup } })` or `node:https` `lookup`).",
+      "Parse IPv6 literals into 8 16-bit groups (checking IPv4-mapped, SIIT, IPv4-compatible, NAT64, and 6to4 embeddings) and pin the validated IP at socket connect time using a custom `lookup` callback (e.g., `undici` `Agent({ connect: { lookup } })` or `node:https` `lookup`). Turn redirects off (`redirect: \"manual\"`, `maxRedirects: 0`, `allow_redirects=False`), or check the address of each one before following it.",
     evaluate(ctx) {
+      const redirectMessage =
+        "The address is checked for private networks, but this request follows redirects, so a server that passes the check can send it on to an internal address (`169.254.169.254`, `127.0.0.1`).";
+      if (ctx.language === "python") {
+        return (ctx.pythonAstHits ?? [])
+          .filter((hit) => hit.kind === "followed-redirect")
+          .map((hit): Finding => ({
+            ruleId: this.id,
+            title: this.title,
+            category: this.category,
+            severity: this.severity,
+            cwe: this.cwe,
+            standards: this.standards,
+            file: ctx.relativePath,
+            line: hit.line,
+            column: hit.column,
+            snippet: (ctx.lines[hit.line - 1] ?? "").trim().slice(0, 180),
+            message: redirectMessage,
+            remediation: this.remediation
+          }));
+      }
       const hasFullIpv6Parser =
         /(?:parseIPv6|parseIpv6|0x64\b.*0xff9b|64:ff9b|0x2002\b|ipaddr\.js|netmask|ssrf-req-filter|request-filtering-agent)/i.test(
           ctx.content
@@ -627,7 +648,11 @@ export const mcpRules: AuditRule[] = [
         "`isIP(url.hostname)` does not strip IPv6 brackets (`[...]`), so `new URL(\"https://[::1]/\").hostname` returns `0` and bypasses literal-IP SSRF checks."
       );
 
-      return [...naiveIpv6Findings, ...rebindingFindings, ...bracketedIsIpFindings];
+      const found = [...naiveIpv6Findings, ...rebindingFindings, ...bracketedIsIpFindings];
+      const named = new Set(found.map(({ line }) => line));
+      const inBrowser = /\.[jt]sx$/.test(ctx.relativePath) || /^\s*["']use client["']/.test(ctx.content);
+      const redirects = ctx.ast && !inBrowser ? collectFollowedRedirects(ctx.ast).map((call) => createAstFinding(ctx, this, call, redirectMessage)) : [];
+      return [...found, ...redirects.filter(({ line }) => !named.has(line))];
     }
   },
   {
