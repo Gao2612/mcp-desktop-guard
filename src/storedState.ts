@@ -126,6 +126,12 @@ function isMissing(expr: ts.Expression, kind: Kind): boolean {
   return isAbsent(inner) && (kind === "login or nothing" || (kind === "login or null") === (inner.kind === ts.SyntaxKind.NullKeyword));
 }
 
+function isAwaited(expr: ts.Expression): boolean {
+  let inner = expr;
+  while (ts.isParenthesizedExpression(inner) || ts.isAsExpression(inner) || ts.isNonNullExpression(inner)) inner = inner.expression;
+  return ts.isAwaitExpression(inner);
+}
+
 function opposite(value: boolean | undefined): boolean | undefined {
   return value === undefined ? undefined : !value;
 }
@@ -177,7 +183,7 @@ class Callback {
     }
     if (isOrThrow(node)) {
       let step: ts.Node = node.parent;
-      if (!ts.isAwaitExpression(step) || !this.isLookup(node, "login")) return [];
+      if (!ts.isAwaitExpression(step) || !this.isLookup(node, "login", true)) return [];
       while (ts.isAwaitExpression(step) || ts.isParenthesizedExpression(step) || ts.isVariableDeclaration(step) || ts.isVariableDeclarationList(step)) step = step.parent;
       return ts.isVariableStatement(step) || ts.isExpressionStatement(step) ? this.after(step) : [];
     }
@@ -244,16 +250,41 @@ class Callback {
   }
 
   /** `await store.take(state)`, also only if there is a state. A method that rewrites the text it is given does not count. */
-  private isLookup(expr: ts.Expression, kind: Kind): boolean {
+  private isLookup(expr: ts.Expression, kind: Kind, isWaited = false): boolean {
     const inner = unwrap(expr);
-    if (ts.isConditionalExpression(inner)) return isMissing(inner.whenFalse, kind) && this.isLookup(inner.whenTrue, kind);
+    // A promise is always something, whatever comes of it.
+    const isWaitedFor = isWaited || isAwaited(expr);
+    if (ts.isConditionalExpression(inner)) return isMissing(inner.whenFalse, kind) && this.isLookup(inner.whenTrue, kind, isWaitedFor);
     // logins.get(state) ?? null
     if (ts.isBinaryExpression(inner) && (inner.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || inner.operatorToken.kind === ts.SyntaxKind.BarBarToken))
-      return isMissing(inner.right, kind) && this.isLookup(inner.left, kind === "login" ? kind : "login or nothing");
+      return isMissing(inner.right, kind) && this.isLookup(inner.left, kind === "login" ? kind : "login or nothing", isWaitedFor);
     if (!ts.isCallExpression(inner)) return false;
-    if ((FINDS_ONE.test(calledName(inner)) || changesOne(inner)) && this.query(inner)) return this.finds(inner, kind);
+    const caught = this.caught(inner);
+    if (caught) {
+      const { call, answers } = caught;
+      if (!isWaitedFor || answers.some((answer) => (answer ? !isMissing(answer, kind) : kind === "login or null"))) return false;
+      // Where only an error says that there is nothing, the answer to it is all that stands for that.
+      return this.isLookup(call, isOrThrow(call) ? "login" : kind, true);
+    }
+    if ((FINDS_ONE.test(calledName(inner)) || changesOne(inner)) && this.query(inner)) return isWaitedFor && this.finds(inner, kind);
     if (!this.answersWith(inner, kind)) return false;
     return LOOKUP.test(calledName(inner)) && this.asksStore(inner) && !inner.arguments.some((argument) => /\b(?:default|fallback)/.test(ts.isObjectLiteralExpression(argument) ? argument.getText(this.ast) : ""));
+  }
+
+  /** The lookup in `store.take(state).catch(() => null)`, and all that can come of an error. Missing in there is what a function gives that just ends. */
+  private caught(call: ts.CallExpression): { call: ts.CallExpression; answers: Array<ts.Expression | undefined> } | undefined {
+    const callee = unwrap(call.expression);
+    const lookup = ts.isPropertyAccessExpression(callee) && callee.name.text === "catch" ? unwrap(callee.expression) : undefined;
+    const handler = call.arguments[0] && unwrap(call.arguments[0]);
+    if (!lookup || !ts.isCallExpression(lookup) || calledName(lookup) === "catch" || !handler) return undefined;
+    const isLog = (name: ts.Expression) => /^console\.(?:log|info|warn|error|debug)$/.test(name.getText(this.ast));
+    if (isLog(handler)) return { call: lookup, answers: [undefined] };
+    if (!(ts.isArrowFunction(handler) || ts.isFunctionExpression(handler)) || handler.asteriskToken || handler.modifiers) return undefined;
+    const { body } = handler;
+    if (!ts.isBlock(body)) return { call: lookup, answers: [ts.isCallExpression(body) && isLog(body.expression) ? undefined : body] };
+    const answers: Array<ts.Expression | undefined> = leaves(body) ? [] : [undefined];
+    visitOwn(body, (inner) => void (ts.isReturnStatement(inner) && answers.push(inner.expression)));
+    return { call: lookup, answers };
   }
 
   private query(call: ts.CallExpression): ts.ObjectLiteralExpression | undefined {
